@@ -171,6 +171,9 @@ pub struct Config {
     pub claude_cli_path: String,
     /// Path to the Codex CLI binary
     pub codex_cli_path: String,
+    /// The Chromium `playwright-cli` sessions share (env `SHARED_BROWSER_BIN`,
+    /// set by the sandbox image). `None` leaves each to launch its own.
+    pub shared_browser_bin: Option<std::path::PathBuf>,
     /// Frontend URL for constructing task URLs (e.g., "<https://moatless.io>")
     pub frontend_url: Option<String>,
     /// Global default Claude model (env: `DEFAULT_CLAUDE_CODE_MODEL`), used
@@ -673,6 +676,8 @@ impl Config {
             codex_cli_path: env::var("SANDBOX_CODEX_EXECUTABLE_PATH")
                 .unwrap_or_else(|_| "/usr/local/bin/codex".to_string()),
 
+            shared_browser_bin: env::var_os("SHARED_BROWSER_BIN").map(Into::into),
+
             frontend_url: env::var("FRONTEND_URL").ok(),
             default_model: env::var("DEFAULT_CLAUDE_CODE_MODEL").ok(),
             use_tmux: env_flag_enabled("SANDBOX_USE_TMUX"),
@@ -830,6 +835,7 @@ pub(crate) mod test_support {
             agent_config: AgentConfig::default(),
             claude_cli_path: "/usr/local/bin/claude".to_string(),
             codex_cli_path: "/usr/local/bin/codex".to_string(),
+            shared_browser_bin: None,
             frontend_url: None,
             default_model: None,
             use_tmux: false,

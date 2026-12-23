@@ -186,6 +186,7 @@ fn test_config(tmp: &TempDir, use_tmux: bool, agent_profile: &str) -> Config {
         agent_config: AgentConfig::default(),
         claude_cli_path: std::env::var("CLAUDE_CLI_PATH")
             .unwrap_or_else(|_| "/usr/local/bin/claude".to_string()),
+        shared_browser_bin: None,
         codex_cli_path: std::env::var("CODEX_CLI_PATH")
             .unwrap_or_else(|_| "/usr/local/bin/codex".to_string()),
         frontend_url: None,

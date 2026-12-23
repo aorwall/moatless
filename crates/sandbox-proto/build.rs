@@ -5,6 +5,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     // `cargo build`.
     let mut config = tonic_prost_build::Config::new();
     config.protoc_executable(protoc_bin_vendored::protoc_bin_path()?);
+    // One frame goes to every viewer, so it is shared rather than copied.
+    config.bytes([".sandbox.v1.BrowserFrame.jpeg"]);
 
     tonic_prost_build::configure()
         .build_server(true)

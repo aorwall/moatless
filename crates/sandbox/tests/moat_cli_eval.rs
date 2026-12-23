@@ -943,6 +943,7 @@ fn build_config(tmp: &TempDir, agent: EvalAgent) -> Config {
         agent_config: AgentConfig::default(),
         claude_cli_path: std::env::var("SANDBOX_CLAUDE_EXECUTABLE_PATH")
             .unwrap_or_else(|_| "/usr/local/bin/claude".to_string()),
+        shared_browser_bin: None,
         codex_cli_path: std::env::var("SANDBOX_CODEX_EXECUTABLE_PATH")
             .unwrap_or_else(|_| "/usr/local/bin/codex".to_string()),
         frontend_url: None,

@@ -385,7 +385,7 @@ pub struct ServerConfig {
 
 /// The backend environment a local sandbox process takes: no model credential,
 /// since its agent reaches every model through the backend's gateway.
-const LOCAL_PASSTHROUGH_ENV: &[&str] = &["PATH"];
+const LOCAL_PASSTHROUGH_ENV: &[&str] = &["PATH", "SHARED_BROWSER_BIN"];
 
 /// Proxy / Traefik `IngressRoute` settings.
 #[derive(Debug, Clone)]

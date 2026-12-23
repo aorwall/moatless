@@ -12,15 +12,16 @@ use moatless_types::sandbox::SandboxError;
 use crate::auth::SignCalls;
 use crate::sandbox_service_client::SandboxServiceClient;
 use crate::{
-    ApplyTaskScriptRequest, ExecuteAgentRequest, GetAgentStatusRequest, GetAgentStatusResponse,
-    GetFileTreeRequest, GetFileTreeResponse, GetGitDiffPreviewRequest, GetGitDiffPreviewResponse,
-    GetGitStatusRequest, GetGitStatusResponse, GetTaskScriptsRequest, JoinTaskRequest,
-    ListFilesRequest, ListGitRefsRequest, ListGitRefsResponse, NotifyMessagesRequest,
-    ReadFileRequest, ReadFileResponse, RefreshCredentialRequest, ResolveApprovalRequest,
-    ResolveApprovalResponse, SearchFilesByNameRequest, SearchFilesByNameResponse, StopAgentRequest,
-    SyncWorkspaceRequest, SyncWorkspaceResponse, TaskScript, TerminalAttachRequest,
-    TerminalAttachStreamEvent, TerminalClearRequest, TerminalCloseRequest, TerminalOpenRequest,
-    TerminalResizeRequest, TerminalRestartRequest, TerminalSessionSnapshot, TerminalWriteRequest,
+    ApplyTaskScriptRequest, AttachBrowserTabRequest, BrowserFrame, BrowserTabList,
+    ExecuteAgentRequest, GetAgentStatusRequest, GetAgentStatusResponse, GetFileTreeRequest,
+    GetFileTreeResponse, GetGitDiffPreviewRequest, GetGitDiffPreviewResponse, GetGitStatusRequest,
+    GetGitStatusResponse, GetTaskScriptsRequest, JoinTaskRequest, ListFilesRequest,
+    ListGitRefsRequest, ListGitRefsResponse, NotifyMessagesRequest, ReadFileRequest,
+    ReadFileResponse, RefreshCredentialRequest, ResolveApprovalRequest, ResolveApprovalResponse,
+    SearchFilesByNameRequest, SearchFilesByNameResponse, StopAgentRequest, SyncWorkspaceRequest,
+    SyncWorkspaceResponse, TaskScript, TerminalAttachRequest, TerminalAttachStreamEvent,
+    TerminalClearRequest, TerminalCloseRequest, TerminalOpenRequest, TerminalResizeRequest,
+    TerminalRestartRequest, TerminalSessionSnapshot, TerminalWriteRequest, WatchBrowserTabsRequest,
     WriteFileRequest,
 };
 use tonic::Streaming;
@@ -541,6 +542,35 @@ impl SandboxClient {
             Ok(Err(e)) => Err(e),
             Err(_) => Err(tonic::Status::deadline_exceeded(
                 "TerminalAttach gRPC request timed out",
+            )),
+        }
+    }
+
+    pub async fn watch_browser_tabs(
+        &self,
+        task_id: String,
+    ) -> Result<Streaming<BrowserTabList>, tonic::Status> {
+        let mut client = self.client.clone();
+        let request = client.watch_browser_tabs(WatchBrowserTabsRequest { task_id });
+        match tokio::time::timeout(Duration::from_secs(10), request).await {
+            Ok(result) => result.map(tonic::Response::into_inner),
+            Err(_) => Err(tonic::Status::deadline_exceeded(
+                "WatchBrowserTabs gRPC request timed out",
+            )),
+        }
+    }
+
+    pub async fn attach_browser_tab(
+        &self,
+        task_id: String,
+        tab_id: String,
+    ) -> Result<Streaming<BrowserFrame>, tonic::Status> {
+        let mut client = self.client.clone();
+        let request = client.attach_browser_tab(AttachBrowserTabRequest { task_id, tab_id });
+        match tokio::time::timeout(Duration::from_secs(10), request).await {
+            Ok(result) => result.map(tonic::Response::into_inner),
+            Err(_) => Err(tonic::Status::deadline_exceeded(
+                "AttachBrowserTab gRPC request timed out",
             )),
         }
     }

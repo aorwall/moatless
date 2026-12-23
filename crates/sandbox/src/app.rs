@@ -65,6 +65,7 @@ pub async fn run() -> Result<(), Box<dyn std::error::Error>> {
     // an early `serve` return left a process nothing could talk to.
     let svc = SandboxServiceImpl::new(state.clone());
     let code_intel = svc.code_intel().clone();
+    let shared_browser = svc.browser().clone();
     let grpc_port = config.grpc_port;
     let grpc_shutdown = state.lifecycle_cancel.clone();
     let verify_calls = sandbox_proto::auth::VerifyCalls::new(config.grpc_key.clone());
@@ -121,6 +122,18 @@ pub async fn run() -> Result<(), Box<dyn std::error::Error>> {
     match code_intel::spawn_shared(&code_intel, runtime_dir, state.lifecycle_cancel.clone()) {
         Ok(shared) => registrar.supervise("language-server-sockets", Criticality::Optional, shared),
         Err(e) => tracing::warn!(error = %e, "Could not share language servers with the agent"),
+    }
+
+    // Optional: without it `playwright-cli` launches a browser of its own, which
+    // nobody can watch.
+    match crate::browser::spawn_agent_socket(
+        shared_browser,
+        state.clone(),
+        runtime_dir,
+        state.lifecycle_cancel.clone(),
+    ) {
+        Ok(task) => registrar.supervise("shared-browser-socket", Criticality::Optional, task),
+        Err(e) => tracing::warn!(error = %e, "Could not offer the shared browser to the agent"),
     }
 
     // Optional: without it an OOM kill still happens, it just names no process.

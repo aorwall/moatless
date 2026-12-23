@@ -73,6 +73,10 @@ sandbox-proto = { workspace = true }
 tonic = { workspace = true }
 tokio-stream = "0.1"
 
+# The shared browser's debugging protocol, over loopback. The version axum
+# already brings in.
+tokio-tungstenite = "0.29"
+
 # Async streams + traits
 futures = { workspace = true }
 async-trait = { workspace = true }

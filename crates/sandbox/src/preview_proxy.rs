@@ -466,7 +466,9 @@ fn empty_body() -> BoxBody<Bytes, hyper::Error> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use moatless_types::sandbox::{SANDBOX_HTTP_PORT, SANDBOX_PREVIEW_PROXY_PORT};
+    use moatless_types::sandbox::{
+        SANDBOX_BROWSER_DEBUG_PORT, SANDBOX_HTTP_PORT, SANDBOX_PREVIEW_PROXY_PORT,
+    };
     use std::net::SocketAddr;
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
@@ -697,6 +699,18 @@ mod tests {
         let proxy = start_proxy().await;
 
         let (response, _stream) = request(proxy, &preview_host(SANDBOX_HTTP_PORT), "").await;
+
+        assert!(response.starts_with("HTTP/1.1 403"), "{response}");
+    }
+
+    /// Chromium lets in whoever sends a `localhost` `Host`, which is what this
+    /// proxy makes of every request.
+    #[tokio::test]
+    async fn the_shared_browsers_debug_port_is_refused() {
+        let proxy = start_proxy().await;
+
+        let (response, _stream) =
+            request(proxy, &preview_host(SANDBOX_BROWSER_DEBUG_PORT), "").await;
 
         assert!(response.starts_with("HTTP/1.1 403"), "{response}");
     }

@@ -35,6 +35,7 @@ use sandbox_proto::{
 use crate::agent::scheduled_job::JobSnapshot;
 use crate::agent::types::AgentStatus;
 use crate::agent::wake_note;
+use crate::browser::SharedBrowser;
 use crate::code_intel::{CodeIntel, CodeIntelError};
 use crate::commands::{CommandError, CommandRecord, CommandSpec, CommandState};
 use crate::files;
@@ -46,6 +47,7 @@ use crate::writer_admission::WriterPermit;
 pub struct SandboxServiceImpl {
     pub state: SandboxState,
     code_intel: CodeIntel,
+    browser: SharedBrowser,
 }
 
 impl SandboxServiceImpl {
@@ -55,7 +57,21 @@ impl SandboxServiceImpl {
             Arc::clone(&state.credentials),
             state.lifecycle_cancel.clone(),
         );
-        Self { state, code_intel }
+        let browser = SharedBrowser::new(
+            state.config.shared_browser_bin.clone(),
+            moatless_types::sandbox::SANDBOX_BROWSER_DEBUG_PORT,
+            state.lifecycle_cancel.clone(),
+        );
+        Self {
+            state,
+            code_intel,
+            browser,
+        }
+    }
+
+    /// The browser the streams below show, which the agent's CLI joins.
+    pub(crate) fn browser(&self) -> &SharedBrowser {
+        &self.browser
     }
 
     /// The language servers behind `go_to_definition`, which the agent shares.
@@ -95,6 +111,8 @@ impl SandboxServiceImpl {
 impl SandboxService for SandboxServiceImpl {
     type TerminalAttachStream =
         Pin<Box<dyn Stream<Item = Result<TerminalAttachStreamEvent, Status>> + Send + 'static>>;
+    type WatchBrowserTabsStream = crate::browser::TabListStream;
+    type AttachBrowserTabStream = crate::browser::FrameStream;
 
     #[tracing::instrument(skip_all, fields(request_id = %uuid::Uuid::new_v4(), task_id = %self.state.config.task_id))]
     async fn join_task(
@@ -586,6 +604,32 @@ impl SandboxService for SandboxServiceImpl {
         Ok(Response::new(
             Box::pin(ReceiverStream::new(rx)) as Self::TerminalAttachStream
         ))
+    }
+
+    #[tracing::instrument(skip_all, fields(request_id = %uuid::Uuid::new_v4(), task_id = %request.get_ref().task_id))]
+    async fn watch_browser_tabs(
+        &self,
+        request: Request<sandbox_proto::WatchBrowserTabsRequest>,
+    ) -> Result<Response<Self::WatchBrowserTabsStream>, Status> {
+        let context = self
+            .resolve_member_context(Some(&request.get_ref().task_id))
+            .await?;
+        Ok(Response::new(
+            self.browser.tab_list_stream(context.task_id.clone()),
+        ))
+    }
+
+    #[tracing::instrument(skip_all, fields(request_id = %uuid::Uuid::new_v4(), task_id = %request.get_ref().task_id))]
+    async fn attach_browser_tab(
+        &self,
+        request: Request<sandbox_proto::AttachBrowserTabRequest>,
+    ) -> Result<Response<Self::AttachBrowserTabStream>, Status> {
+        let req = request.into_inner();
+        let context = self.resolve_member_context(Some(&req.task_id)).await?;
+        self.browser
+            .frame_stream(&context.task_id, &req.tab_id)
+            .await
+            .map(Response::new)
     }
 
     #[tracing::instrument(skip_all, fields(request_id = %uuid::Uuid::new_v4(), task_id = %self.state.config.task_id))]

@@ -119,6 +119,7 @@ mod tests {
             upload_dir: tmp.path().join("uploads").display().to_string(),
             backend_grpc_url: "http://localhost:50051".to_string(),
             claude_cli_path: "/usr/bin/claude".to_string(),
+            shared_browser_bin: None,
             codex_cli_path: "/usr/bin/codex".to_string(),
             home_dir: home.display().to_string(),
             codex_home_dir: home.join(".codex").display().to_string(),

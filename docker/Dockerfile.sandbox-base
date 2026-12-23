@@ -442,6 +442,17 @@ ENV PLAYWRIGHT_CLI_BIN=/opt/playwright-packages/${PLAYWRIGHT_CLI_VERSION}/node_m
 COPY docker/playwright-cli.sh /usr/local/bin/playwright-cli
 RUN chmod +x /usr/local/bin/playwright-cli
 
+# The browser the sandbox runs for `playwright-cli` sessions to share: the CLI's
+# own build, so it speaks the protocol the CLI expects, as the headless shell,
+# which takes about 130 MB less than full chromium.
+ENV SHARED_BROWSER_BIN=/usr/local/bin/moatless-shared-browser
+RUN set -eu; \
+    revision=$(node -p 'require(process.argv[1]).browsers.find((b) => b.name === "chromium-headless-shell").revision' \
+        "/opt/playwright-packages/${PLAYWRIGHT_CLI_VERSION}/node_modules/playwright-core/browsers.json"); \
+    ln -s "$(find "/opt/playwright-browsers/chromium_headless_shell-$revision" -type f -name '*headless*shell' -perm -u+x)" \
+        "$SHARED_BROWSER_BIN"; \
+    "$SHARED_BROWSER_BIN" --version
+
 # Launch each pinned build from its own playwright-core, as the user that runs
 # tests. A miss here is the "Executable doesn't exist" the sandbox reports, and
 # it is also how a prune regression in the layer above surfaces.

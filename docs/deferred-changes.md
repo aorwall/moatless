@@ -127,6 +127,14 @@ file. No deferred decision is open here.
 |---|---|---|
 | The preview-tab store is in-process, so a tab is lost when its replica restarts, and a tab a client opens is not visible to a client on another replica | `crates/t3code/src/preview_tabs.rs::PreviewTabs` — a `Mutex<HashMap>` plus a local `broadcast`. `crates/t3code/src/preview_relay.rs` closes the half that broke `moat tasks scripts run` (an environment-initiated open, which reaches no client socket directly) by relaying it over `change_feed::preview`; a client-initiated `open`, `navigate`, `resize` and `close` still reach only the replica serving that client's socket | When two people are observed working the same Task's browser panel, or when a tab needs to survive a restart. The fix is a Postgres-backed store behind `PreviewTabs` — the relay's feed already carries the fan-out half, so what is left is the state |
 
+## Watching the agent's browser
+
+| Deferred | Anchor | Entry condition |
+|---|---|---|
+| Tasks sharing one Sandbox share one watchable browser, and only the Task that opened it can use or show it | `crates/sandbox/src/browser/lifecycle.rs::SharedBrowser::endpoint` answers `BrowserError::InUse` to every other Task until the browser stops, so their `playwright-cli` starts its own browser, which nobody can watch. One browser for all would let each Task's CLI attach to the others' pages | When people ask to watch a Task that joined another's Sandbox. Then keep one browser per Task, each on its own port in `is_reserved_sandbox_port` |
+| The debug port is open to every process in the Sandbox | `crates/sandbox/src/browser/process.rs` starts Chromium with `--remote-debugging-port` because `playwright-cli` attaches over HTTP. Loopback and `is_reserved_sandbox_port` keep it from everybody outside, but a page the agent runs a server for can be driven by that server | When a Sandbox runs a process the agent must not share its browser with. Then hand the CLI a pipe, which needs `--remote-debugging-pipe` support in Playwright's CDP attach |
+| Local sandboxes offer one watchable browser per machine | `crates/types/src/sandbox.rs::SANDBOX_BROWSER_DEBUG_PORT` is one fixed port, and sandboxes of the local provider share the machine's loopback, so `crates/sandbox/src/browser/process.rs::listening_url` refuses to start a second one and its `playwright-cli` launches its own browser | When people watch several Tasks at once on a local stack. Then take a free port per sandbox and tell `is_reserved_sandbox_port` which |
+
 ## Correctness
 
 Defects found by reading, each real, none urgent enough to have been fixed in the
