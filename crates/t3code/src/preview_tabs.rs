@@ -54,6 +54,9 @@ pub struct PreviewTab {
     /// framed. Only [`crate::browser::tabs`] writes or closes one.
     #[serde(skip)]
     pub streamed: bool,
+    /// Whether clients float the tab over the chat when they first hear of it.
+    #[serde(skip)]
+    pub reveal: bool,
     pub updated_at: String,
 }
 

@@ -27,11 +27,15 @@ impl Replica {
         listing.tabs.iter().map(url).collect()
     }
 
-    async fn event(&mut self) -> (String, String) {
-        let event = tokio::time::timeout(Duration::from_secs(5), self.events.recv())
+    async fn next(&mut self) -> Value {
+        tokio::time::timeout(Duration::from_secs(5), self.events.recv())
             .await
             .expect("an event")
-            .unwrap();
+            .unwrap()
+    }
+
+    async fn event(&mut self) -> (String, String) {
+        let event = self.next().await;
         let field = |name: &str| event[name].as_str().unwrap().to_string();
         (field("type"), field("tabId"))
     }
@@ -79,6 +83,31 @@ async fn only_a_browser_that_opens_raises_the_panel() {
         .send_replace(vec![tab("b", "http://localhost/", "")]);
     assert_eq!(replica.event().await, is("closed", "a"));
     assert_eq!(replica.urls(), ["http://localhost/"]);
+}
+
+#[tokio::test]
+async fn only_the_first_tab_of_a_browser_that_opens_is_revealed() {
+    let sandbox = FakeSandbox::start().await;
+    let mut opening = replica(&sandbox);
+    let leases = BrowserLeases::default();
+    opening.watches.lease(&leases, TASK).await;
+
+    let (first, beside) = (tab("a", "http://x/", ""), tab("b", "http://y/", ""));
+    for tabs in [
+        vec![tab("a", "", "")],
+        vec![first.clone()],
+        vec![first, beside],
+    ] {
+        sandbox.tabs.send_replace(tabs);
+        let event = opening.next().await;
+        let revealed = (event["tabId"] == "a").then_some(Value::Bool(true));
+        assert_eq!(event["snapshot"].get("reveal"), revealed.as_ref());
+    }
+
+    // Whoever comes to the Task later finds the tabs without a player.
+    let mut later = replica(&sandbox);
+    later.watches.lease(&leases, TASK).await;
+    assert_eq!(later.next().await["snapshot"].get("reveal"), None);
 }
 
 /// Two connections looking at one Task cost its Sandbox one stream, and the
