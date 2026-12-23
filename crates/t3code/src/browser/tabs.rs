@@ -206,9 +206,9 @@ async fn read_lists(
 /// Make `open` the agent browser's tabs on `task_id`, telling this replica's
 /// subscribers what changed.
 ///
-/// Only the first tab of a browser is `opened`, the event that raises the
-/// client's panel: a page the agent opens beside it would take the viewer off
-/// the tab they are on.
+/// Only the first tab of a browser is `opened` and revealed, which raise the
+/// client's panel or its floating player: a page the agent opens beside it
+/// would take the viewer off the tab they are on.
 fn reconcile(tabs: &PreviewTabs, task_id: &str, open: Vec<BrowserTab>, seeding: bool) {
     let mut held = tabs.list(task_id).tabs;
     held.retain(|tab| tab.streamed);
@@ -224,12 +224,13 @@ fn reconcile(tabs: &PreviewTabs, task_id: &str, open: Vec<BrowserTab>, seeding: 
     }
     for tab in open {
         let nav_status = nav_status(&tab);
-        let unchanged = held
-            .iter()
-            .any(|held| held.tab_id == tab.tab_id && held.nav_status == nav_status);
-        if unchanged {
+        let known = held.iter().find(|held| held.tab_id == tab.tab_id);
+        if known.is_some_and(|known| known.nav_status == nav_status) {
             continue;
         }
+        // Kept while the tab lives, or a client that hears of it only at its
+        // second event never shows it.
+        let reveal = known.map_or(event == "opened", |known| known.reveal);
         publish_put(
             tabs,
             PreviewTab {
@@ -240,6 +241,7 @@ fn reconcile(tabs: &PreviewTabs, task_id: &str, open: Vec<BrowserTab>, seeding: 
                 can_go_forward: false,
                 viewport: None,
                 streamed: true,
+                reveal,
                 updated_at: Utc::now().to_rfc3339(),
             },
             event,

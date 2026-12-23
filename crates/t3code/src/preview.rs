@@ -75,6 +75,10 @@ fn snapshot(tab: &PreviewTab) -> Value {
         value["runtime"] = json!("server");
         value["headless"] = json!(true);
     }
+    // Never `false`, which hides the tab from the client's panel.
+    if tab.reveal {
+        value["reveal"] = json!(true);
+    }
     value
 }
 
@@ -209,6 +213,7 @@ pub async fn open(
             can_go_forward: false,
             viewport: None,
             streamed: false,
+            reveal: false,
             updated_at: Utc::now().to_rfc3339(),
         },
         "opened",
@@ -260,6 +265,7 @@ fn store_open(state: &PreviewState, task_id: &str, tab_id: &str, url: &str) -> V
             can_go_forward: false,
             viewport,
             streamed: false,
+            reveal: false,
             updated_at: Utc::now().to_rfc3339(),
         },
         "opened",
@@ -813,6 +819,7 @@ mod tests {
             can_go_forward: false,
             viewport: None,
             streamed: true,
+            reveal: true,
             updated_at: Utc::now().to_rfc3339(),
         };
         state.tabs.put(&streamed);

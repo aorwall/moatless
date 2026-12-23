@@ -22,6 +22,7 @@ fn tab(task_id: &str, tab_id: &str, url: &str) -> PreviewTab {
         can_go_forward: false,
         viewport: None,
         streamed: false,
+        reveal: false,
         updated_at: "2026-07-31T00:00:00Z".to_string(),
     }
 }
