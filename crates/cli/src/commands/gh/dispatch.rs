@@ -1,7 +1,7 @@
 //! Where a `moat gh` invocation goes: the typed proxy, `gh api`, or real `gh`.
 
+use super::process::Gh;
 use super::repo::{Origin, origin, origin_gh_repo, parse_repo_arg, registered_github};
-use super::token::github_token_for_gh;
 use super::typed::{self, TypedInvocation};
 use super::{api, forge, pr_edit, pr_view, process, run_logs, stack, task_footer};
 use crate::client::MoatClient;
@@ -51,28 +51,14 @@ pub async fn run(
         Some(TypedInvocation::PrReply(a)) => typed::run_pr_reply(client, cfg, a, json).await,
         Some(TypedInvocation::PrView(a)) => {
             let gh_repo = origin_gh_repo(client, cfg).await;
-            pr_view::run(
-                &a,
-                github_token_for_gh(cfg.github_token_set).as_deref(),
-                gh_repo.as_deref(),
-            )
+            pr_view::run(&a, &Gh::new(&cfg.gh_env), gh_repo.as_deref())
         }
         Some(TypedInvocation::PrEdit(a)) => {
-            pr_edit::run(
-                client,
-                a,
-                github_token_for_gh(cfg.github_token_set).as_deref(),
-                cfg.gh_repo.as_deref(),
-            )
-            .await
+            pr_edit::run(client, a, &Gh::new(&cfg.gh_env), cfg.gh_repo.as_deref()).await
         }
         Some(TypedInvocation::RunLog(a)) => {
             let gh_repo = origin_gh_repo(client, cfg).await;
-            run_logs::run(
-                &a,
-                github_token_for_gh(cfg.github_token_set).as_deref(),
-                gh_repo.as_deref(),
-            )
+            run_logs::run(&a, &Gh::new(&cfg.gh_env), gh_repo.as_deref())
         }
         Some(TypedInvocation::Stack(a)) => stack::run_stack(client, cfg, a, json).await,
         Some(TypedInvocation::Refused(reason)) => Err(reason.into()),
@@ -87,8 +73,7 @@ pub async fn run(
         }
         None => {
             let gh_repo = origin_gh_repo(client, cfg).await;
-            let call =
-                task_footer::keep_task_footer(args, cfg.github_token_set, gh_repo.as_deref())?;
+            let call = task_footer::keep_task_footer(args, &cfg.gh_env, gh_repo.as_deref())?;
             process::passthrough(cfg, &call.args, gh_repo.as_deref())
         }
     }

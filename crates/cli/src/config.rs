@@ -37,10 +37,8 @@ pub struct Config {
     pub sandbox_grpc_port: String,
     /// The repository the caller already names for `gh` through `GH_REPO`.
     pub gh_repo: Option<String>,
-    /// Whether `GH_TOKEN` or `GITHUB_TOKEN` holds a non-blank token. Read only
-    /// off a sandbox: inside one, `gh` reaches GitHub through the backend
-    /// proxy and no GitHub token is delivered to the pod.
-    pub github_token_set: bool,
+    /// What finding and authenticating a spawned `gh` depends on.
+    pub gh_env: GhEnv,
     /// Whether Claude Code runs this command: it sets `CLAUDECODE` in its
     /// shells, and Codex sets nothing comparable.
     pub under_claude_code: bool,
@@ -51,6 +49,29 @@ pub struct Config {
     pub http: HttpConfig,
     /// `FRONTEND_URL`, the base a task link is built on; set in a sandbox.
     pub frontend_url: Option<String>,
+}
+
+/// Set on every `gh` this CLI spawns: the `gh` paths spawned so far in this
+/// chain of processes, one entry per spawn, in PATH's own format.
+pub(crate) const GH_SPAWNED_ENV: &str = "MOATLESS_GH_SPAWNED";
+
+/// Set on `git credential fill`, whose helper may run `gh`, and a `gh` shim
+/// `moat gh`.
+pub(crate) const GIT_CREDENTIAL_FILL_ENV: &str = "MOATLESS_GIT_CREDENTIAL_FILL";
+
+/// The environment a spawned `gh` is found and authenticated from.
+#[derive(Debug, Clone, Default)]
+pub struct GhEnv {
+    /// Whether `GH_TOKEN` or `GITHUB_TOKEN` holds a non-blank token. Read only
+    /// off a sandbox: inside one, `gh` reaches GitHub through the backend
+    /// proxy and no GitHub token is delivered to the pod.
+    pub token_set: bool,
+    /// `PATH`.
+    pub path: std::ffi::OsString,
+    /// `MOATLESS_GH_SPAWNED`; empty outside a `gh` this CLI spawned.
+    pub spawned: std::ffi::OsString,
+    /// Whether `MOATLESS_GIT_CREDENTIAL_FILL` is set.
+    pub in_credential_fill: bool,
 }
 
 /// `moat login`'s non-interactive inputs, each `None` when unset or empty.
@@ -120,8 +141,13 @@ impl Config {
             gh_repo: std::env::var("GH_REPO")
                 .ok()
                 .filter(|repo| !repo.is_empty()),
-            github_token_set: std::env::var("GH_TOKEN").is_ok_and(|v| !v.trim().is_empty())
-                || std::env::var("GITHUB_TOKEN").is_ok_and(|v| !v.trim().is_empty()),
+            gh_env: GhEnv {
+                token_set: std::env::var("GH_TOKEN").is_ok_and(|v| !v.trim().is_empty())
+                    || std::env::var("GITHUB_TOKEN").is_ok_and(|v| !v.trim().is_empty()),
+                path: std::env::var_os("PATH").unwrap_or_default(),
+                spawned: std::env::var_os(GH_SPAWNED_ENV).unwrap_or_default(),
+                in_credential_fill: std::env::var_os(GIT_CREDENTIAL_FILL_ENV).is_some(),
+            },
             under_claude_code: std::env::var_os("CLAUDECODE").is_some(),
             repo_instructions_max_bytes: instructions_max_bytes(
                 std::env::var(INSTRUCTIONS_MAX_BYTES_ENV).ok().as_deref(),

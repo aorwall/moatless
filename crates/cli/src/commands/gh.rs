@@ -17,6 +17,7 @@ mod pr_view;
 mod process;
 mod reply_target;
 mod repo;
+mod resolve;
 mod run_logs;
 mod stack;
 mod task_footer;

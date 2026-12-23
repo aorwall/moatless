@@ -15,11 +15,11 @@ use super::notified;
 use super::pr_edit::{self, PrEditArgs};
 use super::pr_followups;
 use super::pr_view::{self, PrViewArgs};
+use super::process::Gh;
 use super::reply_target::{self, ReplyTarget};
 use super::repo::{RepoTarget, current_git_branch, resolve_repo};
 use super::run_logs::{self, RunLogArgs};
 use super::stack::{StackInvocation, strip_moat_task_flag};
-use super::token::github_token_for_gh;
 use crate::client::MoatClient;
 use crate::config::Config;
 use crate::output;
@@ -276,7 +276,7 @@ pub(super) async fn run_pr_create(
     )];
     if !args.labels.is_empty() {
         followups.push(pr_followups::apply_labels(
-            cfg.github_token_set,
+            &cfg.gh_env,
             &target.owner,
             &target.repo,
             resp.number,
@@ -286,7 +286,7 @@ pub(super) async fn run_pr_create(
     }
     if !args.reviewers.is_empty() {
         followups.push(pr_followups::apply_reviewers(
-            cfg.github_token_set,
+            &cfg.gh_env,
             &target.owner,
             &target.repo,
             resp.number,
@@ -371,15 +371,9 @@ pub(super) async fn run_pr_reply(
     let classified = {
         let (owner, repo) = (target.owner.clone(), target.repo.clone());
         let (pr_number, comment_id) = (args.pr_number, args.comment_id);
-        let env_token_set = cfg.github_token_set;
+        let gh_env = cfg.gh_env.clone();
         tokio::task::spawn_blocking(move || {
-            reply_target::classify(
-                &owner,
-                &repo,
-                pr_number,
-                comment_id,
-                github_token_for_gh(env_token_set).as_deref(),
-            )
+            reply_target::classify(&owner, &repo, pr_number, comment_id, &Gh::new(&gh_env))
         })
         .await?
     };

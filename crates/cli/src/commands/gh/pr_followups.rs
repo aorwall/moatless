@@ -3,8 +3,8 @@
 //! second `gh api` call whose answer is checked for what actually landed. The
 //! backend sets the assignees, so those are only checked.
 
-use super::process::gh_command_output;
-use super::token::github_token_for_gh;
+use super::process::{Gh, gh_command_output};
+use crate::config::GhEnv;
 
 /// Put `labels` on the pull request just opened, or fail naming the ones that
 /// did not land.
@@ -12,7 +12,7 @@ use super::token::github_token_for_gh;
 /// The response lists what the issue now has, and a label the repository does
 /// not define is a 404 there rather than a silent drop.
 pub(super) fn apply_labels(
-    env_token_set: bool,
+    gh_env: &GhEnv,
     owner: &str,
     repo: &str,
     number: u64,
@@ -29,8 +29,8 @@ pub(super) fn apply_labels(
         args.push("-f".to_string());
         args.push(format!("labels[]={label}"));
     }
-    let token = github_token_for_gh(env_token_set);
-    match gh_command_output(&args, token.as_deref(), None) {
+    let gh = Gh::new(gh_env);
+    match gh_command_output(&args, &gh, None) {
         Ok(body) => match labels_missing_from(&body, labels) {
             missing if missing.is_empty() => Ok(()),
             missing => Err(label_failure(
@@ -77,7 +77,7 @@ fn label_failure(html_url: &str, number: u64, labels: &[String], cause: &str) ->
 /// login GitHub cannot request (the PR's author, a non-collaborator) fails the
 /// whole call with a 422.
 pub(super) fn apply_reviewers(
-    env_token_set: bool,
+    gh_env: &GhEnv,
     owner: &str,
     repo: &str,
     number: u64,
@@ -97,8 +97,8 @@ pub(super) fn apply_reviewers(
             None => format!("reviewers[]={reviewer}"),
         });
     }
-    let token = github_token_for_gh(env_token_set);
-    match gh_command_output(&args, token.as_deref(), None) {
+    let gh = Gh::new(gh_env);
+    match gh_command_output(&args, &gh, None) {
         Ok(body) => match reviewers_missing_from(&body, reviewers) {
             missing if missing.is_empty() => Ok(()),
             missing => Err(reviewer_failure(

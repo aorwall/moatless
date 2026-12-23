@@ -8,8 +8,8 @@ use std::io::{Read as _, Write as _};
 
 use moatless_types::adapter::FOOTER_MARKER;
 
-use super::process::gh_command_output;
-use super::token::github_token_for_gh;
+use super::process::{Gh, gh_command_output};
+use crate::config::GhEnv;
 
 /// `gh pr edit` flags that take no value. Every other flag takes one.
 const VALUELESS_FLAGS: &[&str] = &["--remove-milestone", "-h", "--help"];
@@ -45,7 +45,7 @@ pub(super) struct Passthrough {
 /// consumed here, and one argv string is capped at 128 KiB.
 pub(super) fn keep_task_footer(
     args: Vec<String>,
-    env_token_set: bool,
+    gh_env: &GhEnv,
     gh_repo: Option<&str>,
 ) -> Result<Passthrough, Box<dyn std::error::Error>> {
     let unchanged = |args| {
@@ -66,8 +66,8 @@ pub(super) fn keep_task_footer(
         BodySource::File(path) => read_body_file(path)?,
     };
     let body = kept(new_body, || {
-        let token = github_token_for_gh(env_token_set);
-        current_body(&edit, token.as_deref(), gh_repo)
+        let gh = Gh::new(gh_env);
+        current_body(&edit, &gh, gh_repo)
     });
     let mut file = tempfile::NamedTempFile::new()?;
     file.write_all(body.as_bytes())?;
@@ -158,7 +158,7 @@ pub(super) fn kept(
 
 fn current_body(
     edit: &EditArgs,
-    token: Option<&str>,
+    gh: &Gh<'_>,
     gh_repo: Option<&str>,
 ) -> Result<String, Box<dyn std::error::Error>> {
     let mut view = vec!["pr".to_string(), "view".to_string()];
@@ -167,7 +167,7 @@ fn current_body(
         view.extend(["--repo".to_string(), repo.clone()]);
     }
     view.extend(["--json", "body", "--jq", ".body"].map(String::from));
-    let current = gh_command_output(&view, token, gh_repo)?;
+    let current = gh_command_output(&view, gh, gh_repo)?;
     Ok(String::from_utf8_lossy(&current).into_owned())
 }
 

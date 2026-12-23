@@ -58,7 +58,9 @@ fn leaves_other_commands_and_bodyless_edits_alone() {
         strs(&["issue", "edit", "12", "--body", "x"]),
     ] {
         assert_eq!(
-            keep_task_footer(args.clone(), false, None).unwrap().args,
+            keep_task_footer(args.clone(), &GhEnv::default(), None)
+                .unwrap()
+                .args,
             args
         );
     }
@@ -68,7 +70,7 @@ fn leaves_other_commands_and_bodyless_edits_alone() {
 fn a_body_that_keeps_its_footer_is_passed_on_unread_as_a_file() {
     let body = "new\n\n---\nMoatless task: https://x/tasks/t_1\n";
     let args = strs(&["pr", "edit", "12", "-b", body, "--add-label", "x"]);
-    let call = keep_task_footer(args, false, None).unwrap();
+    let call = keep_task_footer(args, &GhEnv::default(), None).unwrap();
     assert_eq!(call.args[..4], strs(&["pr", "edit", "12", "--body-file"]));
     assert_eq!(call.args[5..], strs(&["--add-label", "x"]));
     assert_eq!(std::fs::read_to_string(&call.args[4]).unwrap(), body);

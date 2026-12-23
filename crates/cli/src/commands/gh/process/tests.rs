@@ -20,7 +20,12 @@ fn github_child_status_remains_available_to_the_executable() {
 }
 
 fn gh_repo_env(gh_repo: Option<&str>) -> Option<String> {
-    gh_command(&argv(&["pr", "view"]), None, gh_repo)
+    let env = GhEnv {
+        token_set: true,
+        ..GhEnv::default()
+    };
+    gh_command(&argv(&["pr", "view"]), &Gh::new(&env), gh_repo)
+        .expect("a gh command")
         .get_envs()
         .find(|(key, _)| *key == std::ffi::OsStr::new("GH_REPO"))
         .and_then(|(_, value)| value)

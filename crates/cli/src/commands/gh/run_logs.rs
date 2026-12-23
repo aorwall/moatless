@@ -10,7 +10,7 @@ use clap::Parser;
 use serde::Deserialize;
 use std::io::Write;
 
-use super::process::gh_command_output;
+use super::process::{Gh, gh_command_output};
 use super::repo::{current_git_branch, parse_repo_arg};
 
 /// The `run view` flags this path models. Without `--log` or `--log-failed`
@@ -65,13 +65,13 @@ fn reads_actions_log(arg: &str) -> bool {
 
 pub(super) fn run(
     args: &RunLogArgs,
-    token: Option<&str>,
+    gh: &Gh<'_>,
     gh_repo: Option<&str>,
 ) -> Result<(), Box<dyn std::error::Error>> {
     let (owner, repo) = resolve_repo(args, gh_repo)?;
     let jobs = match args.job {
-        Some(id) => vec![one_job(&owner, &repo, id, token)?],
-        None => run_jobs(args, &owner, &repo, token)?,
+        Some(id) => vec![one_job(&owner, &repo, id, gh)?],
+        None => run_jobs(args, &owner, &repo, gh)?,
     };
 
     let selected: Vec<&Job> = if args.log_failed && args.job.is_none() {
@@ -85,7 +85,7 @@ pub(super) fn run(
     }
 
     for job in selected {
-        print_job(&owner, &repo, job, token)?;
+        print_job(&owner, &repo, job, gh)?;
     }
     Ok(())
 }
@@ -138,14 +138,10 @@ fn one_job(
     owner: &str,
     repo: &str,
     id: u64,
-    token: Option<&str>,
+    gh: &Gh<'_>,
 ) -> Result<Job, Box<dyn std::error::Error>> {
-    let body = api(
-        &format!("repos/{owner}/{repo}/actions/jobs/{id}"),
-        &[],
-        token,
-    )
-    .map_err(|e| format!("could not read job {id}: {e}"))?;
+    let body = api(&format!("repos/{owner}/{repo}/actions/jobs/{id}"), &[], gh)
+        .map_err(|e| format!("could not read job {id}: {e}"))?;
     serde_json::from_slice(&body).map_err(|e| format!("could not read job {id}: {e}").into())
 }
 
@@ -153,15 +149,15 @@ fn run_jobs(
     args: &RunLogArgs,
     owner: &str,
     repo: &str,
-    token: Option<&str>,
+    gh: &Gh<'_>,
 ) -> Result<Vec<Job>, Box<dyn std::error::Error>> {
-    let run_id = run_id(args, owner, repo, token)?;
+    let run_id = run_id(args, owner, repo, gh)?;
     // `--slurp` is what makes the body parseable: `--paginate` alone prints one
     // JSON object per page, and two pages concatenated parse as nothing.
     let body = api(
         &format!("repos/{owner}/{repo}/actions/runs/{run_id}/jobs"),
         &["--paginate", "--slurp"],
-        token,
+        gh,
     )
     .map_err(|e| format!("could not list the jobs in run {run_id}: {e}"))?;
     let pages: Vec<JobPage> = serde_json::from_slice(&body)
@@ -183,7 +179,7 @@ fn run_id(
     args: &RunLogArgs,
     owner: &str,
     repo: &str,
-    token: Option<&str>,
+    gh: &Gh<'_>,
 ) -> Result<String, Box<dyn std::error::Error>> {
     if let Some(id) = &args.run_id {
         return Ok(id.clone());
@@ -204,7 +200,7 @@ fn run_id(
         "--jq".to_string(),
         ".[0].databaseId".to_string(),
     ];
-    let out = gh_command_output(&argv, token, None)?;
+    let out = gh_command_output(&argv, gh, None)?;
     let id = String::from_utf8_lossy(&out).trim().to_string();
     if id.is_empty() {
         return Err(
@@ -214,14 +210,10 @@ fn run_id(
     Ok(id)
 }
 
-fn api(
-    endpoint: &str,
-    extra: &[&str],
-    token: Option<&str>,
-) -> Result<Vec<u8>, Box<dyn std::error::Error>> {
+fn api(endpoint: &str, extra: &[&str], gh: &Gh<'_>) -> Result<Vec<u8>, Box<dyn std::error::Error>> {
     let mut argv = vec!["api".to_string(), endpoint.to_string()];
     argv.extend(extra.iter().map(ToString::to_string));
-    gh_command_output(&argv, token, None)
+    gh_command_output(&argv, gh, None)
 }
 
 /// Write one job's heading, then its whole log.
@@ -232,7 +224,7 @@ fn print_job(
     owner: &str,
     repo: &str,
     job: &Job,
-    token: Option<&str>,
+    gh: &Gh<'_>,
 ) -> Result<(), Box<dyn std::error::Error>> {
     if !job.complete() {
         println!(
@@ -248,7 +240,7 @@ fn print_job(
     let log = api(
         &format!("repos/{owner}/{repo}/actions/jobs/{}/logs", job.id),
         &["--allow-escape-sequences"],
-        token,
+        gh,
     )
     .map_err(|e| {
         format!(

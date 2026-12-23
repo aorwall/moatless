@@ -485,7 +485,7 @@ mod tests {
             login: crate::config::LoginEnv::default(),
             sandbox_grpc_port: "50052".to_string(),
             gh_repo: None,
-            github_token_set: false,
+            gh_env: crate::config::GhEnv::default(),
             under_claude_code: false,
             repo_instructions_max_bytes:
                 moatless_workspace_types::instructions::DEFAULT_INSTRUCTIONS_MAX_BYTES,

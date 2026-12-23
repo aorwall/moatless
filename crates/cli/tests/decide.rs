@@ -127,7 +127,7 @@ async fn each_fails_the_command_after_every_row_when_an_item_failed() {
         login: moatless_cli::config::LoginEnv::default(),
         sandbox_grpc_port: "50052".to_string(),
         gh_repo: None,
-        github_token_set: false,
+        gh_env: moatless_cli::config::GhEnv::default(),
         under_claude_code: false,
         repo_instructions_max_bytes:
             moatless_workspace_types::instructions::DEFAULT_INSTRUCTIONS_MAX_BYTES,

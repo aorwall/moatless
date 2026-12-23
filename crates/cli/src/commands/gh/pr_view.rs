@@ -10,7 +10,7 @@ use clap::Parser;
 use serde::Deserialize;
 use std::fmt::Write as _;
 
-use super::process::gh_command_output;
+use super::process::{Gh, gh_command_output};
 use super::repo::parse_pull_request_url;
 
 /// The `pr view` flags this path models.
@@ -44,10 +44,10 @@ pub(super) fn parse(argv: Vec<String>) -> Option<PrViewArgs> {
 
 pub(super) fn run(
     args: &PrViewArgs,
-    token: Option<&str>,
+    gh: &Gh<'_>,
     gh_repo: Option<&str>,
 ) -> Result<(), Box<dyn std::error::Error>> {
-    print!("{}", render(&fetch(args, token, gh_repo)?));
+    print!("{}", render(&fetch(args, gh, gh_repo)?));
     Ok(())
 }
 
@@ -138,10 +138,10 @@ struct ReviewComment {
 
 fn fetch(
     args: &PrViewArgs,
-    token: Option<&str>,
+    gh: &Gh<'_>,
     gh_repo: Option<&str>,
 ) -> Result<Conversation, Box<dyn std::error::Error>> {
-    let header = fetch_header(args, token, gh_repo)?;
+    let header = fetch_header(args, gh, gh_repo)?;
     let pr = parse_pull_request_url(&header.url).ok_or_else(|| {
         format!(
             "`gh pr view` named no pull request URL to read the conversation from (got `{}`)",
@@ -154,13 +154,13 @@ fn fetch(
         comments: fetch_list(
             &format!("{repo}/issues/{number}/comments"),
             "conversation comments",
-            token,
+            gh,
         )?,
-        reviews: fetch_list(&format!("{repo}/pulls/{number}/reviews"), "reviews", token)?,
+        reviews: fetch_list(&format!("{repo}/pulls/{number}/reviews"), "reviews", gh)?,
         review_comments: fetch_list(
             &format!("{repo}/pulls/{number}/comments"),
             "review comments",
-            token,
+            gh,
         )?,
         header,
     })
@@ -168,7 +168,7 @@ fn fetch(
 
 fn fetch_header(
     args: &PrViewArgs,
-    token: Option<&str>,
+    gh: &Gh<'_>,
     gh_repo: Option<&str>,
 ) -> Result<Header, Box<dyn std::error::Error>> {
     let mut argv = vec!["pr".to_string(), "view".to_string()];
@@ -182,7 +182,7 @@ fn fetch_header(
     argv.push("--json".to_string());
     argv.push(HEADER_FIELDS.to_string());
 
-    let out = gh_command_output(&argv, token, gh_repo)?;
+    let out = gh_command_output(&argv, gh, gh_repo)?;
     serde_json::from_slice(&out)
         .map_err(|e| format!("could not read the pull request `gh pr view` returned: {e}").into())
 }
@@ -191,7 +191,7 @@ fn fetch_header(
 fn fetch_list<T: serde::de::DeserializeOwned>(
     endpoint: &str,
     what: &str,
-    token: Option<&str>,
+    gh: &Gh<'_>,
 ) -> Result<Vec<T>, Box<dyn std::error::Error>> {
     // `--slurp` is what makes the body parseable: `--paginate` alone prints one
     // JSON array per page, and two pages concatenated parse as nothing.
@@ -201,7 +201,7 @@ fn fetch_list<T: serde::de::DeserializeOwned>(
         "--paginate".to_string(),
         "--slurp".to_string(),
     ];
-    let body = gh_command_output(&argv, token, None)
+    let body = gh_command_output(&argv, gh, None)
         .map_err(|e| format!("could not read this pull request's {what}: {e}"))?;
     parse_pages(&body).map_err(|e| {
         format!("could not read this pull request's {what}: unexpected response ({e})").into()

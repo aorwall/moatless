@@ -2,15 +2,21 @@
 
 use std::io::Write;
 
+use crate::config::{GIT_CREDENTIAL_FILL_ENV, GhEnv};
+
 /// The socket a sandbox's `gh` sends every request over, which the backend
 /// answers with a live token. Must match the one `moatless-sandbox` binds.
 const GITHUB_PROXY_SOCKET: &str = "/run/moatless/github.sock";
 
-/// `env_token_set` is [`Config::github_token_set`](crate::config::Config::github_token_set).
-pub(crate) fn github_token_for_gh(env_token_set: bool) -> Option<String> {
+/// The token to hand `gh`; see [`resolve_gh_token`]. `None` under a
+/// `git credential fill` this CLI started, which must not start another.
+pub(crate) fn github_token_for_gh(env: &GhEnv) -> Option<String> {
+    if env.in_credential_fill {
+        return None;
+    }
     resolve_gh_token(
         std::path::Path::new(GITHUB_PROXY_SOCKET).exists(),
-        env_token_set,
+        env.token_set,
         || git_credential_password("github.com").ok(),
     )
 }
@@ -34,6 +40,7 @@ fn resolve_gh_token(
 fn git_credential_password(host: &str) -> Result<String, Box<dyn std::error::Error>> {
     let mut child = std::process::Command::new("git")
         .args(["credential", "fill"])
+        .env(GIT_CREDENTIAL_FILL_ENV, "1")
         .stdin(std::process::Stdio::piped())
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::null())

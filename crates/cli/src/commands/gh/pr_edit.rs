@@ -10,8 +10,7 @@ use std::io::Write as _;
 use clap::Parser;
 use serde::Deserialize;
 
-use super::process::gh_command;
-use super::process::gh_command_output;
+use super::process::{Gh, gh_command, gh_command_output};
 use super::repo::{RepoTarget, parse_pull_request_url, resolve_repo};
 use super::task_footer;
 use super::typed::read_body;
@@ -58,7 +57,7 @@ struct PullRequest {
 pub(super) async fn run(
     client: &MoatClient,
     args: PrEditArgs,
-    token: Option<&str>,
+    gh: &Gh<'_>,
     gh_repo: Option<&str>,
 ) -> Result<(), Box<dyn std::error::Error>> {
     let (target, number) = target(client, &args, gh_repo).await?;
@@ -69,7 +68,7 @@ pub(super) async fn run(
     let path = format!("repos/{}/pulls/{number}", target.slug());
     if let Some(body) = read_body(args.body, args.body_file.as_deref())? {
         let body = task_footer::kept(body, || {
-            let current = gh_command_output(&["api".to_string(), path.clone()], token, None)?;
+            let current = gh_command_output(&["api".to_string(), path.clone()], gh, None)?;
             Ok(serde_json::from_slice::<PullRequest>(&current)?
                 .body
                 .unwrap_or_default())
@@ -78,7 +77,7 @@ pub(super) async fn run(
     }
 
     let gh_args = ["api", "-X", "PATCH", &path, "--input", "-"].map(String::from);
-    let mut child = gh_command(&gh_args, token, None)
+    let mut child = gh_command(&gh_args, gh, None)?
         .stdin(std::process::Stdio::piped())
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::piped())

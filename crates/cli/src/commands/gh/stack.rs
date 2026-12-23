@@ -8,9 +8,8 @@ use std::collections::HashSet;
 use moatless_api_client::WithRaw;
 use moatless_api_schemas::github::GithubBindPrRequest;
 
-use super::process::{command_status, gh_command, gh_command_output};
+use super::process::{Gh, command_status, gh_command, gh_command_output};
 use super::repo::{PullRequestRef, RepoTarget, parse_pull_request_url, resolve_repo};
-use super::token::github_token_for_gh;
 use crate::client::MoatClient;
 use crate::config::Config;
 use crate::output;
@@ -29,9 +28,9 @@ pub(super) async fn run_stack(
     invocation: StackInvocation,
     json: bool,
 ) -> Result<(), Box<dyn std::error::Error>> {
-    let token = github_token_for_gh(cfg.github_token_set);
+    let gh = Gh::new(&cfg.gh_env);
     let gh_repo = super::repo::origin_gh_repo(client, cfg).await;
-    let status = gh_command(&invocation.args, token.as_deref(), gh_repo.as_deref())
+    let status = gh_command(&invocation.args, &gh, gh_repo.as_deref())?
         .status()
         .map_err(|e| format!("failed to run gh: {e} (is the gh CLI installed?)"))?;
     if !status.success() {
@@ -53,13 +52,7 @@ pub(super) async fn run_stack(
         return Ok(());
     };
 
-    let prs = stack_prs_to_bind(
-        client,
-        &invocation.args,
-        token.as_deref(),
-        gh_repo.as_deref(),
-    )
-    .await?;
+    let prs = stack_prs_to_bind(client, &invocation.args, &gh, gh_repo.as_deref()).await?;
     if prs.is_empty() {
         return Ok(());
     }
@@ -92,7 +85,7 @@ pub(super) async fn run_stack(
 async fn stack_prs_to_bind(
     client: &MoatClient,
     args: &[String],
-    token: Option<&str>,
+    gh: &Gh<'_>,
     gh_repo: Option<&str>,
 ) -> Result<Vec<PullRequestRef>, Box<dyn std::error::Error>> {
     let subcommand = args.get(1).map(String::as_str);
@@ -106,14 +99,14 @@ async fn stack_prs_to_bind(
                     refs.push(pr);
                     continue;
                 }
-                if let Some(pr) = resolve_pr_target(&owner, &repo, &operand, token)? {
+                if let Some(pr) = resolve_pr_target(&owner, &repo, &operand, gh)? {
                     refs.push(pr);
                 }
             }
         }
         Some("submit") => {
-            for branch in stack_view_branch_names(token, gh_repo)? {
-                if let Some(pr) = resolve_pr_target(&owner, &repo, &branch, token)? {
+            for branch in stack_view_branch_names(gh, gh_repo)? {
+                if let Some(pr) = resolve_pr_target(&owner, &repo, &branch, gh)? {
                     refs.push(pr);
                 }
             }
@@ -148,7 +141,7 @@ fn stack_link_operands(args: &[String]) -> Vec<String> {
 }
 
 fn stack_view_branch_names(
-    token: Option<&str>,
+    gh: &Gh<'_>,
     gh_repo: Option<&str>,
 ) -> Result<Vec<String>, Box<dyn std::error::Error>> {
     let args = vec![
@@ -156,7 +149,7 @@ fn stack_view_branch_names(
         "view".to_string(),
         "--json".to_string(),
     ];
-    let out = gh_command_output(&args, token, gh_repo)?;
+    let out = gh_command_output(&args, gh, gh_repo)?;
     let value: serde_json::Value = serde_json::from_slice(&out)?;
     let branches = value
         .get("branches")
@@ -173,7 +166,7 @@ fn resolve_pr_target(
     owner: &str,
     repo: &str,
     target: &str,
-    token: Option<&str>,
+    gh: &Gh<'_>,
 ) -> Result<Option<PullRequestRef>, Box<dyn std::error::Error>> {
     let repo_flag = format!("{owner}/{repo}");
     let args = vec![
@@ -185,7 +178,7 @@ fn resolve_pr_target(
         "--json".to_string(),
         "number,url".to_string(),
     ];
-    let out = match gh_command_output(&args, token, None) {
+    let out = match gh_command_output(&args, gh, None) {
         Ok(out) => out,
         Err(_) => return Ok(None),
     };

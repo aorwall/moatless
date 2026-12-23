@@ -12,8 +12,7 @@ use moatless_api_schemas::github::{GithubExternalEventRequest, GithubExternalEve
 use moatless_types::adapter::render_footer;
 
 use super::api_footer::with_footer;
-use super::process::{command_status, gh_command, gh_command_output, passthrough};
-use super::token::github_token_for_gh;
+use super::process::{Gh, command_status, gh_command, gh_command_output, passthrough};
 use crate::client::MoatClient;
 use crate::config::Config;
 
@@ -100,8 +99,8 @@ pub(super) async fn run_api(
     };
     let args = footered.as_ref().map_or(args, |f| f.args.as_slice());
 
-    let token = github_token_for_gh(cfg.github_token_set);
-    let output = gh_command(args, token.as_deref(), gh_repo)
+    let gh = Gh::new(&cfg.gh_env);
+    let output = gh_command(args, &gh, gh_repo)?
         .stderr(std::process::Stdio::inherit())
         .output()
         .map_err(|e| format!("failed to run gh: {e} (is the gh CLI installed?)"))?;
@@ -120,7 +119,7 @@ pub(super) async fn run_api(
                 // The review id recognises none of the comments the same call
                 // created; see `review_comment_ids`.
                 if created.kind == ApiCreated::Review {
-                    for comment_id in review_comment_ids(&created, id, token.as_deref()) {
+                    for comment_id in review_comment_ids(&created, id, &gh) {
                         record_event(
                             client,
                             &task_id,
@@ -175,7 +174,7 @@ async fn record_event(
 /// Each arrives as its own webhook under its own id, unrecognised by the review
 /// id, so the ids are read back from the endpoint that lists them; a failure
 /// yields none since the review is already recorded.
-fn review_comment_ids(created: &ApiCreation, review_id: u64, token: Option<&str>) -> Vec<u64> {
+fn review_comment_ids(created: &ApiCreation, review_id: u64, gh: &Gh<'_>) -> Vec<u64> {
     // `--slurp` is what makes the body parseable: `--paginate` alone prints one
     // JSON array per page, and two pages concatenated parse as nothing.
     let args = vec![
@@ -184,7 +183,7 @@ fn review_comment_ids(created: &ApiCreation, review_id: u64, token: Option<&str>
         "--paginate".to_string(),
         "--slurp".to_string(),
     ];
-    match gh_command_output(&args, token, None) {
+    match gh_command_output(&args, gh, None) {
         Ok(body) => ids_in_comment_list(&body),
         Err(e) => {
             eprintln!("moat: could not list the review's inline comments: {e}");

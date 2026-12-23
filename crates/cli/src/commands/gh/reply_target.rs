@@ -8,7 +8,7 @@
 
 use serde::Deserialize;
 
-use super::process::gh_command_output;
+use super::process::{Gh, gh_command_output};
 
 /// What the id names, relative to the pull request the caller passed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -61,15 +61,15 @@ pub(super) fn classify(
     repo: &str,
     pr_number: u64,
     comment_id: u64,
-    token: Option<&str>,
+    gh: &Gh<'_>,
 ) -> ReplyTarget {
     let base = format!("repos/{owner}/{repo}");
     let review = lookup(
-        read::<ReviewCommentRef>(&format!("{base}/pulls/comments/{comment_id}"), token)
+        read::<ReviewCommentRef>(&format!("{base}/pulls/comments/{comment_id}"), gh)
             .map(|c| c.map(|c| c.pull_request_url)),
     );
     let issue = lookup(
-        read::<IssueCommentRef>(&format!("{base}/issues/comments/{comment_id}"), token)
+        read::<IssueCommentRef>(&format!("{base}/issues/comments/{comment_id}"), gh)
             .map(|c| c.map(|c| c.issue_url)),
     );
     resolve(review, issue, pr_number)
@@ -114,12 +114,9 @@ fn lookup(read: Result<Option<String>, String>) -> Lookup {
 
 /// One GET for a comment's parent URL: `Ok(None)` is a 404, and an `Err` is a
 /// lookup that never answered.
-fn read<T: serde::de::DeserializeOwned>(
-    endpoint: &str,
-    token: Option<&str>,
-) -> Result<Option<T>, String> {
+fn read<T: serde::de::DeserializeOwned>(endpoint: &str, gh: &Gh<'_>) -> Result<Option<T>, String> {
     let argv = vec!["api".to_string(), endpoint.to_string()];
-    match gh_command_output(&argv, token, None) {
+    match gh_command_output(&argv, gh, None) {
         Ok(body) => serde_json::from_slice(&body)
             .map(Some)
             .map_err(|e| format!("`gh api {endpoint}` returned no readable comment: {e}")),
