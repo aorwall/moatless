@@ -425,7 +425,7 @@ pub(super) fn statement(
                    s.started_at               AS sandbox_started_at,
                    s.desired_state_updated_at AS sandbox_updated_at,
                    COALESCE(rc.running, 0) AS running_commands,
-                   COALESCE(commands.labels, '[]'::jsonb) AS running_command_labels,
+                   COALESCE(commands.running, '[]'::jsonb) AS mirrored_commands,
                    COALESCE(children.child_count, 0) AS child_count,
                    person.latest_user_message_at,
                    queued.latest_queued_message_at,
@@ -480,8 +480,18 @@ pub(super) fn statement(
                -- `queued` and `running` are the pod's non-terminal states;
                -- `running_labels` in sandbox-control names the same two.
                LEFT JOIN LATERAL (
-                   SELECT jsonb_agg(c->>'label' ORDER BY (c->>'startedAtUnixMs')::bigint, c->>'id')
-                          AS labels
+                   SELECT jsonb_agg(
+                              jsonb_build_object(
+                                  'label', c->>'label',
+                                  'turnNumber',
+                                  (SELECT MAX(tt.turn_number)
+                                   FROM task_turns tt
+                                   WHERE tt.task_id = t.task_id
+                                     AND tt.started_at <= to_timestamp(
+                                         (c->>'startedAtUnixMs')::bigint / 1000.0))
+                              )
+                              ORDER BY (c->>'startedAtUnixMs')::bigint, c->>'id'
+                          ) AS running
                    FROM sandbox_unreported_commands u,
                         jsonb_array_elements(u.commands) c
                    WHERE u.task_id = t.task_id

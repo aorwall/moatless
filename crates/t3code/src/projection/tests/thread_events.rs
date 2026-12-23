@@ -241,6 +241,41 @@ fn a_running_turn_arrives_as_its_changed_records_alone() {
     assert_eq!(changes[0].kind, "thread.metadata-updated");
 }
 
+/// A Write says whether it created its file only once it returns.
+#[test]
+fn an_open_thread_is_sent_the_operation_a_returned_write_names() {
+    let write = |result: Option<&str>| {
+        let mut call = call(
+            "msg-2",
+            1,
+            1,
+            "write-1",
+            "Write",
+            json!({ "file_path": "/w/a.txt", "content": "a" }),
+        );
+        match result {
+            Some(result) => call.payload["result"] = json!(result),
+            None => call.status = ActivityStatus::InProgress,
+        }
+        call
+    };
+    let ask = message(1, MessageType::User, "Write it");
+    let projection = |updated: i64, call: Activity| {
+        detail_of(running(updated), &transcript(vec![ask.clone()], vec![call]))
+    };
+    let writing = projection(1, write(None));
+    let mut client = Client::whole(&writing);
+    let mut held = ThreadBaseline::of(&writing);
+    let created = projection(2, write(Some("File created successfully at: /w/a.txt")));
+    assert_eq!(step(&mut client, &mut held, &created), 1);
+    let operation = created["turnItems"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find_map(|item| item.get("operation"));
+    assert_eq!(operation, Some(&json!("create")));
+}
+
 #[test]
 fn a_body_travels_once_only_when_its_message_moves_too() {
     let ask = message(1, MessageType::User, "Fix the build");

@@ -34,7 +34,7 @@ fn conversation(task_id: &str) -> Conversation {
         sandbox_started_at: None,
         sandbox_updated_at: None,
         running_commands: 0,
-        running_command_labels: Vec::new(),
+        mirrored_commands: Vec::new(),
         latest_user_message_at: None,
         latest_queued_message_at: None,
         assistant_model: None,
@@ -1578,3 +1578,4 @@ mod model_switch;
 mod run_output;
 mod secret_requests;
 mod task_requests;
+mod tool_rows;
