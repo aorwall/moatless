@@ -338,7 +338,8 @@ medianDaysApprovalToMerge, recurred}`:
   `moat feedback list --status fixed` and `--status not_relevant` with
   `--since` seven days back, using `statusUpdatedAt − createdAt`.
 - `medianDaysApprovalToMerge` comes from the cluster entries that reached
-  `fixed` through a PR, using `decision.actedAt` and the PR's `mergedAt`.
+  `fixed` through a PR and hold a `mergedAt`, using `decision.actedAt` and
+  that `mergedAt`.
 - `recurred` counts the clusters this run reopened with `recurred: true`: a
   fix that merged but did not hold.
 

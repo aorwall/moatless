@@ -205,7 +205,7 @@ rid=$(moat repos list --json | jq -r --arg u "${url%/pulls/*}" '.[] | select(.re
 
 | Finding | What to do | `status` after |
 |---|---|---|
-| All merged | As *A PR merged* below, with every url in the note; `mergedAt` is the newest one, or now when a PR is on Forgejo, which reports none | `fixed` |
+| All merged | As *A PR merged* below, with every url in the note; `mergedAt` is the newest one, or null when a PR is on Forgejo, which reports none: step 6 then reopens the cluster on a new report, where the time of this run would hide a recurrence | `fixed` |
 | Any open | Nothing | `in-progress` |
 | None open, and any closed unmerged | Clear `childTaskId` and `prs`, flag `followUp` with the closed urls | `proposed` |
 | A PR could not be read | Nothing; report the url and the error | `in-progress` |
@@ -236,7 +236,7 @@ with `created:<` its oldest `createdAt` rather than match a partial set.
 
 | Finding | What to do | `status` after |
 |---|---|---|
-| A PR merged | Stage every member `fixed`, note `Fixed by <PR url> (feedback-triage <slug>)` (§ "Stage the closes"); store `pr` and `mergedAt` | `fixed` |
+| A PR merged | Read the task's latest result first, as below. When it names no other PR, stage every member `fixed`, note `Fixed by <PR url> (feedback-triage <slug>)` (§ "Stage the closes"); store `pr` and `mergedAt` | `fixed` |
 | A PR is open | Store `pr`, nothing else | `in-progress` |
 | A PR closed unmerged, and no open one | Read the task's latest result first, as below. When it names no other PR, clear `childTaskId`, flag `followUp: "PR closed unmerged"` | `proposed` |
 | No PR, and `workState` is `done`, `errored` or `closed` | Read its latest result first, as below. When it names no PR, clear `childTaskId`, flag `followUp` with that result | `proposed` |
@@ -244,9 +244,13 @@ with `created:<` its oldest `createdAt` rather than match a partial set.
 
 The search sees only the owner's GitHub repository, so a fix made in another
 repository or on Forgejo looks like no PR, or like the closed one it replaced.
-Before you clear `childTaskId`, read `moat tasks status "$childTaskId"
---result`. When it names PRs that carry the fix, store their urls as `prs`,
-leave `childTaskId` set, and follow the `prs` table above instead.
+A fix can also span several PRs, of which the search finds one. Before you
+stage a close or clear `childTaskId`, read `moat tasks status "$childTaskId"
+--result`. While `workState` is `working`, `running_commands` or
+`waiting_for_children`, more PRs may come: leave the cluster `in-progress`.
+When the result names other PRs that carry the fix, store every url of the
+fix as `prs`, the one the search found included, leave `childTaskId` set, and
+follow the `prs` table above instead.
 
 A `proposed` cluster with `followUp` goes back on the next page, so a person
 can approve it again or reject it.
