@@ -457,7 +457,13 @@ fn build_managed_command_note(config: &Config) -> Option<String> {
          --port <port> --command \"<command>\"`. The preview proxy routes \
          only a Script's declared port, so the same server under `moat cmd \
          run` serves locally while its preview URL answers 404. Running the \
-         name again attaches rather than starting a second copy. Check your \
+         name again attaches rather than starting a second copy. A Script \
+         does not keep the sandbox awake unless someone is loading its \
+         preview, and a sandbox stop ends it and deletes gitignored files such \
+         as `node_modules`. For a preview you hand to someone, add \
+         `--run-on-start`, which starts it again with the sandbox, and have \
+         the command install its dependencies first, as in `bun install && \
+         bun run dev`; the URL is dead while the sandbox is stopped. Check your \
          own server at `http://localhost:<port>`: the preview URL needs a \
          signed-in browser, so from inside the sandbox it answers 403 or a \
          sign-in page."
@@ -1322,6 +1328,8 @@ mod tests {
         assert!(subprocess.contains("that wake is guaranteed"));
         assert!(subprocess.contains("kill it once the work that needed it is done"));
         assert!(subprocess.contains("moat tasks scripts $TASK_ID run <name>"));
+        assert!(subprocess.contains("add `--run-on-start`"));
+        assert!(subprocess.contains("A Script does not keep the sandbox awake"));
         assert!(subprocess.contains("Check your own server at `http://localhost:<port>`"));
 
         let tmux = build_prompt_append(&test_config(true), &test_request());
@@ -1414,7 +1422,8 @@ mod tests {
 
         assert!(append.contains("_Truncated at"));
         assert!(append.contains(&format!("read `{api_dir}/CLAUDE.md` for the rest._")));
-        assert!(append.len() < body.len() + 4096);
+        assert!(append.contains(&body[..DEFAULT_INSTRUCTIONS_MAX_BYTES]));
+        assert!(!append.contains(&body[..=DEFAULT_INSTRUCTIONS_MAX_BYTES]));
     }
 
     /// The cap Helm sets replaces the default.

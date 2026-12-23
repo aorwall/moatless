@@ -14,7 +14,7 @@
 # `minCli` is the Claude Code version the model needs, which the pinned
 # `CLAUDE_CLI_VERSION` must reach; `routable` is whether the proxy at
 # `ANTHROPIC_BASE_URL`, or else the backend gateway, lists it (`?`: neither
-# answered). The Anthropic pricing rows for each `latest`
+# listed any Claude model). The Anthropic pricing rows for each `latest`
 # name follow, beside the price the catalog charges now.
 
 set -euo pipefail
@@ -67,12 +67,17 @@ if [ -n "${ANTHROPIC_BASE_URL:-}" ] && [ -n "${ANTHROPIC_API_KEY:-}" ]; then
 fi
 # The backend gateway's Anthropic route has no `/v1/models`, and a pod's key
 # variables can be empty, so ask its OpenAI-side list with the task token.
+# `X-Moatless-Auth-Mode` keeps the task user's ChatGPT login out of it: that
+# upstream answers 400 without `client_version`, and lists only GPT models with it.
 token_file=${MOATLESS_E2E_TOKEN_FILE:-/run/moatless/.user_auth_token}
 if [ -z "$routable_ids" ] && [ -n "${BACKEND_API_URL:-}" ] && [ -s "$token_file" ]; then
   routable_ids=$(curl -fsS -m 30 "$BACKEND_API_URL/llm/openai/v1/models" \
     -H "Authorization: Bearer $(cat "$token_file")" \
+    -H "X-Moatless-Auth-Mode: api-key-or-hub" \
     | jq -r '.data[].id' 2>/dev/null || true)
 fi
+# A list with no Claude model is another provider's, and says nothing here.
+grep -q '^claude-' <<<"$routable_ids" || routable_ids=""
 
 echo "== catalog vs upstream T3 (pinned claude-code $pinned)"
 printf 'alias\tours\tlatest\tname\tminCli\troutable\n'

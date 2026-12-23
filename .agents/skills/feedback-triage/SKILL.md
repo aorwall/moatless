@@ -92,7 +92,7 @@ A cluster entry's data, which is also the page record `clusters/<slug>`:
  "status": "proposed", "pages": ["feedback-triage-2026-10-26"],
  "decision": {"key": "…", "updatedAt": "…", "decision": "approve", "login": "…",
  "note": "", "actedAt": "…"}, "laterDecisions": [], "childTaskId": "…",
- "pr": "…", "mergedAt": "…",
+ "pr": "…", "prs": ["<PR url>", "…"], "mergedAt": "…",
  "deferUntil": "<YYYY-MM-DD>", "followUp": "…", "recurred": false}
 ```
 
@@ -106,6 +106,10 @@ also hold ids in `allMembers` or an `allMembersKey` entry, which it merges in:
 <skill>/scripts/members.sh read "$slug" > ids.json   # JSON array of every id
 jq '.members // []' "clusters/$slug.json" | <skill>/scripts/members.sh add "$slug"
 ```
+
+`prs` lists every PR of a fix that takes more than one, or that a search of the
+owner's GitHub repository cannot find, such as one on Forgejo. Step 3 reads
+it instead of searching.
 
 `status` is `proposed`, `in-progress`, `fixed`, `closed`, `rejected` or
 `deferred`. Steps 2 and 3 set it; step 6 sets it back to `proposed` when a
@@ -130,8 +134,8 @@ admin confirms them.
 ## 3. Follow up on fix tasks
 
 Follow `references/acting.md`, step 3: find each `in-progress` cluster's PR by
-the `Feedback-triage: <slug>` line in its body, and stage the members' close
-as `fixed` once it merges.
+the `prs` list on its entry or the `Feedback-triage: <slug>` line in its body,
+and stage the members' close as `fixed` once every PR of the fix has merged.
 
 ## 4. Take the batch
 
@@ -199,10 +203,10 @@ The label only seeds step 6, so a wrong one costs little.
    | `fixed`, the item's `createdAt` before `mergedAt` | Joins the full set only (`members.sh add`), and the cluster stays `fixed` and off the page: add its id to the staged set (`staged.sh read`, append it, `staged.sh set`), and give the entry `closes: {status: "fixed", note: "Fixed by <pr> (feedback-triage <slug>)"}` when it has none, so the restage in `references/acting.md` § "Stage the closes" closes it as `fixed` with the cluster's note. It predates the fix, so it is no recurrence |
    | `fixed` reported after `mergedAt` or with no `mergedAt`, `closed` or `rejected` | Reopens it: `status: proposed`, `recurred: true`, keep `decision`, `pr` and `mergedAt` so the page shows the earlier outcome |
 
-   A reopen also sets `bucket`, `priority.rank` and `childTaskId` to null:
-   step 8 skips a cluster left in `close`, and `scripts/create-fix-task.sh`
+   A reopen also sets `bucket`, `priority.rank`, `childTaskId` and `prs` to
+   null: step 8 skips a cluster left in `close`, `scripts/create-fix-task.sh`
    leaves out any cluster whose `childTaskId` is set, so a stale one is never
-   fixed again.
+   fixed again, and step 3 would close it on the earlier fix's merged `prs`.
 2. **Group the rest by owner and label, then merge groups that share a root
    cause.**
 

@@ -161,7 +161,7 @@ for s in "${todo[@]}"; do
   for _ in 1 2 3; do
     entry "$s" >"$dir/entry.json" || continue
     jq --arg t "$tid" --arg now "$now" --argjson d "$dec" \
-      '.data + {status: "in-progress", childTaskId: $t, followUp: null,
+      '.data + {status: "in-progress", childTaskId: $t, prs: null, followUp: null,
                 decision: {key: $d.key, updatedAt: $d.updatedAt, decision: $d.decision,
                            login: $d.login, note: $d.note, actedAt: $now}}' \
       "$dir/entry.json" >"$dir/data.json"
