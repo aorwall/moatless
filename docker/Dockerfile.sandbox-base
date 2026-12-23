@@ -350,6 +350,18 @@ RUN MOLD_VERSION="${MOLD_VERSION}" bash /tmp/install-mold.sh \
     && sccache --version
 COPY docker/sccache/sccache-env.sh /etc/sandbox-env.d/sccache-env.sh
 
+# `cargo sqlx`, which scripts/sqlx-prepare.sh runs. Keep the version equal to
+# `sqlx` in Cargo.lock and the features equal to the ones that script names.
+# CARGO_HOME is a tmpfs, deliberately: a registry seeded in /opt/cargo as root is
+# one the moatless user cannot write.
+# renovate: datasource=crate depName=sqlx-cli
+ARG SQLX_CLI_VERSION=0.9.0
+RUN --mount=type=tmpfs,target=/tmp/sqlx-build \
+    CARGO_HOME=/tmp/sqlx-build/cargo CARGO_TARGET_DIR=/tmp/sqlx-build/target \
+        cargo install "sqlx-cli@${SQLX_CLI_VERSION}" --locked --no-default-features \
+            --features postgres,rustls --root /usr/local --no-track \
+    && cargo sqlx --version
+
 # Install Bun (also exposed as /usr/local/bin/bun and /usr/local/bin/bunx)
 ARG BUN_VERSION=1.4.4
 ENV BUN_INSTALL=/opt/bun
@@ -412,7 +424,7 @@ ARG PLAYWRIGHT_VERSION=1.66.1
 # before the floor. Renovate moves consumers a week after this image, so a bump
 # keeps the previous floor here. CI's `playwright-pins` job fails on a missing
 # build and warns on an unused one.
-ARG PLAYWRIGHT_COMPAT_VERSIONS="1.65.0 1.65.2 1.66.0"
+ARG PLAYWRIGHT_COMPAT_VERSIONS="1.64.1 1.65.0 1.65.2 1.66.0"
 # Drives `playwright-cli`; `1.62.0` added the `cli` subcommand it calls.
 # renovate: datasource=npm depName=playwright
 ARG PLAYWRIGHT_CLI_VERSION=1.66.1

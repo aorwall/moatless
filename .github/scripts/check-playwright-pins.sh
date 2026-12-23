@@ -72,6 +72,16 @@ while read -r repo lockfile is_local; do
 				| select(.key | test("^node_modules/(playwright|playwright-core|@playwright/test)$"))
 				| .value.version' | sort -u)
 		;;
+	*pnpm-lock.yaml)
+		# The `importers` block only: `packages` also lists copies that
+		# nothing in the repo imports.
+		wanted=$(printf '%s\n' "$content" |
+			awk '/^[^ ]/ { importers = ($1 == "importers:") }
+				/^      [^ ]/ { name = $1; gsub(/[\047":]/, "", name) }
+				importers && /^        version: / && name ~ /^(playwright|playwright-core|@playwright\/test)$/ {
+					sub(/\(.*/, "", $2); print $2
+				}' | sort -u)
+		;;
 	*)
 		wanted=$(printf '%s' "$content" |
 			{ grep -oE '"(playwright|playwright-core|@playwright/test)": \["[^"]*@[0-9]+\.[0-9]+\.[0-9]+"' || true; } |
