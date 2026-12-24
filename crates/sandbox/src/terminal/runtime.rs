@@ -470,6 +470,10 @@ impl TerminalManager {
             pid,
         } = spawned;
 
+        // Held until the session is recorded, since `finish_session` drops the
+        // exit of one it cannot find: a shell that exits at once would otherwise
+        // show as running for good.
+        let mut inner = self.inner.lock().await;
         let reader_manager = self.clone();
         let reader_key = key.clone();
         let reader_handle = tokio::runtime::Handle::current();
@@ -499,7 +503,6 @@ impl TerminalManager {
             }
         });
 
-        let mut inner = self.inner.lock().await;
         let session = inner.sessions.entry(key).or_insert_with(|| {
             let (events, _receiver) = broadcast::channel(TERMINAL_EVENT_BUFFER);
             Session {
