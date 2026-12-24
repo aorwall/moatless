@@ -18,7 +18,7 @@ fails CI when they disagree.
 ### Claude Code
 
 <!-- renovate: datasource=npm depName=@anthropic-ai/claude-code -->
-`@anthropic-ai/claude-code` 2.1.357
+`@anthropic-ai/claude-code` 2.1.358
 
 Proprietary. The package's `LICENSE.md` reads:
 

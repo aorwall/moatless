@@ -608,7 +608,7 @@ RUN --mount=type=tmpfs,target=/root/.npm npm install -g "@openai/codex@${CODEX_C
 # Anthropic's native binary, checked against the release's GPG-signed manifest
 # (code.claude.com/docs/en/setup#binary-integrity-and-code-signing). The key's
 # fingerprint is pinned here: a manifest signed by any other key fails the build.
-ARG CLAUDE_CLI_VERSION=2.1.357
+ARG CLAUDE_CLI_VERSION=2.1.358
 ARG CLAUDE_RELEASE_KEY_FINGERPRINT=31DDDE24DDFAB679F42D7BD2BAA929FF1A7ECACE
 RUN set -eu \
     && case "$(dpkg --print-architecture)" in \
