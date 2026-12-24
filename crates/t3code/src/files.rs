@@ -393,11 +393,26 @@ fn metadata_entry(stat: PathStat) -> Value {
     entry
 }
 
+/// Why [`write_file`] wrote nothing.
+#[derive(Debug)]
+pub enum WriteFileError {
+    Access(WorkspaceAccessError),
+    /// The file holds a text the save may not replace, or is gone.
+    ChangedOnDisk,
+}
+
+impl From<WorkspaceAccessError> for WriteFileError {
+    fn from(error: WorkspaceAccessError) -> Self {
+        Self::Access(error)
+    }
+}
+
 /// A file written into the conversation's worktree (`projects.writeFile`).
 ///
 /// Gated by [`workspace::written_conversation`], not `addressed_`; never
 /// resolved like [`read_file`], or mention resolution would overwrite instead
-/// of creating.
+/// of creating. `if_revisions` names the texts it may replace, `None` any;
+/// a sandbox too old to check them refuses rather than overwrites.
 pub async fn write_file(
     reads: &T3Reads,
     sandboxes: &dyn SandboxConnector,
@@ -405,18 +420,34 @@ pub async fn write_file(
     cwd: &str,
     relative_path: &str,
     contents: &str,
-) -> Result<Value, WorkspaceAccessError> {
+    if_revisions: Option<Vec<String>>,
+) -> Result<Value, WriteFileError> {
     let conversations = reads.conversations();
     let task_id = workspace::written_conversation(conversations, viewer, cwd).await?;
-    sandboxes
+    let client = sandboxes
         .sandbox_client(&task_id)
         .await
-        .map_err(WorkspaceAccessError::NotRunning)?
-        .write_file_for_task(Some(&task_id), relative_path, contents)
-        .await
-        .map_err(|status| {
-            WorkspaceAccessError::Sandbox(classify_grpc_error(status, "write_file"))
-        })?;
+        .map_err(WorkspaceAccessError::NotRunning)?;
+    let written = match if_revisions {
+        Some(if_revisions) => {
+            client
+                .write_file_if_unchanged(sandbox_proto::WriteFileIfUnchangedRequest {
+                    path: relative_path.to_string(),
+                    content: contents.to_string(),
+                    task_id: Some(task_id),
+                    if_revisions,
+                })
+                .await
+        }
+        None => client
+            .write_file_for_task(Some(&task_id), relative_path, contents)
+            .await
+            .map(|()| true),
+    }
+    .map_err(|status| WorkspaceAccessError::Sandbox(classify_grpc_error(status, "write_file")))?;
+    if !written {
+        return Err(WriteFileError::ChangedOnDisk);
+    }
 
     // The path and nothing else: `ProjectWriteFileResult` carries one field
     // (`packages/contracts/src/project.ts:271`).

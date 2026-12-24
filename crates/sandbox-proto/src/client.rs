@@ -22,7 +22,7 @@ use crate::{
     SyncWorkspaceResponse, TaskScript, TerminalAttachRequest, TerminalAttachStreamEvent,
     TerminalClearRequest, TerminalCloseRequest, TerminalOpenRequest, TerminalResizeRequest,
     TerminalRestartRequest, TerminalSessionSnapshot, TerminalWriteRequest, WatchBrowserTabsRequest,
-    WriteFileRequest,
+    WriteFileIfUnchangedRequest, WriteFileRequest,
 };
 use tonic::Streaming;
 use tonic::service::interceptor::InterceptedService;
@@ -378,6 +378,21 @@ impl SandboxClient {
         match result {
             Ok(Ok(_)) => Ok(()),
             Ok(Err(e)) => Err(e),
+            Err(_) => Err(tonic::Status::deadline_exceeded(
+                "Write file gRPC request timed out",
+            )),
+        }
+    }
+
+    /// Write a file unless it changed; `false` when it did and was left alone.
+    pub async fn write_file_if_unchanged(
+        &self,
+        request: WriteFileIfUnchangedRequest,
+    ) -> Result<bool, tonic::Status> {
+        let mut client = self.client.clone();
+        match tokio::time::timeout(SHORT_RPC_TIMEOUT, client.write_file_if_unchanged(request)).await
+        {
+            Ok(result) => result.map(|response| !response.into_inner().changed_on_disk),
             Err(_) => Err(tonic::Status::deadline_exceeded(
                 "Write file gRPC request timed out",
             )),

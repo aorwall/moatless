@@ -29,7 +29,8 @@ use sandbox_proto::{
     TerminalClearRequest, TerminalClearResponse, TerminalCloseRequest, TerminalCloseResponse,
     TerminalOpenRequest, TerminalResizeRequest, TerminalResizeResponse, TerminalRestartRequest,
     TerminalSessionSnapshot, TerminalWriteRequest, TerminalWriteResponse, WakeupJobInfo,
-    WriteFileRequest, WriteFileResponse, scheduled_job_info,
+    WriteFileIfUnchangedRequest, WriteFileIfUnchangedResponse, WriteFileRequest, WriteFileResponse,
+    scheduled_job_info,
 };
 
 use crate::agent::scheduled_job::JobSnapshot;
@@ -826,6 +827,30 @@ impl SandboxService for SandboxServiceImpl {
     }
 
     #[tracing::instrument(skip_all, fields(request_id = %uuid::Uuid::new_v4(), task_id = %self.state.config.task_id))]
+    async fn write_file_if_unchanged(
+        &self,
+        request: Request<WriteFileIfUnchangedRequest>,
+    ) -> Result<Response<WriteFileIfUnchangedResponse>, Status> {
+        let _permit = self.admit_workspace_writer()?;
+        let req = request.into_inner();
+        let context = self.resolve_member_context(req.task_id.as_deref()).await?;
+
+        let written = files::read_write::write_file_if_unchanged(
+            &context.workspace_dir,
+            &req.path,
+            req.content,
+            req.if_revisions,
+        )
+        .await
+        .map_err(file_error_to_status)?;
+
+        info!(path = %req.path, written, "Checked file write via gRPC");
+        Ok(Response::new(WriteFileIfUnchangedResponse {
+            changed_on_disk: !written,
+        }))
+    }
+
+    #[tracing::instrument(skip_all, fields(request_id = %uuid::Uuid::new_v4(), task_id = %self.state.config.task_id))]
     async fn list_files(
         &self,
         request: Request<ListFilesRequest>,
@@ -1284,6 +1309,10 @@ mod tests {
                 .err(),
             service
                 .write_file(Request::new(WriteFileRequest::default()))
+                .await
+                .err(),
+            service
+                .write_file_if_unchanged(Request::new(WriteFileIfUnchangedRequest::default()))
                 .await
                 .err(),
             service

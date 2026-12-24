@@ -691,6 +691,9 @@ service SandboxService {
   rpc GetFileTree(GetFileTreeRequest) returns (GetFileTreeResponse);
   rpc ReadFile(ReadFileRequest) returns (ReadFileResponse);
   rpc WriteFile(WriteFileRequest) returns (WriteFileResponse);
+  // WriteFile, unless the file changed. A method rather than a field on
+  // WriteFileRequest: an older sandbox ignores a field and overwrites.
+  rpc WriteFileIfUnchanged(WriteFileIfUnchangedRequest) returns (WriteFileIfUnchangedResponse);
   rpc ListFiles(ListFilesRequest) returns (ListFilesResponse);
   rpc SearchFilesByName(SearchFilesByNameRequest) returns (SearchFilesByNameResponse);
   // Lines matching a query, found by ripgrep under each repository's ignore
@@ -1283,6 +1286,21 @@ message WriteFileRequest {
 }
 
 message WriteFileResponse {}
+
+message WriteFileIfUnchangedRequest {
+  string path = 1;
+  string content = 2;
+  optional string task_id = 3;
+  // Revisions the write may replace, each
+  // "<UTF-16 length>:<sha256 hex of the UTF-8 bytes>". `content` itself is
+  // always accepted; a missing file never is.
+  repeated string if_revisions = 4;
+}
+
+message WriteFileIfUnchangedResponse {
+  // The file held another text or was gone, and was left as it is.
+  bool changed_on_disk = 1;
+}
 
 message ListFilesRequest {
   string path = 1;      // relative to workspace, default "."

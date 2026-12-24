@@ -139,3 +139,135 @@ async fn a_cwd_outside_the_viewer_s_listing_is_indistinguishable_from_an_unknown
         );
     }
 }
+
+/// A Sandbox that serves only the two file writes, recording each call.
+struct WritableSandbox {
+    /// Whether its image has `WriteFileIfUnchanged`.
+    checks: bool,
+    calls: std::sync::Mutex<Vec<String>>,
+    url: String,
+}
+
+impl WritableSandbox {
+    async fn start(checks: bool) -> Arc<Self> {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let sandbox = Arc::new(Self {
+            checks,
+            calls: std::sync::Mutex::default(),
+            url: format!("http://{}", listener.local_addr().unwrap()),
+        });
+        let served = sandbox.clone();
+        let router = axum::Router::new()
+            .fallback(move |request: axum::extract::Request| served.clone().answer(request));
+        tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
+        sandbox
+    }
+
+    async fn answer(
+        self: Arc<Self>,
+        request: axum::extract::Request,
+    ) -> axum::http::Response<tonic::body::Body> {
+        let method = request.uri().path().rsplit('/').next().unwrap().to_string();
+        self.calls.lock().unwrap().push(method.clone());
+        match method.as_str() {
+            "WriteFile" => {
+                let write =
+                    tower::service_fn(|_: tonic::Request<sandbox_proto::WriteFileRequest>| {
+                        std::future::ready(Ok::<_, tonic::Status>(tonic::Response::new(
+                            sandbox_proto::WriteFileResponse {},
+                        )))
+                    });
+                tonic::server::Grpc::new(tonic_prost::ProstCodec::default())
+                    .unary(write, request)
+                    .await
+            }
+            "WriteFileIfUnchanged" if self.checks => {
+                let write = tower::service_fn(
+                    |request: tonic::Request<sandbox_proto::WriteFileIfUnchangedRequest>| {
+                        let changed_on_disk = request.get_ref().if_revisions != ["on disk"];
+                        std::future::ready(Ok::<_, tonic::Status>(tonic::Response::new(
+                            sandbox_proto::WriteFileIfUnchangedResponse { changed_on_disk },
+                        )))
+                    },
+                );
+                tonic::server::Grpc::new(tonic_prost::ProstCodec::default())
+                    .unary(write, request)
+                    .await
+            }
+            _ => tonic::Status::unimplemented(method).into_http(),
+        }
+    }
+}
+
+#[async_trait]
+impl SandboxConnector for WritableSandbox {
+    async fn sandbox_client(
+        &self,
+        _task_id: &str,
+    ) -> Result<sandbox_proto::client::SandboxClient, SandboxError> {
+        sandbox_proto::client::SandboxClient::connect(&self.url)
+            .map_err(|e| SandboxError::GrpcClient(e.to_string()))
+    }
+}
+
+/// The exit of one `projects.writeFile`, and the calls the Sandbox got.
+async fn write_file(checks: bool, if_revisions: Value) -> (Value, Vec<String>) {
+    let mut conversations = MockConversationDao::new();
+    conversations
+        .expect_readable_by_id()
+        .returning(|_, id| Ok(Some(crate::dao::running_conversation(id))));
+    conversations
+        .expect_writes_conversation()
+        .returning(|_, _| Ok(true));
+    let sandbox = WritableSandbox::start(checks).await;
+    let mut state = state_reading(conversations, MockWorkspaceListing::new());
+    state.sandboxes = sandbox.clone();
+    let mut payload = json!({
+        "cwd": "/moatless/tasks/task-a", "relativePath": "a.txt", "contents": "mine"
+    });
+    if !if_revisions.is_null() {
+        payload["ifRevisions"] = if_revisions;
+    }
+    let output = connection()
+        .exchange(
+            &request("11", "projects.writeFile", payload),
+            &state,
+            &viewer(),
+        )
+        .await;
+    let calls = sandbox.calls.lock().unwrap().clone();
+    (output.frames[0]["exit"].clone(), calls)
+}
+
+/// An empty `ifRevisions` is a check, unlike an absent one.
+#[tokio::test]
+async fn a_save_is_checked_only_when_it_names_revisions() {
+    for (if_revisions, method, written) in [
+        (Value::Null, "WriteFile", true),
+        (json!(["on disk"]), "WriteFileIfUnchanged", true),
+        (json!(["older"]), "WriteFileIfUnchanged", false),
+        (json!([]), "WriteFileIfUnchanged", false),
+    ] {
+        let (exit, calls) = write_file(true, if_revisions.clone()).await;
+        assert_eq!(calls, [method], "{if_revisions}");
+        if written {
+            assert_eq!(exit["value"], json!({ "relativePath": "a.txt" }));
+        } else {
+            let error = &exit["cause"][0]["error"];
+            assert_eq!(error["_tag"], "ProjectWriteFileError", "{if_revisions}");
+            assert_eq!(error["failure"], "changed_on_disk", "{if_revisions}");
+        }
+    }
+}
+
+/// A sandbox image without the check refuses the save; falling back to
+/// `WriteFile` would overwrite what nobody compared.
+#[tokio::test]
+async fn a_checked_save_is_refused_by_a_sandbox_too_old_to_check() {
+    let (exit, calls) = write_file(false, json!(["on disk"])).await;
+    let error = &exit["cause"][0]["error"];
+    assert_eq!(error["_tag"], "ProjectWriteFileError");
+    assert!(error.get("failure").is_none(), "{error}");
+    assert!(error["message"].as_str().unwrap().contains("Redeploy"));
+    assert_eq!(calls, ["WriteFileIfUnchanged"]);
+}

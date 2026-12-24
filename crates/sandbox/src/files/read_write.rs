@@ -1,6 +1,11 @@
 //! File read and write operations within the sandbox workspace.
 
+use std::io::{ErrorKind, Read, Seek, Write};
+use std::path::Path;
+use std::sync::Mutex;
+
 use base64::Engine;
+use sha2::{Digest, Sha256};
 use tokio::fs;
 
 use super::git;
@@ -138,6 +143,112 @@ pub async fn write_file(workspace_dir: &str, path: &str, content: &str) -> Resul
 
     fs::write(&full_path, content).await?;
     Ok(())
+}
+
+/// The largest file a checked write compares; anything past it counts as
+/// changed. Above the 1 MiB the editor opens, since a file grows while edited.
+const COMPARE_MAX_BYTES: u64 = 8 * 1024 * 1024;
+
+/// Held across one checked write, so two saves made from the same text cannot
+/// both replace it.
+static CHECKED_WRITE: Mutex<()> = Mutex::new(());
+
+/// Names a file's text as the client's `fileContentRevision` does. The length
+/// is JavaScript's `string.length`, so it counts UTF-16 units.
+fn content_revision(text: &str) -> String {
+    let digest = hex::encode(Sha256::digest(text.as_bytes()));
+    format!("{}:{digest}", text.encode_utf16().count())
+}
+
+/// Write `content` to a file whose text is one of `if_revisions` or `content`
+/// itself; `false` when it holds anything else or is gone, and is left alone.
+pub async fn write_file_if_unchanged(
+    workspace_dir: &str,
+    path: &str,
+    content: String,
+    if_revisions: Vec<String>,
+) -> Result<bool, FileError> {
+    let full_path = validate_path(workspace_dir, path)?;
+    if full_path.is_dir() {
+        return Err(FileError::IsDirectory(path.to_string()));
+    }
+    tokio::task::spawn_blocking(move || {
+        replace_if_unchanged(&full_path, &content, &if_revisions, || ())
+    })
+    .await
+    .map_err(std::io::Error::other)?
+    .map_err(FileError::Io)
+}
+
+/// The check and the write of [`write_file_if_unchanged`], through one handle:
+/// a file renamed into place at any point keeps its text. An in-place write
+/// between the read and `set_len` is overwritten; only a lock the agent also
+/// takes would close that gap. `before_write` runs in it, for tests.
+fn replace_if_unchanged(
+    path: &Path,
+    content: &str,
+    if_revisions: &[String],
+    before_write: impl FnOnce(),
+) -> std::io::Result<bool> {
+    let _writing = CHECKED_WRITE
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    // Before the open, which would block on a FIFO.
+    match std::fs::metadata(path) {
+        Ok(metadata) if metadata.is_file() => {}
+        Ok(_) => return Ok(false),
+        Err(e) if e.kind() == ErrorKind::NotFound => return Ok(false),
+        Err(e) => return Err(e),
+    }
+    let mut file = match std::fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .open(path)
+    {
+        Ok(file) => file,
+        Err(e) if e.kind() == ErrorKind::NotFound => return Ok(false),
+        Err(e) => return Err(e),
+    };
+
+    let mut disk = Vec::new();
+    Read::by_ref(&mut file)
+        .take(COMPARE_MAX_BYTES + 1)
+        .read_to_end(&mut disk)?;
+    if disk.len() as u64 > COMPARE_MAX_BYTES {
+        return Ok(false);
+    }
+    // The client was given no text for a file that is not UTF-8.
+    let Ok(disk) = String::from_utf8(disk) else {
+        return Ok(false);
+    };
+    if disk != content && !if_revisions.contains(&content_revision(&disk)) {
+        return Ok(false);
+    }
+
+    before_write();
+    if disk != content {
+        file.set_len(0)?;
+        file.rewind()?;
+        file.write_all(content.as_bytes())?;
+    }
+    still_names(path, &file)
+}
+
+/// Whether `path` still names the file `handle` has open.
+#[cfg(unix)]
+fn still_names(path: &Path, handle: &std::fs::File) -> std::io::Result<bool> {
+    use std::os::unix::fs::MetadataExt;
+    let open = handle.metadata()?;
+    match std::fs::metadata(path) {
+        Ok(named) => Ok(named.dev() == open.dev() && named.ino() == open.ino()),
+        Err(e) if e.kind() == ErrorKind::NotFound => Ok(false),
+        Err(e) => Err(e),
+    }
+}
+
+#[cfg(not(unix))]
+fn still_names(_path: &Path, _handle: &std::fs::File) -> std::io::Result<bool> {
+    Ok(true)
 }
 
 /// Read a file and include its git change information.
@@ -295,6 +406,111 @@ mod tests {
         let tmp = TempDir::new().unwrap();
         let result = write_file(tmp.path().to_str().unwrap(), "../escape.txt", "bad").await;
         assert!(result.is_err());
+    }
+
+    /// The value is the client's own `fileContentRevision("🎉 é\n")`.
+    #[test]
+    fn content_revision_matches_the_client() {
+        assert_eq!(
+            content_revision("🎉 é\n"),
+            "5:744621366144794218aa5ad419875f6b0b9dd8e8fbcdb0e1ef27d91d53e70f44"
+        );
+    }
+
+    /// Saves `content` over `disk` as a client that was shown `shown`, and
+    /// answers whether it was written and what the file holds after.
+    async fn save(disk: Option<&[u8]>, shown: &str, content: &str) -> (bool, Option<Vec<u8>>) {
+        let tmp = TempDir::new().unwrap();
+        let file = tmp.path().join("a.txt");
+        if let Some(disk) = disk {
+            std::fs::write(&file, disk).unwrap();
+        }
+        let written = write_file_if_unchanged(
+            tmp.path().to_str().unwrap(),
+            "a.txt",
+            content.to_string(),
+            vec![content_revision(shown)],
+        )
+        .await
+        .unwrap();
+        (written, std::fs::read(&file).ok())
+    }
+
+    /// Each text is read back through `read_file`, so the check compares what
+    /// the client was given.
+    #[tokio::test]
+    async fn a_checked_write_replaces_the_text_the_client_was_given() {
+        for disk in [
+            "",
+            "one\n",
+            "a\r\nb\n",
+            "\u{feff}bom\n",
+            "🎉 é\n",
+            "nul\0\n",
+        ] {
+            let tmp = TempDir::new().unwrap();
+            let root = tmp.path().to_str().unwrap();
+            std::fs::write(tmp.path().join("a.txt"), disk).unwrap();
+            let given = read_file(root, "a.txt").await.unwrap().content;
+            assert_eq!(
+                save(Some(disk.as_bytes()), &given, "mine 🎉").await,
+                (true, Some("mine 🎉".into())),
+                "{disk:?}"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn a_checked_write_leaves_any_other_text_alone() {
+        let large = vec![b'a'; usize::try_from(COMPARE_MAX_BYTES).unwrap() + 1];
+        let large_text = String::from_utf8(large.clone()).unwrap();
+        for (disk, shown) in [
+            (Some(b"agent".as_slice()), "one"),
+            (Some(b"a\r\n".as_slice()), "a\n"),
+            (Some([0xFF, 0xFE].as_slice()), "one"),
+            (Some(large.as_slice()), large_text.as_str()),
+            (None, ""),
+        ] {
+            assert_eq!(
+                save(disk, shown, "mine").await,
+                (false, disk.map(<[u8]>::to_vec))
+            );
+        }
+    }
+
+    /// A save whose answer got lost is sent again.
+    #[tokio::test]
+    async fn a_checked_write_accepts_its_own_text() {
+        assert_eq!(
+            save(Some(b"mine"), "one", "mine").await,
+            (true, Some(b"mine".to_vec()))
+        );
+    }
+
+    #[tokio::test]
+    async fn a_checked_write_with_no_revisions_still_checks() {
+        let tmp = TempDir::new().unwrap();
+        std::fs::write(tmp.path().join("a.txt"), "agent").unwrap();
+        let root = tmp.path().to_str().unwrap();
+        let written = write_file_if_unchanged(root, "a.txt", "mine".into(), vec![])
+            .await
+            .unwrap();
+        assert!(!written);
+    }
+
+    #[test]
+    fn a_file_renamed_into_place_during_a_checked_write_survives() {
+        let tmp = TempDir::new().unwrap();
+        let file = tmp.path().join("a.txt");
+        std::fs::write(&file, "one").unwrap();
+        let written = replace_if_unchanged(&file, "mine", &[content_revision("one")], || {
+            let staged = tmp.path().join("staged");
+            std::fs::write(&staged, "agent").unwrap();
+            std::fs::rename(&staged, &file).unwrap();
+        })
+        .unwrap();
+        assert!(!written);
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), "agent");
     }
 
     #[tokio::test]

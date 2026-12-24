@@ -161,6 +161,9 @@ pub(super) struct ProjectWriteFileInput {
     cwd: Option<String>,
     relative_path: Option<String>,
     contents: Option<String>,
+    /// Absent, the write replaces what is there; empty, it replaces only
+    /// `contents` itself.
+    if_revisions: Option<Vec<String>>,
 }
 
 /// The contract's `AssetCreateUrlInput`.
@@ -455,11 +458,26 @@ pub(super) async fn projects_write_file(request: Request<ProjectWriteFileInput>)
         &cwd,
         relative_path,
         contents,
+        payload.if_revisions,
     )
     .await
     {
         Ok(written) => vec![success_exit(&id, written)],
-        Err(error) => vec![file_failure_exit(&id, tag, &error, &identity)],
+        Err(files::WriteFileError::Access(error)) => {
+            vec![file_failure_exit(&id, tag, &error, &identity)]
+        }
+        Err(files::WriteFileError::ChangedOnDisk) => {
+            rpc_metrics::refused();
+            vec![typed_failure_exit(
+                &id,
+                json!({
+                    "_tag": "ProjectWriteFileError",
+                    "failure": "changed_on_disk",
+                    "relativePath": relative_path,
+                    "message": format!("{relative_path} changed on disk after it was opened."),
+                }),
+            )]
+        }
     }
 }
 
