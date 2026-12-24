@@ -29,4 +29,7 @@ export const AgentSubType = {
   commands_changed: 'commands_changed',
   recording_stopped: 'recording_stopped',
   slash_commands: 'slash_commands',
+  approval_requested: 'approval_requested',
+  approval_resolved: 'approval_resolved',
+  prompt_suggestion: 'prompt_suggestion',
 } as const;

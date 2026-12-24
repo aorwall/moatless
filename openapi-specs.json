@@ -8858,6 +8858,78 @@
         }
       }
     },
+    "/api/v1/tasks/{task_id}/settle": {
+      "post": {
+        "tags": [
+          "tasks"
+        ],
+        "summary": "Settle a task for its agent: the calling agent's own, or one created under\nit. A running turn ends first.",
+        "operationId": "settle_task",
+        "parameters": [
+          {
+            "name": "task_id",
+            "in": "path",
+            "description": "Task identifier",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SettleTaskRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Settled, or recorded for the turn's end",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SettleTaskResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not an agent, or not its task",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Task not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Closed, or something still waits on it",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/tasks/{task_id}/start": {
       "post": {
         "tags": [
@@ -16915,6 +16987,44 @@
             }
           }
         }
+      },
+      "SettleTaskRequest": {
+        "type": "object",
+        "description": "Settle a task for its agent.",
+        "properties": {
+          "callerTaskId": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The task the calling agent runs as. The one its sandbox was created for\nwhen absent."
+          }
+        }
+      },
+      "SettleTaskResponse": {
+        "type": "object",
+        "required": [
+          "settles",
+          "keptOpenFor"
+        ],
+        "properties": {
+          "keptOpenFor": {
+            "type": "integer",
+            "format": "int64",
+            "description": "How many followers this leaves unsettled, by their own choice."
+          },
+          "settles": {
+            "$ref": "#/components/schemas/SettleTiming"
+          }
+        }
+      },
+      "SettleTiming": {
+        "type": "string",
+        "description": "When a settle an agent asked for takes effect.",
+        "enum": [
+          "atTurnEnd",
+          "now"
+        ]
       },
       "SetupAction": {
         "type": "object",

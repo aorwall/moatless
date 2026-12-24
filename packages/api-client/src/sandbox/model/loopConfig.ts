@@ -7,6 +7,7 @@
  */
 import type { AgentProperties } from './agentProperties';
 import type { LoopConfigNodeSelector } from './loopConfigNodeSelector';
+import type { LoopConfigOutputSchema } from './loopConfigOutputSchema';
 import type { RoutingMode } from './routingMode';
 
 export interface LoopConfig {
@@ -59,6 +60,11 @@ export interface LoopConfig {
   nodeSelector?: LoopConfigNodeSelector;
   /** @nullable */
   ongoingTaskId?: string | null;
+  /**
+     * The JSON Schema each turn this Loop starts returns a checked value for.
+     * @nullable
+     */
+  outputSchema?: LoopConfigOutputSchema;
   /** @nullable */
   prompt?: string | null;
   routingMode: RoutingMode;

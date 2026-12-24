@@ -1,5 +1,6 @@
 //! Task HTTP handlers — coordinate repository calls + enrichment.
 
+use super::agent_settle::{SettleCaller, settle_as_agent};
 #[cfg(test)]
 use super::bindings::deactivate_task_bindings;
 use super::closer::TaskCloser;
@@ -818,6 +819,38 @@ pub async fn cancel_task(
         stopped_task_ids: outcome.stopped_task_ids,
         disposed_messages: outcome.disposed_messages,
     }))
+}
+
+/// Settle a task for its agent: the calling agent's own, or one created under
+/// it. A running turn ends first.
+#[utoipa::path(
+    post,
+    path = "/api/v1/tasks/{task_id}/settle",
+    tag = "tasks",
+    params(
+        ("task_id" = String, Path, description = "Task identifier")
+    ),
+    request_body = SettleTaskRequest,
+    responses(
+        (status = 200, description = "Settled, or recorded for the turn's end", body = SettleTaskResponse),
+        (status = 403, description = "Not an agent, or not its task", body = moatless_api_schemas::error::ErrorBody),
+        (status = 404, description = "Task not found", body = moatless_api_schemas::error::ErrorBody),
+        (status = 409, description = "Closed, or something still waits on it", body = moatless_api_schemas::error::ErrorBody)
+    )
+)]
+pub async fn settle_task(
+    State(tasks): State<Arc<TaskCommands>>,
+    State(sandbox): State<Arc<dyn SandboxLifecycle>>,
+    auth: AuthUser,
+    Path(task_id): Path<String>,
+    Json(req): Json<SettleTaskRequest>,
+) -> Result<Json<SettleTaskResponse>, TaskError> {
+    let caller = SettleCaller {
+        sandbox: auth.sandbox_id.as_deref(),
+        task_id: req.caller_task_id.as_deref(),
+    };
+    let settled = settle_as_agent(&tasks, sandbox, &auth.scope_context(), caller, &task_id).await?;
+    Ok(Json(settled))
 }
 
 /// Set tags for a task.

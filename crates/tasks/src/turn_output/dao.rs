@@ -78,6 +78,20 @@ pub(super) async fn newest_asked(
     .await
 }
 
+/// Whether `task_id`'s newest asked Turn completed without its result, as
+/// [`super::service::TurnOutputs::owed_at`] means it.
+pub(crate) async fn owes_output(
+    tx: &mut sqlx::PgConnection,
+    task_id: &str,
+) -> Result<bool, sqlx::Error> {
+    let asked = newest_asked(tx, task_id, None).await?;
+    Ok(asked.is_some_and(|asked| {
+        TurnStatus::parse(&asked.status) == Some(TurnStatus::Completed)
+            && asked.output_submitted_at.is_none()
+            && !asked.context_cut
+    }))
+}
+
 /// Whether a message asking for a result waits for a Turn to take it.
 pub(super) async fn ask_is_waiting(pool: &DbPool, task_id: &str) -> Result<bool, sqlx::Error> {
     sqlx::query_scalar!(

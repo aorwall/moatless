@@ -6,6 +6,7 @@ use async_trait::async_trait;
 use chrono::{DateTime, Utc};
 use sqlx::AssertSqlSafe;
 
+use super::agent_settle_dao::{self, AgentSettle};
 use super::group::{GroupChange, GroupExpectation, TaskGroup};
 use super::group_dao;
 use super::models::{
@@ -14,13 +15,14 @@ use super::models::{
 };
 use super::pin_dao::{self, OrderSlot};
 use super::read_receipt_dao;
+use super::sandbox_intent_dao;
 use super::settle_dao;
 use super::snooze_dao;
 use moatless_core::db::DbPool;
 use moatless_identity::secret::task_secrets::{TaskSecretRemoval, remove_task_secrets};
 use moatless_types::access_control::{ScopeContext, ScopedEntity};
 use moatless_types::agent::{AgentProfile, AgentProperties};
-use moatless_types::task::{TaskRelationType, TurnStatus};
+use moatless_types::task::TaskRelationType;
 
 /// DAO trait for task persistence. The generated mock inherits this trait's
 /// visibility; `test-support` gates it since
@@ -169,6 +171,18 @@ pub(crate) trait TaskDao: Send + Sync {
         at: DateTime<Utc>,
         idle_since: DateTime<Utc>,
     ) -> Result<bool, sqlx::Error>;
+    /// Settle `task_id` as [`Self::auto_settle_task`] does, for its agent: when
+    /// the running turn ends normally, or at once when none runs. New activity,
+    /// an unsettle, and what [`SettleHold`] names each keep it open.
+    ///
+    /// [`SettleHold`]: super::agent_settle_dao::SettleHold
+    async fn request_agent_settle(
+        &self,
+        task_id: &str,
+        at: DateTime<Utc>,
+    ) -> Result<AgentSettle, sqlx::Error>;
+    /// Whether `task_id` is `ancestor` or a `created_by` descendant of it.
+    async fn is_created_under(&self, task_id: &str, ancestor: &str) -> Result<bool, sqlx::Error>;
     /// Batch-fetch `cold_after_hours` for the given tasks. The column is
     /// nullable and tasks that leave it unset are omitted, so an absent entry
     /// and a `NULL` both mean "follow the deployment default".
@@ -188,8 +202,8 @@ pub(crate) trait TaskDao: Send + Sync {
     ) -> Result<Vec<(String, String)>, sqlx::Error>;
 
     /// The Sandbox to stop now that `task_id`'s agent run has finished, when it
-    /// asked to be stopped that way (`sandboxes.stop_when_done`) and nothing
-    /// else is still using it.
+    /// asked to be stopped that way (`sandboxes.stop_when_done`) or its agent
+    /// settled the Task for every follower, and nothing else is still using it.
     ///
     /// `None` on every other shape — still busy, or a turn owed — leaves the
     /// pod to the idle reaper, the only other thing that stops it.
@@ -1272,6 +1286,18 @@ impl TaskDao for PgTaskDao {
         settle_dao::auto_settle(&self.pool, task_id, at, idle_since).await
     }
 
+    async fn request_agent_settle(
+        &self,
+        task_id: &str,
+        at: DateTime<Utc>,
+    ) -> Result<AgentSettle, sqlx::Error> {
+        agent_settle_dao::request(&self.pool, task_id, at).await
+    }
+
+    async fn is_created_under(&self, task_id: &str, ancestor: &str) -> Result<bool, sqlx::Error> {
+        agent_settle_dao::is_created_under(&self.pool, task_id, ancestor).await
+    }
+
     async fn list_open_task_ids(&self) -> Result<Vec<String>, sqlx::Error> {
         let rows: Vec<(String,)> = sqlx::query_as(r#"SELECT task_id FROM tasks WHERE status = $1"#)
             .bind(TaskStatus::Open.as_str())
@@ -1304,63 +1330,7 @@ impl TaskDao for PgTaskDao {
         &self,
         task_id: &str,
     ) -> Result<Option<String>, sqlx::Error> {
-        // Three busy axes, read in one statement so none opens between
-        // checks: any Member's running commands (idle reaper defers), an
-        // `active` turn (redelivered completion racing a newer run), and a
-        // message owed a turn. A `pending` one is owed whatever its age: one
-        // queued behind the finished turn predates that turn's `ended_at`.
-        sqlx::query_scalar(
-            r#"
-            SELECT s.sandbox_id
-            FROM tasks t
-            JOIN sandboxes s ON s.sandbox_id = t.sandbox_id
-            WHERE t.task_id = $1
-              AND s.stop_when_done
-              AND NOT EXISTS (
-                    SELECT 1
-                    FROM task_running_commands r
-                    JOIN tasks m ON m.task_id = r.task_id
-                    WHERE m.sandbox_id = s.sandbox_id
-                      AND r.running > 0
-              )
-              AND NOT EXISTS (
-                    SELECT 1
-                    FROM task_turns tt
-                    WHERE tt.task_id = t.task_id
-                      AND tt.status = ANY($2)
-              )
-              AND NOT EXISTS (
-                    SELECT 1
-                    FROM task_inbox m
-                    WHERE m.task_id = t.task_id
-                      AND (
-                            m.status = 'pending'
-                            OR (m.status = 'delivered' AND NOT EXISTS (
-                                  SELECT 1 FROM task_turns tt WHERE tt.task_id = t.task_id
-                            ))
-                            OR (m.status = 'delivered' AND m.created_at > (
-                                  SELECT tt.ended_at
-                                  FROM task_turns tt
-                                  WHERE tt.task_id = t.task_id
-                                  ORDER BY tt.turn_number DESC
-                                  LIMIT 1
-                            ))
-                      )
-              )
-              AND NOT EXISTS (
-                    SELECT 1
-                    FROM tasks peer
-                    WHERE peer.sandbox_id = s.sandbox_id
-                      AND peer.task_id <> t.task_id
-                      AND peer.status = ANY($3)
-              )
-            "#,
-        )
-        .bind(task_id)
-        .bind(&TurnStatus::OPEN_WIRE[..])
-        .bind(&TaskStatus::LIVE_WIRE[..])
-        .fetch_optional(&self.pool)
-        .await
+        sandbox_intent_dao::to_stop_when_done(&self.pool, task_id).await
     }
 
     async fn mark_task_read(

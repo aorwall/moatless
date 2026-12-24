@@ -501,6 +501,7 @@ pub const ROUTES: &[Route] = &[
     route("GET", "/api/v1/tasks/{task_id}/repositories", Task),
     route("POST", "/api/v1/tasks/{task_id}/repositories", Task),
     route("POST", "/api/v1/tasks/{task_id}/room", Task),
+    route("POST", "/api/v1/tasks/{task_id}/settle", Task),
     route("POST", "/api/v1/tasks/{task_id}/start", Task),
     route("GET", "/api/v1/tasks/{task_id}/statistics", Task),
     route("POST", "/api/v1/tasks/{task_id}/stop", Task),

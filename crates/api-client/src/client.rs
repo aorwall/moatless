@@ -222,6 +222,16 @@ impl ApiClient {
         .await
     }
 
+    /// POST `/api/v1/tasks/{task_id}/settle`
+    pub async fn settle_task(
+        &self,
+        task_id: &str,
+        req: &moatless_api_schemas::task::SettleTaskRequest,
+    ) -> Result<WithRaw<moatless_api_schemas::task::SettleTaskResponse>, ApiError> {
+        self.post(&format!("/api/v1/tasks/{task_id}/settle"), req)
+            .await
+    }
+
     /// GET `/api/v1/tasks/{task_id}`
     pub async fn get_task(
         &self,

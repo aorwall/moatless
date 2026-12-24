@@ -5,6 +5,7 @@ use std::sync::Arc;
 
 use chrono::{DateTime, Utc};
 
+use super::agent_settle_dao::AgentSettle;
 use super::dao::TaskDao;
 use super::group::{GroupChange, GroupExpectation, TaskGroup};
 use super::models::{SandboxIntentView, Task, TaskFilter, TaskPatch, TaskStatus};
@@ -326,6 +327,24 @@ impl TaskCommands {
         idle_since: DateTime<Utc>,
     ) -> Result<bool, sqlx::Error> {
         self.store.auto_settle_task(task_id, at, idle_since).await
+    }
+
+    /// See [`TaskDao::request_agent_settle`].
+    pub(crate) async fn request_agent_settle(
+        &self,
+        task_id: &str,
+        at: DateTime<Utc>,
+    ) -> Result<AgentSettle, sqlx::Error> {
+        self.store.request_agent_settle(task_id, at).await
+    }
+
+    /// See [`TaskDao::is_created_under`].
+    pub(crate) async fn is_created_under(
+        &self,
+        task_id: &str,
+        ancestor: &str,
+    ) -> Result<bool, sqlx::Error> {
+        self.store.is_created_under(task_id, ancestor).await
     }
 
     /// See [`TaskDao::get_cold_after_hours_map`].

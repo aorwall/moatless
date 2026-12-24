@@ -250,6 +250,37 @@ pub struct CancelTaskResponse {
     pub disposed_messages: u64,
 }
 
+/// Settle a task for its agent.
+#[derive(Debug, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(rename_all = "camelCase")]
+pub struct SettleTaskRequest {
+    /// The task the calling agent runs as. The one its sandbox was created for
+    /// when absent.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub caller_task_id: Option<String>,
+}
+
+/// When a settle an agent asked for takes effect.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(rename_all = "camelCase")]
+pub enum SettleTiming {
+    /// The running turn's normal end applies it.
+    AtTurnEnd,
+    /// Settled already; no turn was running.
+    Now,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(rename_all = "camelCase")]
+pub struct SettleTaskResponse {
+    pub settles: SettleTiming,
+    /// How many followers this leaves unsettled, by their own choice.
+    pub kept_open_for: i64,
+}
+
 #[derive(Debug, Default, Serialize, Deserialize)]
 #[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 #[serde(rename_all = "camelCase")]

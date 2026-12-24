@@ -229,6 +229,7 @@ pub const CONCERNS: &[Concern] = &[
         owner: "moatless-tasks",
         roots: &[
             "crates/tasks/src/task/access_dao",
+            "crates/tasks/src/task/agent_settle_dao",
             "crates/tasks/src/task/dao",
             "crates/tasks/src/task/group_dao",
             "crates/tasks/src/task/pin_dao",

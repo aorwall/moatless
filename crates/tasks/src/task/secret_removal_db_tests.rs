@@ -87,6 +87,27 @@ async fn the_reaper_settling_an_unfollowed_task_removes_them(pool: PgPool) {
 }
 
 #[sqlx::test]
+async fn an_agents_settle_removes_them_when_it_settles_the_task(pool: PgPool) {
+    seed(&pool, "t1").await;
+    let tasks = store_over(&pool);
+    tasks.follow_task("user-1", "t1").await.unwrap();
+    tasks
+        .set_auto_settle("user-1", "t1", false, Utc::now())
+        .await
+        .unwrap();
+
+    tasks.request_agent_settle("t1", Utc::now()).await.unwrap();
+    assert!(secret_left(&pool, "t1").await, "user-1 opted out");
+
+    tasks
+        .set_auto_settle("user-1", "t1", true, Utc::now())
+        .await
+        .unwrap();
+    tasks.request_agent_settle("t1", Utc::now()).await.unwrap();
+    assert!(!secret_left(&pool, "t1").await);
+}
+
+#[sqlx::test]
 async fn closing_removes_them(pool: PgPool) {
     seed(&pool, "t1").await;
     seed(&pool, "t2").await;

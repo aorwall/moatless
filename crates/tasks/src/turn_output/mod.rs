@@ -1,7 +1,7 @@
 //! The result a Turn returns as data: the JSON Schema it was asked with, and
 //! the value checked against it.
 
-mod dao;
+pub(crate) mod dao;
 pub mod error;
 mod explain_cost;
 pub mod handlers;

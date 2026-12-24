@@ -1,12 +1,15 @@
 //! Task CRUD module.
 
 pub(crate) mod access_dao;
+pub mod agent_settle;
+pub(crate) mod agent_settle_dao;
 pub mod closer;
 pub mod cooldown;
 pub(crate) mod cooldown_dao;
 pub mod creation;
 pub(crate) mod dao;
 pub mod error;
+pub mod finished_sandbox;
 pub mod fork;
 pub mod group;
 pub(crate) mod group_dao;

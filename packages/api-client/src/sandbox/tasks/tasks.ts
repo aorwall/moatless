@@ -35,6 +35,8 @@ import type {
   ListTasksParams,
   ListTasksResponse,
   SetTagsRequest,
+  SettleTaskRequest,
+  SettleTaskResponse,
   TagResponse,
   TaskRepositoryResponse,
   TaskResponse,
@@ -1562,6 +1564,174 @@ export const prefetchAddTaskRepositoryQuery = async <TData = Awaited<ReturnType<
   ): Promise<QueryClient> => {
 
   const queryOptions = getAddTaskRepositoryQueryOptions(taskId,addTaskRepositoryRequest,options)
+
+  await queryClient.query(queryOptions).catch(() => {});
+
+  return queryClient;
+}
+
+
+
+
+
+export type settleTaskResponse200 = {
+  data: SettleTaskResponse
+  status: 200
+}
+
+export type settleTaskResponse403 = {
+  data: ErrorBody
+  status: 403
+}
+
+export type settleTaskResponse404 = {
+  data: ErrorBody
+  status: 404
+}
+
+export type settleTaskResponse409 = {
+  data: ErrorBody
+  status: 409
+}
+
+export type settleTaskResponseSuccess = (settleTaskResponse200) & {
+  headers: Headers;
+};
+export type settleTaskResponseError = (settleTaskResponse403 | settleTaskResponse404 | settleTaskResponse409) & {
+  headers: Headers;
+};
+
+export type settleTaskResponse = (settleTaskResponseSuccess | settleTaskResponseError)
+
+export const getSettleTaskUrl = (taskId: string,) => {
+
+
+
+
+  return `/api/v1/tasks/${taskId}/settle`
+}
+
+/**
+ * @summary Settle a task for its agent: the calling agent's own, or one created under
+it. A running turn ends first.
+ */
+export const settleTask = async (taskId: string,
+    settleTaskRequest: SettleTaskRequest, options?: Parameters<typeof customInstance>[1]): Promise<settleTaskResponse> => {
+
+    const getHeaders = (h?: NonNullable<RequestInit['headers']>): Record<string, string | readonly string[]> => {
+    if (!h) return {};
+    if (h instanceof Headers) return Object.fromEntries(h.entries());
+    if (Symbol.iterator in h) {
+      return Object.fromEntries(
+        Array.from(h as Iterable<Iterable<string>>, (entry) => Array.from(entry) as [string, string]),
+      );
+    }
+    const headers: Record<string, string | readonly string[]> = {};
+    for (const [name, value] of Object.entries<string | readonly string[] | undefined>(h)) {
+      if (value !== undefined) headers[name] = value;
+    }
+    return headers;
+  };
+return customInstance<settleTaskResponse>(getSettleTaskUrl(taskId),
+  {
+    ...options,
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', ...getHeaders(options?.headers) },
+    body: JSON.stringify(settleTaskRequest)
+  }
+);}
+
+
+
+
+
+export const getSettleTaskQueryKey = (taskId: string,
+    settleTaskRequest?: SettleTaskRequest,) => {
+    return [
+    'POST', `/api/v1/tasks/${taskId}/settle`, settleTaskRequest
+    ] as const;
+    }
+
+
+export const getSettleTaskQueryOptions = <TData = Awaited<ReturnType<typeof settleTask>>, TError = ErrorType<ErrorBody>>(taskId: string,
+    settleTaskRequest: SettleTaskRequest, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof settleTask>>, TError, TData>>, request?: SecondParameter<typeof customInstance>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getSettleTaskQueryKey(taskId,settleTaskRequest);
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof settleTask>>> = ({ signal }) => settleTask(taskId,settleTaskRequest, { signal, ...requestOptions });
+
+
+
+
+
+   return  { queryKey, queryFn, enabled: taskId !== null && taskId !== undefined, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof settleTask>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
+}
+
+export type SettleTaskQueryResult = NonNullable<Awaited<ReturnType<typeof settleTask>>>
+export type SettleTaskQueryError = ErrorType<ErrorBody>
+
+
+export function useSettleTask<TData = Awaited<ReturnType<typeof settleTask>>, TError = ErrorType<ErrorBody>>(
+ taskId: string,
+    settleTaskRequest: SettleTaskRequest, options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof settleTask>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof settleTask>>,
+          TError,
+          Awaited<ReturnType<typeof settleTask>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof customInstance>}
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useSettleTask<TData = Awaited<ReturnType<typeof settleTask>>, TError = ErrorType<ErrorBody>>(
+ taskId: string,
+    settleTaskRequest: SettleTaskRequest, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof settleTask>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof settleTask>>,
+          TError,
+          Awaited<ReturnType<typeof settleTask>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof customInstance>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useSettleTask<TData = Awaited<ReturnType<typeof settleTask>>, TError = ErrorType<ErrorBody>>(
+ taskId: string,
+    settleTaskRequest: SettleTaskRequest, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof settleTask>>, TError, TData>>, request?: SecondParameter<typeof customInstance>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/**
+ * @summary Settle a task for its agent: the calling agent's own, or one created under
+it. A running turn ends first.
+ */
+
+export function useSettleTask<TData = Awaited<ReturnType<typeof settleTask>>, TError = ErrorType<ErrorBody>>(
+ taskId: string,
+    settleTaskRequest: SettleTaskRequest, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof settleTask>>, TError, TData>>, request?: SecondParameter<typeof customInstance>}
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+
+  const queryOptions = getSettleTaskQueryOptions(taskId,settleTaskRequest,options)
+
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+/**
+ * @summary Settle a task for its agent: the calling agent's own, or one created under
+it. A running turn ends first.
+ */
+export const prefetchSettleTaskQuery = async <TData = Awaited<ReturnType<typeof settleTask>>, TError = ErrorType<ErrorBody>>(
+ queryClient: QueryClient, taskId: string,
+    settleTaskRequest: SettleTaskRequest, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof settleTask>>, TError, TData>>, request?: SecondParameter<typeof customInstance>}
+
+  ): Promise<QueryClient> => {
+
+  const queryOptions = getSettleTaskQueryOptions(taskId,settleTaskRequest,options)
 
   await queryClient.query(queryOptions).catch(() => {});
 

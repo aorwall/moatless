@@ -32,12 +32,17 @@ use moatless_tasks::agent_event::AgentEvent;
 use moatless_tasks::message::models::MessageRole;
 use moatless_tasks::message::models::MessageType;
 use moatless_tasks::message::test_support as message_fixtures;
+use moatless_tasks::task::agent_settle::{SettleCaller, settle_as_agent};
 use moatless_tasks::task::creation::PREFLIGHT_FAILED;
 use moatless_tasks::task::models::TaskPatch;
 use moatless_tasks::task::models::TaskStatus;
 use moatless_tasks::task::relations::TaskRelation;
 use moatless_tasks::task::relations::TaskRelationType;
+use moatless_tasks::task::schemas::SettleTiming;
 use moatless_tasks::task::test_support as task_fixtures;
+use moatless_tasks::task_turn::models::{TurnStateEvent, TurnTransition};
+use moatless_tasks::task_turn::test_support::apply_ingress_event;
+use moatless_types::task::TurnStatus;
 use moatless_workspaces::compose;
 use sqlx::PgPool;
 
@@ -636,6 +641,53 @@ async fn a_turn_leaving_background_commands_keeps_a_stop_when_done_sandbox(pool:
 
     handle_agent_completed(&state, &completed_event("evt-turn-2", "task-child", 2)).await;
     assert_eq!(desired_state_of(&pool, "task-child").await, "stopped");
+}
+
+/// Nobody else is on `task-child`'s Sandbox, so its own settle releases it, and
+/// the parent is still told what the turn said.
+#[sqlx::test]
+async fn a_turn_whose_agent_settled_the_task_releases_its_sandbox(pool: PgPool) {
+    seed_task_pair_with_created_by(&pool, "task-parent", "task-child").await;
+    seed_turn_triggered_by(&pool, "task-child", 1, "task-parent").await;
+    let before = desired_state_of(&pool, "task-child").await;
+    let state = test_app_state(pool.clone());
+    let caller = SettleCaller {
+        sandbox: Some("task-child"),
+        task_id: None,
+    };
+    let asked = settle_as_agent(
+        &state.tasks,
+        state.sandbox.clone(),
+        &user_scope("user-1"),
+        caller,
+        "task-child",
+    )
+    .await
+    .unwrap();
+    assert_eq!(asked.settles, SettleTiming::AtTurnEnd);
+    assert_eq!(desired_state_of(&pool, "task-child").await, before);
+
+    apply_ingress_event(
+        &pool,
+        &TurnStateEvent {
+            event_id: "evt-settle".to_string(),
+            task_id: "task-child".to_string(),
+            event_type: "agent".to_string(),
+            sub_type: "completed".to_string(),
+            is_error: false,
+            agent_profile: None,
+            turn_number: 1,
+            payload: serde_json::json!({ "is_error": false }),
+            timestamp: "2026-04-30T00:00:00.000Z".to_string(),
+            transition: TurnTransition::Terminal(TurnStatus::Completed),
+        },
+    )
+    .await
+    .unwrap();
+    handle_agent_completed(&state, &completed_event("evt-settle", "task-child", 1)).await;
+
+    assert_eq!(desired_state_of(&pool, "task-child").await, "stopped");
+    assert_eq!(visible_parent_texts(&pool, "task-parent").await.len(), 1);
 }
 
 #[sqlx::test]

@@ -127,7 +127,6 @@
   "status-literal-owner::moatless_tasks::memory::dao::impl MemoryDao for PgMemoryDao::sweep compares status to a literal x2",
   "status-literal-owner::moatless_tasks::memory::dao::macro entry_columns compares status to a literal x1",
   "status-literal-owner::moatless_tasks::record_access_dao::unresolved_writers compares scope_kind to a literal x1",
-  "status-literal-owner::moatless_tasks::task::dao::impl TaskDao for PgTaskDao::sandbox_to_stop_when_done compares status to a literal x1",
   "status-literal-owner::moatless_tasks::task::merge_back_dao::impl  for MergeBackDao::queue compares status to a literal x1",
   "status-literal-owner::moatless_tasks::task::side_chat_dao::first_message_context compares status to a literal x1",
   "status-literal-owner::moatless_tasks::task_event::dao::impl TaskEventDao for PgTaskEventDao::agent_run_already_terminal compares sub_type to a literal x1",

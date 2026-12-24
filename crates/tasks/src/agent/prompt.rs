@@ -187,6 +187,7 @@ Available `moat` commands:
 - `moat tasks status <id> --result` — Where a task's work stands (working, waiting for children, done) and its latest result
 - `moat tasks submit-output` — Submit the result a message's `<output_schema>` asks for, as JSON on stdin
 - `moat tasks cancel <id>` — Stop a task's run and its descendants', discarding the messages still waiting for them
+- `moat tasks settle [<id>]` — Move this task's thread to Settled when the turn ends, but only when the person asked for it or nothing is left for them to read or answer; never to put away a result they have not read
 - `moat tasks logs $TASK_ID` — Stream the sandbox container's logs
 - `moat tasks diagnose $TASK_ID` — Diagnose sandbox issues (status + container diagnostics + recent errors)
 - `moat feedback --category <category> --comment \"<text>\"` — Record what cost you time that a fix would have prevented (see `# Feedback Inbox`)

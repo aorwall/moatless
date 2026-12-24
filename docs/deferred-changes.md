@@ -1038,7 +1038,7 @@ of its own.
 | Deferred | Anchor | Entry condition |
 |---|---|---|
 | A Task Script cannot run or stop on settle | `crates/t3code/src/scripts.rs::stored_script` sets `run_on_settle` and `stop_on_settle` to false, because `sandbox_proto::TaskScript` has no fields for them; only a Workspace Script declared in Helm carries them. The T3 editor shows both switches either way | When someone sets a settle switch on a Task Script and expects it to act. Add the fields to `TaskScript` and the sandbox's script store |
-| A settle the reaper makes runs no settle Script | `crates/t3code/src/startup_scripts.rs::StartupScripts::on_settle` is reached only from `crates/server/src/t3code/backend/commands.rs::settle`, a person's settle; the reaper's auto-settle (`crates/server/src/reaper.rs`, via `auto_settle_task`) runs none | When a Script has to clean up after a Task nobody settles by hand |
+| A settle the reaper or an agent makes runs no settle Script | `crates/t3code/src/startup_scripts.rs::StartupScripts::on_settle` is reached only from `crates/server/src/t3code/backend/commands.rs::settle`, a person's settle; the reaper's auto-settle (`crates/server/src/reaper.rs`, via `auto_settle_task`) and an agent's `moat tasks settle` (`crates/tasks/src/task/agent_settle.rs`) run none | When a Script has to clean up after a Task nobody settles by hand |
 
 ## Find in thread and workflow scripts in T3
 

@@ -1,12 +1,13 @@
-//! Settling, by a person and by the reaper, on `task_follows` and the task's
-//! own `auto_settled_at`. Each write records a listing change only when a row
-//! moved.
+//! Settling, by a person, the reaper and an agent, on `task_follows` and the
+//! task's own `auto_settled_at`. Each write records a listing change only when
+//! a row moved.
 
 use std::collections::HashMap;
 
 use chrono::{DateTime, Utc};
 use moatless_core::db::DbPool;
 use moatless_identity::secret::task_secrets::{TaskSecretRemoval, remove_task_secrets};
+use sqlx::AssertSqlSafe;
 
 /// See [`super::dao::TaskDao::settle_task`].
 pub(crate) async fn settle(
@@ -70,14 +71,8 @@ pub(crate) async fn unsettle(
     let mut tx = pool.begin().await?;
     // Drop the reaper's stamp too: the task is no longer settled for everyone.
     // An idle task gets it back next cycle, but stays unsettled while this
-    // follower is `active`.
-    sqlx::query(
-        r#"UPDATE tasks SET auto_settled_at = NULL
-            WHERE task_id = $1 AND auto_settled_at IS NOT NULL"#,
-    )
-    .bind(task_id)
-    .execute(&mut *tx)
-    .await?;
+    // follower is `active`. An agent's pending request goes with it.
+    clear_task_settle(&mut tx, task_id).await?;
     let res = sqlx::query(
         r#"UPDATE task_follows
               SET settled_override = 'active',
@@ -126,6 +121,16 @@ pub(crate) async fn set_auto_settle(
     Ok(())
 }
 
+/// Which `task_follows` rows an automatic or agent settle moves; `$2` is
+/// `auto_settle_task`'s `idle_since`. Not an `active` one: only new activity
+/// overrules a hand unsettle. A snooze that woke after `$2` counts as activity;
+/// skipping only a sleeping one would settle it the cycle it wakes.
+const AUTO_SETTLES: &str = "settled_override IS NULL
+              AND pinned_at IS NULL
+              AND auto_settle_disabled_at IS NULL
+              AND (snoozed_until IS NULL OR snoozed_until <= $2)
+              AND (snooze_woke_at IS NULL OR snooze_woke_at <= $2)";
+
 /// See [`super::dao::TaskDao::auto_settle_task`].
 pub(crate) async fn auto_settle(
     pool: &DbPool,
@@ -134,27 +139,52 @@ pub(crate) async fn auto_settle(
     idle_since: DateTime<Utc>,
 ) -> Result<bool, sqlx::Error> {
     let mut tx = pool.begin().await?;
-    // No `settled_override = 'active'` row here: that person unsettled it by
-    // hand, and only new activity, which resets it to NULL, overrules them.
-    // A snooze that woke after `idle_since`, on its timer or by hand, counts as
-    // activity, as in T3's own server; skipping only a sleeping one would
-    // settle it the cycle it wakes.
-    let followers = sqlx::query(
-        r#"UPDATE task_follows
+    let moved = auto_settle_in(&mut tx, task_id, at, idle_since).await?;
+    if moved {
+        moatless_core::change_feed::listing::record_change(&mut tx, task_id).await?;
+    }
+    tx.commit().await?;
+    Ok(moved)
+}
+
+/// The unsettled followers of `task_id` an [`auto_settle_in`] leaves so.
+pub(super) async fn followers_kept_open(
+    tx: &mut sqlx::PgConnection,
+    task_id: &str,
+    idle_since: DateTime<Utc>,
+) -> Result<i64, sqlx::Error> {
+    sqlx::query_scalar(AssertSqlSafe(format!(
+        "SELECT count(*) FROM task_follows
+            WHERE task_id = $1
+              AND settled_override IS DISTINCT FROM 'settled'
+              AND NOT ({AUTO_SETTLES})"
+    )))
+    .bind(task_id)
+    .bind(idle_since)
+    .fetch_one(tx)
+    .await
+}
+
+/// [`auto_settle`] on the caller's transaction, without its listing change:
+/// when this answers true the caller records that last, as `record_change` asks.
+pub(super) async fn auto_settle_in(
+    tx: &mut sqlx::PgConnection,
+    task_id: &str,
+    at: DateTime<Utc>,
+    idle_since: DateTime<Utc>,
+) -> Result<bool, sqlx::Error> {
+    let followers = sqlx::query(AssertSqlSafe(format!(
+        "UPDATE task_follows
               SET settled_override = 'settled',
-                  settled_at = $2,
+                  settled_at = $3,
                   active_order_key = NULL,
                   active_order_at = NULL
             WHERE task_id = $1
-              AND settled_override IS NULL
-              AND pinned_at IS NULL
-              AND auto_settle_disabled_at IS NULL
-              AND (snoozed_until IS NULL OR snoozed_until <= $3)
-              AND (snooze_woke_at IS NULL OR snooze_woke_at <= $3)"#,
-    )
+              AND {AUTO_SETTLES}"
+    )))
     .bind(task_id)
-    .bind(at)
     .bind(idle_since)
+    .bind(at)
     .execute(&mut *tx)
     .await?;
     let task = sqlx::query(
@@ -167,10 +197,8 @@ pub(crate) async fn auto_settle(
     .await?;
     let moved = followers.rows_affected() > 0 || task.rows_affected() > 0;
     if moved {
-        remove_secrets_if_settled(&mut tx, task_id).await?;
-        moatless_core::change_feed::listing::record_change(&mut tx, task_id).await?;
+        remove_secrets_if_settled(&mut *tx, task_id).await?;
     }
-    tx.commit().await?;
     Ok(moved)
 }
 
@@ -219,19 +247,28 @@ pub(crate) async fn settled_since(
     Ok(rows.into_iter().collect())
 }
 
+/// Drop the task's own `auto_settled_at` and `agent_settle_turn`, in one
+/// statement: a turn end that turns the second into the first meanwhile still
+/// matches.
+async fn clear_task_settle(tx: &mut sqlx::PgConnection, task_id: &str) -> Result<(), sqlx::Error> {
+    sqlx::query(
+        r#"UPDATE tasks SET auto_settled_at = NULL, agent_settle_turn = NULL
+            WHERE task_id = $1
+              AND (auto_settled_at IS NOT NULL OR agent_settle_turn IS NOT NULL)"#,
+    )
+    .bind(task_id)
+    .execute(tx)
+    .await?;
+    Ok(())
+}
+
 /// Clear `settled_override`/`settled_at` for every follower of `task_id`, and
-/// the task's own `auto_settled_at`.
+/// the task's own settle.
 pub(crate) async fn clear_settled_for_all_followers(
     tx: &mut sqlx::PgConnection,
     task_id: &str,
 ) -> Result<(), sqlx::Error> {
-    sqlx::query(
-        r#"UPDATE tasks SET auto_settled_at = NULL
-            WHERE task_id = $1 AND auto_settled_at IS NOT NULL"#,
-    )
-    .bind(task_id)
-    .execute(&mut *tx)
-    .await?;
+    clear_task_settle(tx, task_id).await?;
     sqlx::query(
         r#"UPDATE task_follows
               SET settled_override = NULL,

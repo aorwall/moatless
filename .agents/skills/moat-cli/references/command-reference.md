@@ -47,6 +47,13 @@ as JSON on stdin. `moat tasks cancel <task-id>` stops the task's and its descend
 agents and discards the messages still waiting for them; the tasks stay open,
 unlike `close`.
 
+`moat tasks settle [<task-id>]` settles the calling task, or one created under
+it, for its followers: at the end of the running turn, or at once when none
+runs. A failed or stopped turn, a message, an open question or request, an owed
+output or a running `moat cmd` command keeps the task open. Settling deletes its
+task secrets and stops a sandbox nobody shares. Settle only when the person
+asked, or when nothing is left for them to read or answer.
+
 `moat tasks request --workspace <ws> --message "<what to find out>" --reason
 "<why>"` asks a person, in a card on this task's thread, to start a task in a
 Workspace this task cannot reach, such as a production one. The task runs as the

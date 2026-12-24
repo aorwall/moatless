@@ -8,11 +8,11 @@ use moatless_types::access_control::ScopeContext;
 use moatless_types::agent::Harness;
 use moatless_types::task::{TaskRelationType, TaskSubType, TaskTurnSubType};
 
-use crate::sandbox::lifecycle::Lifecycle;
 use crate::state::AppState;
 use moatless_ports::sandbox::SandboxWaker;
 use moatless_tasks::message::send::MessageSendService;
 use moatless_tasks::task::creation::TASK_ERRORED_LIFECYCLE_EVENTS;
+use moatless_tasks::task::finished_sandbox::stop_finished_sandbox;
 use moatless_tasks::task::models::TaskPatch;
 use moatless_tasks::task::models::TaskStatus;
 use moatless_tasks::task::operations::TaskCommands;
@@ -242,7 +242,7 @@ pub async fn handle_agent_completed(state: &AppState, event: &AgentEvent) {
         .await;
     }
 
-    stop_sandbox_when_done(&state.tasks, &state.sandbox, &event.task_id).await;
+    stop_finished_sandbox(&state.tasks, state.sandbox.as_ref(), &event.task_id).await;
 }
 
 /// Hold the turn's answer for release when a task request created this Task;
@@ -269,45 +269,6 @@ async fn hold_requested_answer(
     };
     if let Err(error) = requests.hold_answer(task_id, turn_number, &text).await {
         tracing::warn!(%error, task_id, turn_number, "Failed to hold a requested task's answer");
-    }
-}
-
-/// Release the pod of a `stop_when_done` Sandbox now that its run has finished.
-///
-/// What makes dedicated capacity affordable for a Loop: the node is billed for
-/// the whole idle TTL otherwise, and nothing else scales it down until the
-/// reaper's next cycle. Only the success path calls this — an errored run keeps
-/// its pod for the idle TTL, which is what leaves a failure inspectable.
-async fn stop_sandbox_when_done(tasks: &TaskCommands, sandbox: &Lifecycle, task_id: &str) {
-    let sandbox_id = match tasks.sandbox_to_stop_when_done(task_id).await {
-        Ok(Some(sandbox_id)) => sandbox_id,
-        Ok(None) => return,
-        Err(e) => {
-            tracing::warn!(task_id = %task_id, error = %e, "Failed to read stop-when-done sandbox");
-            return;
-        }
-    };
-
-    tracing::info!(
-        task_id = %task_id,
-        sandbox_id = %sandbox_id,
-        "Agent run finished on a stop-when-done sandbox, stopping it"
-    );
-    if let Err(e) = sandbox
-        .stop(
-            &sandbox_id,
-            moatless_types::sandbox::SandboxStopReason::System,
-        )
-        .await
-    {
-        // The pod survives every failure path here, so the idle reaper is still
-        // the backstop that stops it.
-        tracing::warn!(
-            task_id = %task_id,
-            sandbox_id = %sandbox_id,
-            error = %e,
-            "Failed to stop a stop-when-done sandbox"
-        );
     }
 }
 

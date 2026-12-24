@@ -467,15 +467,25 @@ async fn access_parent(
     caller_sandbox: Option<&str>,
     requested: Option<&str>,
 ) -> Result<Option<String>, TaskError> {
-    let Some(sandbox) = caller_sandbox else {
-        return Ok(requested.map(str::to_string));
-    };
+    match caller_sandbox {
+        Some(sandbox) => sandbox_task(tasks, sandbox, requested).await.map(Some),
+        None => Ok(requested.map(str::to_string)),
+    }
+}
+
+/// The Task a sandbox caller runs as: the one its Sandbox was created for, or
+/// `requested` when that is on the same Sandbox. Any other is refused.
+pub(super) async fn sandbox_task(
+    tasks: &TaskCommands,
+    sandbox: &str,
+    requested: Option<&str>,
+) -> Result<String, TaskError> {
     let Some(requested) = requested.filter(|r| *r != sandbox) else {
-        return Ok(Some(sandbox.to_string()));
+        return Ok(sandbox.to_string());
     };
     #[expect(
         clippy::disallowed_methods,
-        reason = "compares the named parent's Sandbox to the caller's; nothing is returned"
+        reason = "compares the named Task's Sandbox to the caller's; nothing is returned"
     )]
     let system = ScopeContext::system();
     let on_sandbox = tasks
@@ -483,10 +493,10 @@ async fn access_parent(
         .await?
         .and_then(|task| task.sandbox_id);
     if on_sandbox.as_deref() == Some(sandbox) {
-        Ok(Some(requested.to_string()))
+        Ok(requested.to_string())
     } else {
         Err(TaskError::Forbidden(format!(
-            "a sandbox may name only a Task on its own Sandbox as the parent, not {requested}"
+            "a sandbox may act only as a Task on its own Sandbox, not {requested}"
         )))
     }
 }

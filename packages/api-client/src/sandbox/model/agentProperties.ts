@@ -6,6 +6,7 @@
  * OpenAPI spec version: 0.1.0
  */
 import type { PromptCacheTtl } from './promptCacheTtl';
+import type { RuntimeMode } from './runtimeMode';
 
 /**
  * Harness settings a Loop gives every Task it spawns, and a Task gives every
@@ -13,4 +14,5 @@ import type { PromptCacheTtl } from './promptCacheTtl';
  */
 export interface AgentProperties {
   promptCacheTtl?: null | PromptCacheTtl;
+  runtimeMode?: null | RuntimeMode;
 }

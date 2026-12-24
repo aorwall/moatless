@@ -8,6 +8,7 @@
 import type { AgentMode } from './agentMode';
 import type { AgentProperties } from './agentProperties';
 import type { CheckoutMode } from './checkoutMode';
+import type { CreateTaskRequestOutputSchema } from './createTaskRequestOutputSchema';
 import type { MessageContextInput } from './messageContextInput';
 
 export interface CreateTaskRequest {
@@ -44,6 +45,12 @@ export interface CreateTaskRequest {
   model?: string | null;
   /** @nullable */
   name?: string | null;
+  /**
+     * A JSON Schema the first turn's result must fit; needs `message`. The
+     * agent submits the value, and the backend checks it.
+     * @nullable
+     */
+  outputSchema?: CreateTaskRequestOutputSchema;
   /** @nullable */
   parentTaskId?: string | null;
   /**

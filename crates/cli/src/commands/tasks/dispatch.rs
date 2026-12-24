@@ -22,8 +22,8 @@ use clap::Subcommand;
 use clap::builder::TypedValueParser as _;
 use moatless_api_schemas::enums::CheckoutMode;
 use moatless_api_schemas::task::{
-    CloseTaskRequest, CreateTaskRequest, ForkTaskRequest, ListTasksQuery,
-    UpdateTaskMetadataRequest, UpdateTaskTtlRequest,
+    CloseTaskRequest, CreateTaskRequest, ForkTaskRequest, ListTasksQuery, SettleTaskRequest,
+    SettleTaskResponse, SettleTiming, UpdateTaskMetadataRequest, UpdateTaskTtlRequest,
 };
 use moatless_types::agent::{AgentMode, AgentProfile};
 
@@ -223,6 +223,27 @@ pub enum TaskAction {
     /// pending child notices among them. The tasks and their sandboxes stay
     /// open
     Cancel { task_id: String },
+    /// Settle this task, or one created under it: "nothing left to do or read"
+    ///
+    /// The thread moves to Settled for its followers, except one who pinned
+    /// it, snoozed it, unsettled it by hand or turned automatic settling off.
+    ///
+    /// A task whose turn is running settles when that turn ends normally. A
+    /// failed or stopped turn, a message, an open question or request, an owed
+    /// output or a running `moat cmd` command keeps it open; run this again in
+    /// a later turn. A new message brings a settled thread back.
+    ///
+    /// Settling deletes the task's secrets and stops its sandbox, unless other
+    /// tasks share it, without running its settle Scripts. A settled task is
+    /// closed automatically after its close-after-settled days.
+    ///
+    /// Use it only when the person asked for it, or when the work is finished
+    /// with nothing for them to read or answer.
+    #[command(verbatim_doc_comment)]
+    Settle {
+        /// Task to settle; defaults to `$TASK_ID`
+        task_id: Option<String>,
+    },
     /// Close a task
     Close {
         task_id: String,
@@ -632,6 +653,16 @@ pub async fn run(
                 );
             });
         }
+        TaskAction::Settle { task_id } => {
+            let task_id = requesting_task(client, config, task_id).await?;
+            let req = SettleTaskRequest {
+                caller_task_id: config.task_id().map(String::from),
+            };
+            let settled = client.api().settle_task(&task_id, &req).await?;
+            output::emit(json, &settled, || {
+                println!("{}", settle_line(&task_id, &settled));
+            });
+        }
         TaskAction::Close {
             task_id,
             close_children,
@@ -798,6 +829,24 @@ pub async fn run(
     Ok(())
 }
 
+fn settle_line(task_id: &str, settled: &SettleTaskResponse) -> String {
+    let when = match settled.settles {
+        SettleTiming::AtTurnEnd => {
+            "settles when its running turn ends, unless a message or something waiting for a \
+             person keeps it open."
+        }
+        SettleTiming::Now => "settled.",
+    };
+    let kept_open = match settled.kept_open_for {
+        0 => String::new(),
+        followers => format!(
+            " It stays open for {followers} follower(s) who pinned, snoozed or unsettled it, or \
+             turned automatic settling off."
+        ),
+    };
+    format!("Task {task_id} {when}{kept_open}")
+}
+
 /// The task a request is made from: `--task`, else `$TASK_ID`.
 async fn requesting_task(
     client: &MoatClient,
@@ -856,6 +905,33 @@ mod tests {
                 ..
             })
         ));
+    }
+
+    #[test]
+    fn settle_names_its_own_task_by_default_and_says_who_keeps_it_open() {
+        let parse =
+            |argv: &[&str]| <TestCli as clap::Parser>::try_parse_from(argv).map(|cli| cli.action);
+        assert!(matches!(
+            parse(&["moat", "settle"]),
+            Ok(TaskAction::Settle { task_id: None })
+        ));
+        assert!(matches!(
+            parse(&["moat", "settle", "t-1"]),
+            Ok(TaskAction::Settle { task_id: Some(id) }) if id == "t-1"
+        ));
+
+        let line = |settles, kept_open_for| {
+            settle_line(
+                "t-1",
+                &SettleTaskResponse {
+                    settles,
+                    kept_open_for,
+                },
+            )
+        };
+        assert!(line(SettleTiming::AtTurnEnd, 0).contains("settles when its running turn ends"));
+        assert_eq!(line(SettleTiming::Now, 0), "Task t-1 settled.");
+        assert!(line(SettleTiming::Now, 1).contains("stays open for 1 follower"));
     }
 
     #[test]

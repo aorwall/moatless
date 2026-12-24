@@ -22,6 +22,7 @@ use super::models::{
     ClosedTurn, ForkPoint, SettledTurn, TurnSignals, TurnStateEvent, TurnStatus, TurnTransition,
     UnclosedTurn,
 };
+use crate::task::agent_settle_dao;
 use crate::task::dao as task_dao;
 use moatless_core::db::DbPool;
 use moatless_identity::secret::task_secrets::{TaskSecretRemoval, remove_task_secrets};
@@ -98,9 +99,12 @@ async fn record_turn_change(
     tx: &mut sqlx::PgConnection,
     task_id: &str,
     rows_affected: u64,
+    settled: bool,
 ) -> Result<(), sqlx::Error> {
     if rows_affected > 0 {
         moatless_core::change_feed::conversation::record_session_change(tx, task_id).await?;
+    }
+    if rows_affected > 0 || settled {
         moatless_core::change_feed::listing::record_change(tx, task_id).await?;
     }
     Ok(())
@@ -370,11 +374,21 @@ impl TaskTurnDao for PgTaskTurnDao {
         }
 
         end_turn_secrets(&mut tx, &ev.task_id, ev.turn_number, ev.transition).await?;
+        let settled = ev.transition.is_terminal()
+            && agent_settle_dao::end_turn(
+                &mut tx,
+                &ev.task_id,
+                ev.turn_number,
+                ev.ended_normally(),
+                at,
+            )
+            .await?;
 
-        // 4) Record the change, when — and only when — step 2 moved the row.
+        // 4) Record the change, when — and only when — step 2 moved the row or
+        //    the turn's end settled the Task.
         //    Last, after the `tasks` row lock step 3 takes: `record_change`'s
         //    "call this last".
-        record_turn_change(&mut tx, &ev.task_id, projected.rows_affected()).await?;
+        record_turn_change(&mut tx, &ev.task_id, projected.rows_affected(), settled).await?;
 
         tx.commit().await?;
         Ok(())
@@ -404,7 +418,11 @@ impl TaskTurnDao for PgTaskTurnDao {
         .execute(&mut *tx)
         .await?;
         end_turn_secrets(&mut tx, task_id, turn_number, transition).await?;
-        record_turn_change(&mut tx, task_id, projected.rows_affected()).await?;
+        // Never a normal end: the ingress applies those, and what gets here
+        // first is a turn the reaper or a lost event closed.
+        let settled = transition.is_terminal()
+            && agent_settle_dao::end_turn(&mut tx, task_id, turn_number, false, at).await?;
+        record_turn_change(&mut tx, task_id, projected.rows_affected(), settled).await?;
         tx.commit().await?;
         Ok(())
     }
@@ -905,7 +923,7 @@ impl TaskTurnDao for PgTaskTurnDao {
         .bind(TurnStatus::Active.as_str())
         .execute(&mut *tx)
         .await?;
-        record_turn_change(&mut tx, task_id, result.rows_affected()).await?;
+        record_turn_change(&mut tx, task_id, result.rows_affected(), false).await?;
         tx.commit().await?;
         Ok(result.rows_affected() > 0)
     }

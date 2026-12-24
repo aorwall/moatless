@@ -104,6 +104,24 @@ pub struct TurnStateEvent {
     pub transition: TurnTransition,
 }
 
+impl TurnStateEvent {
+    /// Whether the agent finished its work here, as [`completed_normally`] says.
+    pub(crate) fn ended_normally(&self) -> bool {
+        self.transition == TurnTransition::Terminal(TurnStatus::Completed)
+            && completed_normally(&self.payload)
+    }
+}
+
+/// Whether a completion's `payload` reports finished work. One that left
+/// `moat cmd` commands running does not: they wake the agent for another turn.
+pub(crate) fn completed_normally(payload: &serde_json::Value) -> bool {
+    let background = payload
+        .get("backgroundCommands")
+        .and_then(serde_json::Value::as_u64);
+    let is_error = payload.get("is_error").and_then(serde_json::Value::as_bool);
+    background.unwrap_or(0) == 0 && is_error != Some(true)
+}
+
 /// What [`crate::task_turn::operations::TaskTurns::fork_point`] found.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct ForkPoint {

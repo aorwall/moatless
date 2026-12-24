@@ -47,6 +47,7 @@ use moatless_workspace_ports::{RepositoryReader, WorkspaceResolver};
         handlers::start_task,
         handlers::stop_task,
         handlers::cancel_task,
+        handlers::settle_task,
         handlers::set_task_tags,
         handlers::list_task_repositories,
         handlers::add_task_repository,
@@ -101,6 +102,7 @@ where
         .routes(routes!(handlers::start_task))
         .routes(routes!(handlers::stop_task))
         .routes(routes!(handlers::cancel_task))
+        .routes(routes!(handlers::settle_task))
         .routes(routes!(handlers::set_task_tags))
         .routes(routes!(
             handlers::list_task_repositories,

@@ -1,3 +1,4 @@
+export * from './access-policies/access-policies';
 export * from './adapters/adapters';
 export * from './agent-harness-access/agent-harness-access';
 export * from './agents/agents';
@@ -23,5 +24,6 @@ export * from './tags/tags';
 export * from './task-bindings/task-bindings';
 export * from './task-events/task-events';
 export * from './tasks/tasks';
+export * from './turn-output/turn-output';
 export * from './users/users';
 export * from './workspaces/workspaces';
