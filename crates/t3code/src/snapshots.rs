@@ -340,7 +340,15 @@ pub(crate) async fn source_task_names(
     let mut ids: Vec<String> = window
         .messages
         .iter()
-        .filter_map(|message| message.source_task_id.clone())
+        .flat_map(|message| [&message.source_task_id, &message.sender_task_id])
+        .chain(
+            window
+                .turn_outcomes
+                .iter()
+                .map(|outcome| &outcome.stopped_by_task_id),
+        )
+        .flatten()
+        .cloned()
         .collect();
     if ids.is_empty() {
         return std::collections::HashMap::new();

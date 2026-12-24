@@ -63,6 +63,11 @@ pub(super) fn tool_item(
                 if let Some(description) = text(input, &["description"]) {
                     fields["description"] = json!(description);
                 }
+                // Null rather than the path the output names: it is in the
+                // harness's home, beside credentials, where nothing is served.
+                if tool_fact(activity, "outputCut") == Some(&json!(true)) {
+                    fields["savedOutputPath"] = Value::Null;
+                }
                 fields
             }
             "file_change" => file_change(activity).unwrap_or_else(|| dynamic_tool(activity)),
@@ -81,10 +86,26 @@ pub(super) fn tool_item(
                 "type": "web_search",
                 "patterns": text(input, &["query", "pattern"]).into_iter().collect::<Vec<_>>()
             }),
-            _ => dynamic_tool(activity),
+            _ => {
+                let mut fields = dynamic_tool(activity);
+                // The client reads the size only beside the path.
+                if let Some((size, path)) =
+                    tool_fact(activity, "imageSize").zip(text(input, &["file_path"]))
+                {
+                    fields["viewedImageDimensions"] = size.clone();
+                    fields["viewedImagePath"] = json!(path);
+                }
+                fields
+            }
         }
     };
     Some(layered(base, fields))
+}
+
+/// One fact the Sandbox recorded beside a call's result
+/// (`moatless_sandbox`'s `ToolFacts`).
+fn tool_fact<'a>(activity: &'a Activity, name: &str) -> Option<&'a Value> {
+    activity.typed_result()?.get(name)
 }
 
 /// A `PlanUpdated` row as the todo list the composer shows, or `None` when it

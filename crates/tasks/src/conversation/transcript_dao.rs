@@ -51,6 +51,7 @@ macro_rules! transcript_rows {
                   CASE WHEN i.task_id <> m.task_id THEN i.task_id
                        ELSE COALESCE(i.source_task_id, m.legacy ->> 'source_task_id')
                   END AS source_task_id,
+                  COALESCE(i.source_task_id, m.legacy ->> 'source_task_id') AS sender_task_id,
                   COALESCE(i.sent_by, m.legacy ->> 'sent_by') AS sent_by,
                   i.delivery_options -> 'contexts' AS contexts,
                   i.delivery_options ->> 'childOutcome' AS child_outcome,
@@ -58,7 +59,8 @@ macro_rules! transcript_rows {
                   COALESCE(m.model, m.legacy ->> 'assistant_message_model') AS model,
                   COALESCE(i.delivery_options ->> 'effort', m.legacy ->> 'effort') AS effort,
                   COALESCE((i.delivery_options ->> 'startFresh')::boolean, false) AS start_fresh,
-                  i.delivery_options -> 'outputSchema' AS output_schema
+                  i.delivery_options -> 'outputSchema' AS output_schema,
+                  m.image_sizes
              FROM conversation_messages m
              LEFT JOIN task_inbox i ON i.id = m.inbox_id
             WHERE m.task_id = $1 AND m.parent_tool_use_id IS NULL
@@ -78,10 +80,11 @@ const TRANSCRIPT_COLUMNS: &str = r#"m.id, m.uuid, m.message_type, m.message_role
                       m.held, m.queue_order, m."timestamp",
                       m.created_at, m.external_adapter, m.external_source_name,
                       m.external_subject_key, m.external_event_id,
-                      m.external_author, m.source_task_id, m.sent_by,
+                      m.external_author, m.source_task_id, m.sender_task_id,
+                      m.sent_by,
                       files.file_contexts, m.child_outcome,
                       m.harness, m.model, m.effort, m.start_fresh,
-                      m.output_schema"#;
+                      m.output_schema, m.image_sizes"#;
 
 /// The uploads a Message carries, from its inbox item's `file` contexts.
 const TRANSCRIPT_FILES_JOIN: &str = r#"LEFT JOIN LATERAL (
@@ -195,7 +198,8 @@ pub(super) async fn turn_outcomes(
     let sql = format!(
         r#"SELECT tt.turn_number, tt.status, tt.started_at, tt.ended_at,
                   failure.error, failure.reason, failure.resets_at,
-                  tt.output_schema, tt.output, tt.output_submitted_at
+                  tt.output_schema, tt.output, tt.output_submitted_at,
+                  tt.stopped_by_task_id
              FROM task_turns tt
              LEFT JOIN LATERAL (
                  SELECT (e.payload::jsonb)->>'error' AS error,

@@ -49,6 +49,12 @@ pub async fn send_message(
         _ => None,
     };
 
+    // The Task an answer is attributed to is the token's, not one the body claims.
+    let source_task_id = match &tool_response {
+        Some(_) => auth.task_id.clone(),
+        None => req.source_task_id,
+    };
+
     let user_id = auth.user_id.to_string();
     let message_uuid = service::send_user_message(
         tasks.as_ref(),
@@ -68,7 +74,7 @@ pub async fn send_message(
             file_ids: req.file_ids,
             contexts: req.contexts,
             resume: req.resume.unwrap_or(true),
-            source_task_id: req.source_task_id,
+            source_task_id,
             start_fresh: req.start_fresh.unwrap_or(false),
             skills: req.skills,
             message_uuid: None,

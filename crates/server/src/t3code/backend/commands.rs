@@ -51,6 +51,7 @@ impl AppStateCommands {
             self.0.events.as_deref(),
             viewer,
             task_id,
+            None,
         )
         .await
         {
@@ -757,6 +758,7 @@ impl ThreadCommandSink for AppStateCommands {
             self.0.events.as_deref(),
             viewer,
             task_id,
+            None,
         )
         .await
         .map_err(|e| create_refusal(task_id, e))

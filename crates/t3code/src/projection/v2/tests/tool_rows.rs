@@ -76,3 +76,53 @@ fn a_file_change_names_its_operation_only_where_the_call_tells() {
         ]
     );
 }
+
+/// `null` says the saved output exists and cannot be opened; the path stays
+/// off the row, since it is in the harness's home.
+#[test]
+fn a_cut_command_says_its_saved_output_is_unavailable() {
+    let run = |id: &str, facts: Value| {
+        let mut call = tool_call(id, "Bash", json!({ "command": "seq 9" }), Some("1"));
+        call.payload["typedResult"] = facts;
+        call
+    };
+    let items = items_for(vec![
+        run("cut", json!({ "outputCut": true })),
+        run("whole", Value::Null),
+    ]);
+    assert_eq!(items[0].get("savedOutputPath"), Some(&Value::Null));
+    assert_eq!(items[1].get("savedOutputPath"), None);
+}
+
+#[test]
+fn an_image_read_and_an_embedding_message_carry_their_sizes() {
+    let size = json!({ "width": 640, "height": 360 });
+    let mut read = tool_call("read", "Read", json!({ "file_path": "/w/a.png" }), None);
+    read.payload["typedResult"] = json!({ "imageSize": size });
+    let mut reply = message("msg-1", Some(1), "![a](a.png)", MessageType::Assistant);
+    reply.image_sizes = Some(json!({ "a.png": size }));
+    let bare = message("msg-2", Some(1), "![b](b.png)", MessageType::Assistant);
+    let transcript = Transcript {
+        messages: vec![reply, bare],
+        activities: vec![read],
+        ..Transcript::default()
+    };
+    let conversation = open_turn(conversation("task-1"), 1, "active");
+    let (items, messages) =
+        turn_items_and_messages(&conversation, &transcript, &origins(&HashMap::new()));
+
+    let read = items
+        .iter()
+        .find(|item| item["type"] == "dynamic_tool")
+        .expect("the read");
+    assert_eq!(read["viewedImageDimensions"], size);
+    assert_eq!(read["viewedImagePath"], json!("/w/a.png"));
+    let replies: Vec<&Value> = items
+        .iter()
+        .filter(|item| item["type"] == "assistant_message")
+        .collect();
+    assert_eq!(replies[0]["mediaSizes"], json!({ "a.png": size }));
+    assert_eq!(replies[1].get("mediaSizes"), None);
+    assert_eq!(messages[0]["mediaSizes"], json!({ "a.png": size }));
+    assert_eq!(messages[1].get("mediaSizes"), None);
+}

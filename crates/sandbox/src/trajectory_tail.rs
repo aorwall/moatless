@@ -1,6 +1,7 @@
 //! Tails one harness session file into the backend's trajectory, one event per
 //! complete line, in file order.
 
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -27,6 +28,7 @@ use crate::backend_client::BackendClient;
 #[cfg(test)]
 use crate::backend_client::TrajectoryRead;
 use crate::config::Config;
+use crate::image_sizes::{ImageSize, embedded_image_sizes};
 
 /// How often a live session is read when no file event arrives, as the tmux
 /// tailer polls.
@@ -423,9 +425,12 @@ impl SessionRecorder {
             // `wire_line` advances it; a batch the backend did not take rereads
             // its first line against the id before it.
             let before = (self.last_item_id.clone(), self.context.clone());
-            let wire = (start..end)
-                .map(|i| self.wire_line(std::mem::take(&mut payloads[i]), reads[i].clone()))
-                .collect();
+            let mut wire = Vec::with_capacity(end - start);
+            for i in start..end {
+                let mut read = reads[i].clone();
+                read.content.image_sizes = self.measure_images(&read).await;
+                wire.push(self.wire_line(std::mem::take(&mut payloads[i]), read));
+            }
             let reply = match self.append(self.next_seq, wire).await {
                 Ok(reply) if reply.accepted => reply,
                 other => {
@@ -444,6 +449,19 @@ impl SessionRecorder {
             start = end;
         }
         Ok(None)
+    }
+
+    /// The sizes of the images a reply embeds. Read here, once, since the
+    /// Sandbox may be gone when the reply is shown.
+    async fn measure_images(&self, read: &RecordedLine) -> BTreeMap<String, ImageSize> {
+        let Some((_, text)) = reply_of(read) else {
+            return BTreeMap::new();
+        };
+        let cwd = self.target.cwd.clone();
+        tokio::task::spawn_blocking(move || embedded_image_sizes(&text, &cwd))
+            .await
+            // reason: a panicked measurement costs only the reserved space, never the line.
+            .unwrap_or_default()
     }
 
     fn wire_line(&mut self, payload: String, mut read: RecordedLine) -> TrajectoryLine {

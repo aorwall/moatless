@@ -1095,3 +1095,71 @@ async fn a_stopped_subagent_recording_names_the_subagent(pool: PgPool) {
         "Subagent recording stopped: its later messages are not shown"
     );
 }
+
+/// What the Sandbox measured for a line reaches its Message and its call, the
+/// sizes of a split response's lines together, and a rebuild repeats both.
+#[sqlx::test]
+async fn measured_sizes_and_tool_facts_are_stored_and_survive_a_rebuild(pool: PgPool) {
+    let dao = seed(&pool).await;
+    let sized = |image: &str, width: i32| {
+        let mut line = said("msg_1", "assistant", json!([text("![](x)")]));
+        line.content["image_sizes"] = json!({ image: { "width": width, "height": 1 } });
+        line
+    };
+    let mut cut = event(
+        None,
+        json!({ "role": "user", "blocks": [result("toolu_1", "1", false)] }),
+    );
+    cut.content["tool_facts"] = json!({ "outputCut": true });
+    append(
+        &dao,
+        Harness::ClaudeCode,
+        "session",
+        0,
+        &[
+            sized("a.png", 1),
+            sized("b.png", 2),
+            said(
+                "msg_1",
+                "assistant",
+                json!([call("toolu_1", "Bash", json!({}))]),
+            ),
+            cut,
+        ],
+    )
+    .await;
+
+    let stored = || async {
+        let sizes: Vec<Option<Value>> =
+            sqlx::query_scalar("SELECT image_sizes FROM conversation_messages WHERE task_id = $1")
+                .bind(TASK)
+                .fetch_all(&pool)
+                .await
+                .unwrap();
+        let facts: Vec<Option<Value>> = sqlx::query_scalar(
+            "SELECT typed_result FROM conversation_activities WHERE task_id = $1",
+        )
+        .bind(TASK)
+        .fetch_all(&pool)
+        .await
+        .unwrap();
+        (sizes, facts)
+    };
+    let shown = stored().await;
+    assert_eq!(
+        shown,
+        (
+            vec![Some(json!({
+                "a.png": { "width": 1, "height": 1 },
+                "b.png": { "width": 2, "height": 1 }
+            }))],
+            vec![Some(json!({ "outputCut": true }))],
+        )
+    );
+
+    PgMessageDao(pool.clone())
+        .rebuild_conversation(TASK)
+        .await
+        .unwrap();
+    assert_eq!(stored().await, shown);
+}

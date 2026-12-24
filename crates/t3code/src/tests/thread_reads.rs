@@ -56,6 +56,7 @@ fn entry(id: i32, kind: MessageType, text: &str) -> TranscriptEntry {
         external_event_id: None,
         external_author: None,
         source_task_id: None,
+        sender_task_id: None,
         sent_by: None,
         file_contexts: None,
         child_outcome: None,
@@ -64,6 +65,7 @@ fn entry(id: i32, kind: MessageType, text: &str) -> TranscriptEntry {
         effort: None,
         start_fresh: false,
         output_schema: None,
+        image_sizes: None,
     }
 }
 

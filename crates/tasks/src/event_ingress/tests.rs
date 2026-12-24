@@ -164,6 +164,14 @@ impl TaskTurnDao for RecordingTurns {
     ) -> Result<bool, sqlx::Error> {
         unreachable!("mark_stop_unresponsive is the Stop path")
     }
+
+    async fn mark_stopped_by(
+        &self,
+        _task_id: &str,
+        _stopped_by: &str,
+    ) -> Result<bool, sqlx::Error> {
+        unreachable!("mark_stopped_by is the Stop path")
+    }
 }
 
 // =========================================================================

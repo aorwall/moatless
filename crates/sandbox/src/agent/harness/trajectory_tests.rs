@@ -1,4 +1,5 @@
 use super::*;
+use serde_json::json;
 
 const CLAUDE_THINKING: &str =
     include_str!("../../../tests/fixtures/trajectory/claude-thinking-tools.jsonl");
@@ -1061,4 +1062,56 @@ fn a_claude_api_error_reply_is_marked() {
     let read = ClaudeSessionFormat.read_line(&error);
     assert!(read.content.api_error);
     assert!(read.content.to_json().contains(r#""api_error":true"#));
+}
+
+/// The shapes Claude 2.1 records beside a Bash result it cut and an image it
+/// read. A result shown whole says nothing, whether or not a file holds it.
+#[test]
+fn a_claude_result_states_a_cut_output_and_an_images_size() {
+    let facts = |shown: Value, result: Value| {
+        let line = json!({
+            "type": "user",
+            "message": { "role": "user", "content": [
+                { "type": "tool_result", "tool_use_id": "t1", "content": shown }
+            ] },
+            "toolUseResult": result
+        });
+        ClaudeSessionFormat
+            .read_line(&line.to_string())
+            .content
+            .tool_facts
+    };
+    let bash = |size: Option<u64>| {
+        json!({
+            "stdout": "x".repeat(30), "stderr": "", "interrupted": false,
+            "persistedOutputPath": "/home/.claude/projects/p/s/tool-results/b1.txt",
+            "persistedOutputSize": size
+        })
+    };
+    let cut = Some(ToolFacts {
+        output_cut: true,
+        image_size: None,
+    });
+    assert_eq!(facts(json!("preview"), bash(Some(40))), cut);
+    assert_eq!(
+        facts(json!("preview"), bash(Some(30))),
+        cut,
+        "whole in `stdout`, cut in the block a reader sees"
+    );
+    assert_eq!(facts(json!("x".repeat(30)), bash(Some(30))), None);
+    assert_eq!(facts(json!("preview"), bash(None)), cut);
+    assert_eq!(facts(json!("ok"), json!({ "stdout": "ok" })), None);
+
+    let image = |width: u32| {
+        json!({ "type": "image", "file": {
+            "type": "image/png", "originalSize": 3649,
+            "dimensions": { "originalWidth": width, "originalHeight": 360,
+                            "displayWidth": 320, "displayHeight": 180 }
+        } })
+    };
+    assert_eq!(
+        facts(json!([]), image(640)).map(|facts| serde_json::to_value(facts).unwrap()),
+        Some(json!({ "imageSize": { "width": 640, "height": 360 } }))
+    );
+    assert_eq!(facts(json!([]), image(0)), None);
 }

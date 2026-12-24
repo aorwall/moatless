@@ -358,6 +358,7 @@ impl TaskGraph {
                 task_bindings.clone(),
                 events,
                 crate::inbox::InboxService::new(self.db.clone()),
+                Arc::new(TaskTurns::new(self.turns.clone())),
             )),
             task_presenter: Arc::new(TaskPresenter::new(
                 self.tags.clone(),

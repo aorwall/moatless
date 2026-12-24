@@ -523,3 +523,43 @@ async fn conversation_heads_reads_each_head_in_one_statement(pool: PgPool) {
         ]
     );
 }
+
+/// The names behind `answeredBy` and `stoppedBy` are read per viewer: a second
+/// user who may open the thread, but not the Task it names, gets none.
+#[sqlx::test]
+async fn a_second_user_gets_no_name_for_a_task_they_cannot_read(pool: PgPool) {
+    seed_task(&pool).await;
+    for id in ["answerer", "stopper"] {
+        moatless_tasks::task::test_support::seed_task(&pool, &make_task_row(id, USER_1))
+            .await
+            .expect("seed task");
+    }
+    let mut answer = make_message_row(TASK, "answer");
+    answer.source_task_id = Some("answerer".into());
+    message_fixtures::seed_message(&pool, &answer, &[], &ConversationWrite::default())
+        .await
+        .unwrap();
+    sqlx::query(
+        "INSERT INTO task_turns (task_id, turn_number, status, started_at, stopped_by_task_id) \
+         VALUES ($1, 1, 'stopped', now(), 'stopper')",
+    )
+    .bind(TASK)
+    .execute(&pool)
+    .await
+    .unwrap();
+
+    let dao = conversations_over(&pool);
+    let transcript = dao.transcript(TASK).await.unwrap();
+    let names_for = |user: &str| {
+        let viewer = ScopeContext::user(user.to_string());
+        let (dao, transcript) = (&dao, &transcript);
+        async move {
+            let names = crate::snapshots::source_task_names(dao, &viewer, transcript).await;
+            let mut ids: Vec<String> = names.into_keys().collect();
+            ids.sort();
+            ids
+        }
+    };
+    assert_eq!(names_for(USER_1).await, ["answerer", "stopper"]);
+    assert!(names_for(USER_2).await.is_empty());
+}

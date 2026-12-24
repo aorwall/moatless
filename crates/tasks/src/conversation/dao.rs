@@ -152,6 +152,25 @@ pub(crate) async fn splice_text(
     Ok(())
 }
 
+/// Adds the sizes one line measured to its Message's; a response's lines each
+/// carry their own block's images.
+pub(crate) async fn merge_image_sizes(
+    tx: &mut PgConnection,
+    uuid: Uuid,
+    sizes: &Value,
+) -> Result<(), sqlx::Error> {
+    sqlx::query(
+        r#"UPDATE conversation_messages
+              SET image_sizes = COALESCE(image_sizes, '{}'::jsonb) || $2
+            WHERE uuid = $1"#,
+    )
+    .bind(uuid)
+    .bind(sizes)
+    .execute(tx)
+    .await?;
+    Ok(())
+}
+
 /// Writes one activity, its id hashed from `row.activity_id` (4.9). A
 /// redelivery keeps its place and outcome; the call's own fields are re-applied.
 pub(crate) async fn upsert_activity(
@@ -535,10 +554,11 @@ pub(crate) async fn copy_frozen(
     sqlx::query(
         r#"INSERT INTO conversation_messages
                (uuid, task_id, position, author, kind, text, text_parts, parent_tool_use_id,
-                turn_number, harness, model, usage, inbox_id, frozen, legacy, created_at)
+                turn_number, harness, model, usage, image_sizes, inbox_id, frozen, legacy,
+                created_at)
            SELECT c.to_id, $1, c.position, m.author, m.kind, m.text, m.text_parts,
-                  m.parent_tool_use_id, m.turn_number, m.harness, m.model, m.usage, m.inbox_id,
-                  true, m.legacy, m.created_at
+                  m.parent_tool_use_id, m.turn_number, m.harness, m.model, m.usage,
+                  m.image_sizes, m.inbox_id, true, m.legacy, m.created_at
              FROM unnest($2::uuid[], $3::uuid[], $4::bigint[]) AS c(from_id, to_id, position)
              JOIN conversation_messages m ON m.uuid = c.from_id AND m.task_id = $5
            ON CONFLICT DO NOTHING"#,

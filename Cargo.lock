@@ -4275,6 +4275,7 @@ dependencies = [
  "nix 0.32.0",
  "notify",
  "portable-pty",
+ "pulldown-cmark",
  "reqwest",
  "rustic_core",
  "sandbox-proto",

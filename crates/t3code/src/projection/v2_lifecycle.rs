@@ -8,11 +8,13 @@ use chrono::{DateTime, Utc};
 use serde_json::{Value, json};
 
 use super::model::provider_instance;
+use super::origin::{OriginContext, thread_reference};
 use super::scalar::instant;
 use super::transcript::activity_anchor;
 use super::turn::turn_id;
 use super::turn::turn_is_open;
 use super::turn::turn_state;
+use super::v2_items::layered;
 use super::v2_provider::provider_thread_id;
 use super::v2_provider::root_node_id;
 use crate::dao::Conversation;
@@ -114,7 +116,8 @@ fn failure(outcome: &TurnOutcome) -> Value {
 
 /// How each turn ended, by turn number. The newest turn is read off the
 /// conversation, the same row the shell and `runs` report it from, except for
-/// the result it was asked for, which only `transcript` holds.
+/// the result it was asked for and who stopped it, which only `transcript`
+/// holds.
 pub(super) fn turn_outcomes(
     conversation: &Conversation,
     transcript: &Transcript,
@@ -129,13 +132,15 @@ pub(super) fn turn_outcomes(
         conversation.turn_status.as_deref(),
     ) {
         let windowed = outcomes.remove(&turn_number);
-        let (output_schema, output, output_submitted_at) = windowed.map_or_default(|outcome| {
-            (
-                outcome.output_schema,
-                outcome.output,
-                outcome.output_submitted_at,
-            )
-        });
+        let (output_schema, output, output_submitted_at, stopped_by_task_id) = windowed
+            .map_or_default(|outcome| {
+                (
+                    outcome.output_schema,
+                    outcome.output,
+                    outcome.output_submitted_at,
+                    outcome.stopped_by_task_id,
+                )
+            });
         outcomes.insert(
             turn_number,
             TurnOutcome {
@@ -149,6 +154,7 @@ pub(super) fn turn_outcomes(
                 output_schema,
                 output,
                 output_submitted_at,
+                stopped_by_task_id,
             },
         );
     }
@@ -220,9 +226,42 @@ pub(super) fn run_ending_items(
                     "message": "Run stopped before it finished"
                 })
             };
-            Some((at, super::v2_items::layered(base, fields)))
+            Some((at, layered(base, fields)))
         })
         .collect()
+}
+
+/// A settled `run_interrupt_request` for each stopped run another Task asked to
+/// stop, whose `stoppedBy` the client shows on the run's ending in `endings`.
+/// None where the reader cannot see that Task: a request without it says a
+/// person stopped the run.
+pub(super) fn stopped_by_items(
+    endings: &[(String, Value)],
+    outcomes: &HashMap<i32, TurnOutcome>,
+    origins: &OriginContext<'_>,
+) -> Vec<(String, Value)> {
+    endings
+        .iter()
+        .filter(|(_, ending)| ending["type"] == "run_interrupt_result")
+        .filter_map(|(at, ending)| {
+            let run_id = ending["runId"].as_str()?;
+            let outcome = outcomes.get(&super::v2::turn_number_of_run(run_id)?)?;
+            let thread = thread_reference(outcome.stopped_by_task_id.as_deref(), origins)?;
+            let request = json!({
+                "id": interrupt_request_id(run_id),
+                "status": "completed",
+                "title": "Stop requested",
+                "type": "run_interrupt_request",
+                "message": "Another thread asked for the stop",
+                "stoppedBy": thread
+            });
+            Some((at.clone(), layered(ending.clone(), request)))
+        })
+        .collect()
+}
+
+fn interrupt_request_id(run_id: &str) -> String {
+    format!("item:interrupt-request:{run_id}")
 }
 
 /// A `run_interrupt_request` for the open turn whose agent did not confirm a
@@ -238,7 +277,7 @@ pub(super) fn unresponsive_stop_item(conversation: &Conversation) -> Option<(Str
     let at = instant(at);
     let run_id = turn_id(&conversation.task_id, turn_number);
     let item = json!({
-        "id": format!("item:interrupt-request:{run_id}"),
+        "id": interrupt_request_id(&run_id),
         "threadId": conversation.task_id,
         "runId": run_id,
         "nodeId": root_node_id(&run_id),

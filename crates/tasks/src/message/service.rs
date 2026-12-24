@@ -123,6 +123,7 @@ pub async fn send_user_message(
                     &response.tool_use_id,
                     &response.tool_name,
                     response.payload.as_ref(),
+                    message.source_task_id.as_deref(),
                     Some(sender.user_id),
                 )
                 .await?;

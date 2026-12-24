@@ -98,6 +98,7 @@ fn message(
             external_event_id: None,
             external_author: None,
             source_task_id: None,
+            sender_task_id: None,
             file_contexts: None,
             child_outcome: None,
             sent_by: None,
@@ -106,6 +107,7 @@ fn message(
             effort: None,
             start_fresh: false,
             output_schema: None,
+            image_sizes: None,
         },
         binding_url: None,
         binding_label: None,
@@ -1063,6 +1065,7 @@ fn turn_started(turn_number: i32, started_at: chrono::DateTime<Utc>) -> TurnOutc
         output_schema: None,
         output: None,
         output_submitted_at: None,
+        stopped_by_task_id: None,
     }
 }
 
@@ -1578,4 +1581,5 @@ mod model_switch;
 mod run_output;
 mod secret_requests;
 mod task_requests;
+mod thread_links;
 mod tool_rows;

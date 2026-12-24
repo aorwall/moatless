@@ -3,6 +3,7 @@ use moatless_types::access_control::ScopeContext;
 
 use crate::task::dao::MockTaskDao;
 use crate::task::models::{SandboxDesiredState, SandboxStopReason, Visibility};
+use crate::task_turn::dao::MockTaskTurnDao;
 use moatless_types::store::StoreError;
 use uuid::Uuid;
 
@@ -249,6 +250,7 @@ async fn closing_a_parent_closes_side_chats_but_keeps_ordinary_forks() {
         Arc::new(bindings),
         None,
         unreachable_inbox(),
+        Arc::new(TaskTurns::new(Arc::new(MockTaskTurnDao::new()))),
     );
     closer
         .close_for(&ScopeContext::user("owner"), "parent")

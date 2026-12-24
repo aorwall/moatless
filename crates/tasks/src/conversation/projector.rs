@@ -305,6 +305,9 @@ impl Projector {
                 },
                 &blocks,
             );
+            if let [outcome] = write.outcomes.as_mut_slice() {
+                outcome.typed_result = content.get("tool_facts").cloned();
+            }
             if assistant {
                 projection.skills.extend(skills_in(&blocks));
             } else {
@@ -334,6 +337,9 @@ impl Projector {
                 )
                 .await?;
                 dao::splice_text(tx, uuid, &write.text).await?;
+                if let Some(sizes) = content.get("image_sizes").filter(|s| s.is_object()) {
+                    dao::merge_image_sizes(tx, uuid, sizes).await?;
+                }
                 self.write_activities(tx, position, &write, line.id, &mut projection)
                     .await?;
                 touch(&mut projection, parent, &message_uuid);

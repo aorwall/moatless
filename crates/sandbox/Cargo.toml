@@ -102,6 +102,9 @@ notify = "9"
 # File URIs exchanged with language servers (`code_intel`)
 urlencoding = { workspace = true }
 
+# The images a reply embeds (`image_sizes`)
+pulldown-cmark = { workspace = true }
+
 # File revisions, as the client's `fileContentRevision` names them
 hex = { workspace = true }
 sha2 = { workspace = true }

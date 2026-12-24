@@ -16,6 +16,7 @@ use super::model::model_selection;
 use super::model::provider_instance;
 use super::model::turn_model_selections;
 use super::origin::OriginContext;
+use super::origin::thread_reference;
 use super::project::project;
 use super::scalar::created_at;
 use super::scalar::instant;
@@ -47,6 +48,7 @@ use super::v2_lifecycle::pending_background_tasks;
 use super::v2_lifecycle::run_ending_items;
 use super::v2_lifecycle::settled_run_status;
 use super::v2_lifecycle::shell_error_fields;
+use super::v2_lifecycle::stopped_by_items;
 use super::v2_lifecycle::token_usage_by_run;
 use super::v2_lifecycle::turn_outcomes;
 use super::v2_lifecycle::unresponsive_stop_item;
@@ -1034,6 +1036,9 @@ pub(crate) fn turn_items_and_messages(
             ),
             _ => layered(base, json!({ "type": "system_notice", "message": text })),
         };
+        if item["type"] == "assistant_message" {
+            set_media_sizes(&mut item, message);
+        }
         if item["type"] == "user_message" {
             mark_fresh(&mut item, message.start_fresh);
             let selection = message.turn_number.and_then(|turn| selections.get(&turn));
@@ -1062,6 +1067,9 @@ pub(crate) fn turn_items_and_messages(
             "createdAt": at,
             "updatedAt": at
         });
+        if role == "assistant" {
+            set_media_sizes(&mut conversation_message, message);
+        }
         if let Some(notice) = notice {
             conversation_message["notification"] = notice;
         }
@@ -1166,11 +1174,12 @@ pub(crate) fn turn_items_and_messages(
                 let Some(request_id) = request_id(activity) else {
                     continue;
                 };
-                let status = match request_status(conversation, transcript, activity, request_id) {
-                    RequestStatus::Pending => "waiting",
-                    RequestStatus::Resolved(_) => "completed",
-                    RequestStatus::Expired => "cancelled",
-                };
+                let (status, answer) =
+                    match request_status(conversation, transcript, activity, request_id) {
+                        RequestStatus::Pending => ("waiting", None),
+                        RequestStatus::Resolved(answer) => ("completed", Some(answer)),
+                        RequestStatus::Expired => ("cancelled", None),
+                    };
                 let mut item = layered(
                     base,
                     json!({
@@ -1180,6 +1189,10 @@ pub(crate) fn turn_items_and_messages(
                     }),
                 );
                 item["status"] = json!(status);
+                let answered_by = answer.and_then(|answer| sender_of(transcript, answer));
+                if let Some(thread) = thread_reference(answered_by, origins) {
+                    item["answeredBy"] = thread;
+                }
                 item
             }
             _ => continue,
@@ -1194,6 +1207,13 @@ pub(crate) fn turn_items_and_messages(
         &run_turns(conversation, transcript),
         &outcomes,
     );
+    // Before its run's ending, which is at the same instant.
+    for (index, (at, item)) in stopped_by_items(&endings, &outcomes, origins)
+        .into_iter()
+        .enumerate()
+    {
+        timeline.push(((at, 2, transcript.activities.len() + index), item));
+    }
     for (index, (at, item)) in endings.into_iter().enumerate() {
         timeline.push(((at, 3, index), item));
     }
@@ -1242,6 +1262,26 @@ pub(super) fn space_ordinals(items: &mut [Value]) {
         item["ordinal"] = json!(ordinal);
         previous = ordinal;
     }
+}
+
+/// `mediaSizes` on an agent Message that embeds measured images, absent on any
+/// other: the client takes an absent size as unknown.
+fn set_media_sizes(value: &mut Value, message: &TranscriptMessage) {
+    if let Some(sizes) = message.image_sizes.as_ref().filter(|s| s.is_object()) {
+        value["mediaSizes"] = sizes.clone();
+    }
+}
+
+/// The Task that sent the Message `answer` arrived in; `None` for a person's,
+/// and for one older than the window.
+fn sender_of<'a>(transcript: &'a Transcript, answer: &Activity) -> Option<&'a str> {
+    let uuid = answer.message_uuid.as_deref()?;
+    transcript
+        .messages
+        .iter()
+        .find(|message| message.uuid == uuid)?
+        .sender_task_id
+        .as_deref()
 }
 
 fn request_id(activity: &Activity) -> Option<&str> {

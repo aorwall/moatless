@@ -275,6 +275,10 @@ pub trait TaskTurnDao: Send + Sync {
         task_id: &str,
         at: DateTime<Utc>,
     ) -> Result<bool, sqlx::Error>;
+
+    /// Record `stopped_by` as the Task that asked the newest turn to stop,
+    /// keeping the first one. `false` when that turn is not `active`.
+    async fn mark_stopped_by(&self, task_id: &str, stopped_by: &str) -> Result<bool, sqlx::Error>;
 }
 
 /// The next free turn number for a task.
@@ -903,6 +907,22 @@ impl TaskTurnDao for PgTaskTurnDao {
         .await?;
         record_turn_change(&mut tx, task_id, result.rows_affected()).await?;
         tx.commit().await?;
+        Ok(result.rows_affected() > 0)
+    }
+
+    async fn mark_stopped_by(&self, task_id: &str, stopped_by: &str) -> Result<bool, sqlx::Error> {
+        // No change recorded: the turn's own end, which follows, records one.
+        let result = sqlx::query(
+            r#"UPDATE task_turns
+                  SET stopped_by_task_id = COALESCE(stopped_by_task_id, $2)
+                WHERE task_id = $1 AND status = $3
+                  AND turn_number = (SELECT MAX(turn_number) FROM task_turns WHERE task_id = $1)"#,
+        )
+        .bind(task_id)
+        .bind(stopped_by)
+        .bind(TurnStatus::Active.as_str())
+        .execute(&self.0)
+        .await?;
         Ok(result.rows_affected() > 0)
     }
 }

@@ -71,6 +71,9 @@ pub struct TranscriptEntry {
     /// The Task a Message was authored by, when it came from `moat send
     /// --task`. Present means the origin is a Task rather than an adapter.
     pub source_task_id: Option<String>,
+    /// The Task that sent this Message, a fork's inherited one included, whose
+    /// [`Self::source_task_id`] names the Task it was inherited from instead.
+    pub sender_task_id: Option<String>,
     /// The Moatless user id the send resolved to. Text, and not always a uuid.
     pub sent_by: Option<String>,
     /// The uploads attached to this Message, from its `file` context rows as a
@@ -95,6 +98,9 @@ pub struct TranscriptEntry {
     pub start_fresh: bool,
     /// The JSON Schema a user Message asks its turn's result to fit.
     pub output_schema: Option<Value>,
+    /// The sizes of the workspace images an agent Message embeds, as
+    /// `{destination: {width, height}}`.
+    pub image_sizes: Option<Value>,
 }
 
 /// The rows one transcript read returns.
@@ -140,6 +146,9 @@ pub struct TurnOutcome {
     /// The accepted result, there when `output_submitted_at` is.
     pub output: Option<Value>,
     pub output_submitted_at: Option<DateTime<Utc>>,
+    /// The Task that asked the turn to stop; `None` when a person did, or
+    /// nobody.
+    pub stopped_by_task_id: Option<String>,
 }
 
 /// A `task_rewound_turns` row: a turn a rewind cut.

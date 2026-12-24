@@ -25,6 +25,7 @@ use crate::inbox::InboxService;
 use crate::message::send::MessageSendService;
 use crate::task::bindings::TaskBindings;
 use crate::task::models::SandboxStopReason;
+use crate::task_turn::operations::TaskTurns;
 use moatless_core::config::Config;
 use moatless_core::events::EventPublisher;
 use moatless_ports::sandbox::SandboxLifecycle;
@@ -41,6 +42,7 @@ pub struct TaskCloser {
     pub(crate) task_bindings: Arc<dyn TaskBindings>,
     pub(crate) events: Option<Arc<dyn EventPublisher>>,
     pub(crate) inbox: InboxService,
+    pub(crate) turns: Arc<TaskTurns>,
 }
 
 /// The event-shaping overrides a caller layers onto a close.
@@ -85,6 +87,7 @@ impl CloseEvent {
 
 impl TaskCloser {
     /// Wire the closer from the ports the backend composition root owns.
+    #[expect(clippy::too_many_arguments, reason = "one argument per port")]
     pub(crate) fn new(
         tasks: Arc<dyn TaskDao>,
         task_relations: Arc<dyn TaskRelationDao>,
@@ -93,6 +96,7 @@ impl TaskCloser {
         task_bindings: Arc<dyn TaskBindings>,
         events: Option<Arc<dyn EventPublisher>>,
         inbox: InboxService,
+        turns: Arc<TaskTurns>,
     ) -> Self {
         Self {
             tasks,
@@ -102,6 +106,7 @@ impl TaskCloser {
             task_bindings,
             events,
             inbox,
+            turns,
         }
     }
 
@@ -287,10 +292,12 @@ impl TaskCloser {
     ///
     /// Disposes the subtree's pending Messages before stopping each agent, so
     /// no disposed Message opens a turn. Tasks and sandboxes stay open.
+    /// `stopped_by` is the Task whose agent asked, `None` for a person.
     pub async fn cancel_requested(
         &self,
         scope_ctx: &ScopeContext,
         task_id: &str,
+        stopped_by: Option<&str>,
         messages: &MessageSendService,
     ) -> Result<CancelOutcome, TaskError> {
         let row = self
@@ -316,6 +323,9 @@ impl TaskCloser {
                 Some(task) if task.status != TaskStatus::Closed => {}
                 _ => continue,
             }
+            self.turns
+                .mark_stopped_by(&current_task_id, stopped_by)
+                .await;
             self.sandbox
                 .stop_agent(&current_task_id, SandboxStopReason::User)
                 .await;

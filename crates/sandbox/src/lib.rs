@@ -27,6 +27,7 @@ pub mod files;
 mod git_command;
 pub mod grpc_server;
 pub mod http_config;
+mod image_sizes;
 pub mod init;
 pub mod limits;
 mod memory_watch;

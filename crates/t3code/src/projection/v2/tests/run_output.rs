@@ -11,6 +11,7 @@ fn asked(turn_number: i32, output: Option<Value>) -> TurnOutcome {
     TurnOutcome {
         output_schema: Some(schema()),
         output_submitted_at: output.as_ref().map(|_| Utc::now()),
+        stopped_by_task_id: None,
         output,
         ..turn_started(turn_number, Utc::now())
     }

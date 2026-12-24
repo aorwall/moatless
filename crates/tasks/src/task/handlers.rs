@@ -779,6 +779,7 @@ pub async fn stop_task(
         events.as_deref(),
         &auth.scope_context(),
         &task_id,
+        auth.task_id.as_deref(),
     )
     .await?;
 
@@ -806,7 +807,12 @@ pub async fn cancel_task(
     Path(task_id): Path<String>,
 ) -> Result<Json<CancelTaskResponse>, TaskError> {
     let outcome = task_closer
-        .cancel_requested(&auth.scope_context(), &task_id, &message_send)
+        .cancel_requested(
+            &auth.scope_context(),
+            &task_id,
+            auth.task_id.as_deref(),
+            &message_send,
+        )
         .await?;
     Ok(Json(CancelTaskResponse {
         stopped_task_ids: outcome.stopped_task_ids,

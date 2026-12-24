@@ -10,7 +10,9 @@ use moatless_types::pull_request_key::parse_pull_request_key;
 
 /// What the projection needs to say where a Message came from, beyond the
 /// Message row itself: the deployment's own address, for a link back into
-/// Moatless, and the names of the Tasks other Messages were authored by.
+/// Moatless, and the names of the Tasks the thread names (those that wrote its
+/// Messages, answered its questions or stopped its turns), of which only the
+/// ones this reader may see are here.
 pub(crate) struct OriginContext<'a> {
     pub frontend_url: &'a str,
     pub source_task_names: &'a HashMap<String, String>,
@@ -21,6 +23,21 @@ pub(crate) struct OriginContext<'a> {
 ///
 /// arch-allow(duplicate-constant-value): T3's chip vocabulary, not the legacy subject kind.
 const GITHUB_PR_CHIP: &str = "github_pr";
+
+/// `task_id` as an `OrchestrationV2ThreadReference`, or `None` for a Task the
+/// reader cannot see: neither its id nor its title may reach them.
+pub(super) fn thread_reference(
+    task_id: Option<&str>,
+    origins: &OriginContext<'_>,
+) -> Option<Value> {
+    let task_id = task_id?;
+    let name = origins.source_task_names.get(task_id)?;
+    let mut reference = json!({ "threadId": task_id });
+    if !name.trim().is_empty() {
+        reference["title"] = json!(name);
+    }
+    Some(reference)
+}
 
 /// Where one Message came from, or `None` when it came from inside T3.
 ///

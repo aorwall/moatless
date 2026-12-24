@@ -239,6 +239,7 @@ async fn a_stop_of_an_unshared_sandbox_stops_the_sandbox() {
         Some(&events),
         &owner(),
         "task-1",
+        None,
     )
     .await
     .unwrap();
@@ -264,6 +265,7 @@ async fn a_stop_of_a_shared_sandbox_stops_only_this_agent() {
         Some(&events),
         &owner(),
         "task-1",
+        None,
     )
     .await
     .unwrap();
@@ -292,10 +294,38 @@ async fn an_unconfirmed_stop_in_a_shared_sandbox_stamps_the_turn() {
         Some(&events),
         &owner(),
         "task-1",
+        None,
     )
     .await
     .unwrap();
 
     assert_eq!(sandbox.calls(), ["stop_agent"]);
     assert_eq!(stops(&events), 0);
+}
+
+/// A Task that stops another is recorded before the agent is stopped, whose
+/// confirmation closes the turn. One that stops itself is nobody else's stop.
+#[tokio::test]
+async fn a_stop_by_another_task_is_recorded_on_the_turn() {
+    for (stopped_by, recorded) in [(Some("parent"), 1), (Some("task-1"), 0), (None, 0)] {
+        let mut turns = MockTaskTurnDao::new();
+        turns
+            .expect_mark_stopped_by()
+            .withf(|task_id, by| task_id == "task-1" && by == "parent")
+            .times(recorded)
+            .returning(|_, _| Ok(true));
+        let sandbox = FakeSandbox::answering(AgentStopOutcome::Stopped);
+        stop_task(
+            &tasks(&["task-1", "fork-1"]),
+            &TaskTurns::new(Arc::new(turns)),
+            &sandbox,
+            None,
+            &owner(),
+            "task-1",
+            stopped_by,
+        )
+        .await
+        .unwrap();
+        assert_eq!(sandbox.calls(), ["stop_agent"]);
+    }
 }

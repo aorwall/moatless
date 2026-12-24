@@ -282,6 +282,51 @@ async fn an_unconfirmed_stop_stamps_only_the_newest_open_turn_once(pool: PgPool)
     assert_eq!(stop_unresponsive_at(&pool, task, 1).await, None);
 }
 
+async fn stopped_by(pool: &PgPool, task_id: &str, turn_number: i32) -> Option<String> {
+    sqlx::query_scalar(
+        "SELECT stopped_by_task_id FROM task_turns WHERE task_id = $1 AND turn_number = $2",
+    )
+    .bind(task_id)
+    .bind(turn_number)
+    .fetch_one(pool)
+    .await
+    .expect("read stopped_by_task_id")
+}
+
+/// The first Task to ask is named, on the running turn alone, and stays named
+/// once the turn has ended.
+#[sqlx::test]
+async fn a_stop_names_the_first_task_that_asked_on_the_open_turn(pool: PgPool) {
+    let repo = PgTaskTurnDao(pool.clone());
+    let task = "task-turn-stopped-by";
+    let now = Utc::now();
+    let completed = TurnTransition::Terminal(TurnStatus::Completed);
+    let stopped = TurnTransition::Terminal(TurnStatus::Stopped);
+
+    repo.project_turn(task, 1, None, TurnTransition::Open, now)
+        .await
+        .unwrap();
+    repo.project_turn(task, 1, None, completed, now)
+        .await
+        .unwrap();
+    assert!(
+        !repo.mark_stopped_by(task, "late").await.unwrap(),
+        "a finished turn was stopped by nobody"
+    );
+
+    repo.project_turn(task, 2, None, TurnTransition::Open, now)
+        .await
+        .unwrap();
+    assert!(repo.mark_stopped_by(task, "first").await.unwrap());
+    assert!(repo.mark_stopped_by(task, "second").await.unwrap());
+    repo.project_turn(task, 2, None, stopped, now)
+        .await
+        .unwrap();
+
+    assert_eq!(stopped_by(&pool, task, 1).await, None);
+    assert_eq!(stopped_by(&pool, task, 2).await.as_deref(), Some("first"));
+}
+
 /// A row interrupted before the column existed gets its window started.
 #[sqlx::test]
 async fn an_unstamped_interrupted_row_is_stamped(pool: PgPool) {

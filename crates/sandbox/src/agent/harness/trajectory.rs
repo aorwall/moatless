@@ -2,6 +2,7 @@
 //! line and writes one back, [`write_session`] writes a whole session file out
 //! of the backend's trajectory.
 
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
@@ -20,6 +21,7 @@ use super::source::Role;
 pub use super::transcode::RenderContext;
 use super::transcode::{render_claude, render_codex};
 use crate::backend_client::BackendClient;
+use crate::image_sizes::ImageSize;
 
 /// One harness's session file format: read a line, write a session.
 pub trait SessionFormat: Send + Sync {
@@ -238,6 +240,58 @@ pub struct EventContent {
     /// `isApiErrorMessage`): shown, though no model wrote it.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub api_error: bool,
+    /// What the harness recorded about this line's one tool result beside its
+    /// text.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub tool_facts: Option<ToolFacts>,
+    /// The sizes of the workspace images the reply embeds, which the tail
+    /// measures as it records the line.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub image_sizes: BTreeMap<String, ImageSize>,
+}
+
+/// Facts of a tool result its text does not state. The backend stores them as
+/// the activity's `typed_result`, so the names are that contract's.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct ToolFacts {
+    /// The result is a preview: the harness saved the whole output to a file
+    /// in its own home, which no file read may open.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub output_cut: bool,
+    /// The size of the image file the call read.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub image_size: Option<ImageSize>,
+}
+
+impl ToolFacts {
+    /// From a Claude line's `toolUseResult` and the result block it is beside.
+    fn claude(result: &Value, blocks: &[CanonicalContentBlock]) -> Option<Self> {
+        let pixels = |key: &str| {
+            let value = result.pointer("/file/dimensions")?.get(key)?.as_u64()?;
+            u32::try_from(value).ok()
+        };
+        let facts = Self {
+            output_cut: claude_output_cut(result, blocks),
+            image_size: (str_at(result, &["type"]) == Some("image"))
+                .then(|| ImageSize::new(pixels("originalWidth")?, pixels("originalHeight")?))
+                .flatten(),
+        };
+        (facts != Self::default()).then_some(facts)
+    }
+}
+
+/// Whether Claude saved more of a command's output than the result block
+/// holds. Compared with the block, which is what a reader is shown, rather
+/// than with `stdout`, which keeps more of it.
+fn claude_output_cut(result: &Value, blocks: &[CanonicalContentBlock]) -> bool {
+    let Some(saved) = result.get("persistedOutputSize").and_then(Value::as_u64) else {
+        return str_at(result, &["persistedOutputPath"]).is_some();
+    };
+    blocks.iter().any(|block| {
+        matches!(block, CanonicalContentBlock::ToolResult { content: Some(Value::String(shown)), .. }
+            if saved > shown.len() as u64)
+    })
 }
 
 /// One model response's token counts. `input_tokens` excludes cached input.
@@ -554,6 +608,9 @@ fn claude_content(value: &Value) -> EventContent {
             && blocks.iter().any(
                 |b| matches!(b, CanonicalContentBlock::Text { text } if !text.trim().is_empty()),
             ),
+        tool_facts: value
+            .get("toolUseResult")
+            .and_then(|result| ToolFacts::claude(result, &blocks)),
         role,
         blocks,
         ..EventContent::default()

@@ -202,12 +202,12 @@ where
     Ok(outcome)
 }
 
-/// Stop whatever a task's agent is doing. Lifecycle stops compute and issues
-/// the graceful `StopAgent`; the following event flips status back to open and
-/// dedupes against the sandbox's own `agent.stopped`.
+/// Stop whatever a task's agent is doing.
 ///
-/// A sandbox other active members share stays up and only this task's agent
-/// is stopped: stopping it would kill their turns, as settling one fork did.
+/// The event published after it dedupes against the sandbox's own
+/// `agent.stopped`. A sandbox other active members share stays up, since
+/// stopping it would kill their turns.
+/// `stopped_by` is the Task whose agent asked, `None` for a person.
 pub async fn stop_task(
     tasks: &TaskCommands,
     turns: &TaskTurns,
@@ -215,8 +215,10 @@ pub async fn stop_task(
     events: Option<&dyn EventPublisher>,
     scope_ctx: &ScopeContext,
     task_id: &str,
+    stopped_by: Option<&str>,
 ) -> Result<(), TaskError> {
     let task = require_write(tasks, scope_ctx, task_id).await?;
+    turns.mark_stopped_by(task_id, stopped_by).await;
 
     let others = other_sandbox_members(tasks, &task, task_id).await?;
     if !others.is_empty() {

@@ -797,3 +797,40 @@ fn watch_without_a_thread_to_spare_falls_back_to_polling() {
         String::from_utf8_lossy(&output.stderr)
     );
 }
+
+/// A reply's images are measured as its line is recorded, against the
+/// workspace; a reply without one carries no `image_sizes`.
+#[tokio::test]
+async fn a_replys_images_are_measured_as_it_is_recorded() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = session_file(dir.path(), dir.path());
+    let mut png = b"\x89PNG\r\n\x1a\n\0\0\0\x0dIHDR".to_vec();
+    png.extend([0, 0, 2, 128, 0, 0, 1, 104]);
+    std::fs::write(dir.path().join("shot.png"), png).unwrap();
+    let reply = |id: &str, text: &str| {
+        serde_json::json!({
+            "type": "assistant",
+            "message": { "id": id, "role": "assistant", "content": [{ "type": "text", "text": text }] }
+        })
+    };
+    let lines = [
+        reply("m1", "See ![shot](shot.png)"),
+        reply("m2", "No image"),
+    ];
+    std::fs::write(&path, format!("{}\n{}\n", lines[0], lines[1])).unwrap();
+
+    let backend = Arc::new(MemoryTrajectoryBackend::default());
+    let (mut recorder, _) = recorder(backend.clone(), dir.path(), dir.path());
+    recorder.flush().await.unwrap();
+
+    let contents: Vec<serde_json::Value> = backend
+        .events_on(ID)
+        .iter()
+        .map(|event| event.content.clone())
+        .collect();
+    assert_eq!(
+        contents[0]["image_sizes"],
+        serde_json::json!({ "shot.png": { "width": 640, "height": 360 } })
+    );
+    assert!(contents[1].get("image_sizes").is_none());
+}

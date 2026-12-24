@@ -148,4 +148,17 @@ impl TaskTurns {
     ) -> Result<bool, sqlx::Error> {
         self.store.mark_stop_unresponsive(task_id, at).await
     }
+
+    /// See [`TaskTurnDao::mark_stopped_by`]; nothing when a person asked or
+    /// the Task stops itself. Call it before stopping the agent, whose turn is
+    /// then closed. A failure is logged rather than returned: it costs the
+    /// reader a link, and must not cost the stop.
+    pub async fn mark_stopped_by(&self, task_id: &str, stopped_by: Option<&str>) {
+        let Some(stopped_by) = stopped_by.filter(|by| *by != task_id) else {
+            return;
+        };
+        if let Err(error) = self.store.mark_stopped_by(task_id, stopped_by).await {
+            tracing::warn!(task_id, stopped_by, %error, "Could not record who stopped the turn");
+        }
+    }
 }

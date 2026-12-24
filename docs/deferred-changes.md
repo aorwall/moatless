@@ -1025,6 +1025,14 @@ of its own.
 |---|---|---|
 | A `~/` link in a T3 thread does not open | `crates/t3code/src/rpc/config.rs::server_config` omits `homeDirectory`, so the client leaves the path unresolved. `crates/sandbox/src/files/path.rs::validate_path` refuses a path outside the workspace, and `crates/t3code/src/checkout.rs::rooted_match` can answer one with a workspace file it ends on (`~/README.md` with a root `README.md`). The home is `/home/moatless` in the Docker and Kubernetes images, and one per Task under `SANDBOX_PROVIDER=local` | When a person asks to open home files from a thread and approves wider file access: `$HOME` also holds credentials, so it needs an allow-list. Then send `homeDirectory`, except under the local provider |
 
+## Image sizes and cut-off output in T3
+
+| Deferred | Anchor | Entry condition |
+|---|---|---|
+| A cut-off command has no link to its full output | `crates/t3code/src/projection/v2_items.rs::tool_item` sends `savedOutputPath: null`. Claude Code saves the output under its own home, `projects/<slug>/<session>/tool-results/`, which `crates/sandbox/src/files/path.rs::validate_path` refuses and which also holds credentials | When a person asks for the full output from a thread. Serve only a file directly in the `tool-results` directory of a session of that Task, named by one of its stored tool results, and send its path then |
+| Some images still load without reserved space | `crates/sandbox/src/image_sizes.rs` measures the Markdown images of an agent Message, and `trajectory.rs::ToolFacts` the images Claude reads. An HTML `<img>`, an image Codex views and one recorded before the measuring are left out | When a person reports a thread jumping at one of these. Measure it where the line is recorded, rather than on a read, which would wake a stopped Sandbox |
+| Codex's cut-off commands are not marked | `crates/sandbox/src/agent/harness/trajectory.rs::claude_output_cut` reads `persistedOutputPath`, which only Claude Code records | When Codex records that it shortened a command's output |
+
 ## Scripts and settle in T3
 
 | Deferred | Anchor | Entry condition |

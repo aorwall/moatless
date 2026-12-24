@@ -830,16 +830,16 @@ fn restate(
 impl MessageSendService {
     /// Send a tool response (`AskUserQuestion` / `ExitPlanMode`).
     ///
-    /// Writes the answer twice: structured on `tool_response` for a run still
-    /// parked on the call, and as restated `message_text` for a resumed session
-    /// with no memory of asking — the CLI drops an unanswered call (and its
-    /// text) on resume, so a bare "Option A" would answer nothing.
+    /// Writes the answer twice: structured for a run still parked on the call,
+    /// and restated for a resumed session, whose CLI dropped the question.
+    /// `source_task_id` is the Task whose agent answered, `None` for a person.
     pub async fn send_tool_response_flow(
         &self,
         task_id: &str,
         tool_use_id: &str,
         tool_name: &str,
         tool_response: Option<&serde_json::Value>,
+        source_task_id: Option<&str>,
         sent_by: Option<&str>,
     ) -> Result<(), MessageError> {
         // Same closed-task guard as `send_message_flow`. Tool responses only
@@ -878,11 +878,15 @@ impl MessageSendService {
                 ..DeliveryOptions::default()
             },
             answers_tool_use_id: Some(tool_use_id.to_string()),
-            origin: match sent_by {
-                Some(sent_by) => InboxOrigin::User {
+            origin: match (source_task_id, sent_by) {
+                (Some(source_task_id), sent_by) => InboxOrigin::Task {
+                    source_task_id: source_task_id.to_string(),
+                    sent_by: sent_by.map(str::to_string),
+                },
+                (None, Some(sent_by)) => InboxOrigin::User {
                     sent_by: sent_by.to_string(),
                 },
-                None => InboxOrigin::System,
+                (None, None) => InboxOrigin::System,
             },
         };
         queue(&self.inbox, item)
@@ -1212,7 +1216,19 @@ mod tests {
 mod db_tests {
     use super::*;
     use crate::task::test_support::seed_bare_task;
+    use serde_json::json;
     use sqlx::PgPool;
+
+    struct NoEcho;
+
+    impl SelfEchoGuard for NoEcho {
+        fn sent_recently(&self, _task_id: &str, _ext_id: &str) -> bool {
+            false
+        }
+        fn candidate_ids(&self, _adapter: Option<&str>, ext_id: &str) -> Vec<String> {
+            vec![ext_id.to_string()]
+        }
+    }
 
     /// The loss this closes: a pod that wakes its agent through the agent
     /// handle alone leaves no row, so a replacement never sees the turn it
@@ -1279,6 +1295,50 @@ mod db_tests {
             .expect("query")
             .expect("the wake's turn is recoverable");
         assert_eq!(turn.turn_number, 7);
+    }
+
+    /// Without the Task, a reader takes a structured answer for a person's.
+    #[sqlx::test]
+    async fn a_structured_answer_records_the_task_that_gave_it(pool: PgPool) {
+        for task in ["asker", "answerer"] {
+            seed_bare_task(&pool, task, "open").await;
+        }
+        let send = MessageSendService::new(
+            Arc::new(crate::message::dao::PgMessageDao(pool.clone())),
+            Arc::new(crate::task::dao::store_over(&pool)),
+            Arc::new(crate::task_turn::dao::PgTaskTurnDao(pool.clone())),
+            moatless_core::file_storage::test_support::files_from(vec![]),
+            Arc::new(NoEcho),
+            InboxService::new(pool.clone()),
+            None,
+        );
+        for (call, source) in [("by-task", Some("answerer")), ("by-person", None)] {
+            send.send_tool_response_flow(
+                "asker",
+                call,
+                crate::activities::mapping::QUESTION_TOOL,
+                Some(&json!({ "answers": { "Which store?": "Postgres" } })),
+                source,
+                Some("user-1"),
+            )
+            .await
+            .expect("send the answer");
+        }
+
+        let sources: Vec<(String, Option<String>)> = sqlx::query_as(
+            "SELECT answers_tool_use_id, source_task_id FROM task_inbox \
+             WHERE task_id = 'asker' ORDER BY answers_tool_use_id",
+        )
+        .fetch_all(&pool)
+        .await
+        .expect("read the inbox");
+        assert_eq!(
+            sources,
+            [
+                ("by-person".to_string(), None),
+                ("by-task".to_string(), Some("answerer".to_string())),
+            ]
+        );
     }
 
     /// A closed Task is terminal, so the wake would open a turn on a
