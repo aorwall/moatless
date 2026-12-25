@@ -240,8 +240,9 @@ Pass `--keep` to inspect a failed run; the harness prints what it kept.
   counts, each failure with its assertion, and every skip with its reason.
   `test-results/api/results.json` holds the same as JSON.
 - **Backend:** `/run/moatless/local-e2e/<schema>/backend.log`.
-- **A sandbox:** `/tmp/le-<run>/tasks/<task-id>/sandbox.log`, beside that
-  task's `workspace/`, `home/` and `tmp/`.
+- **A sandbox:** `/tmp/le-<run>/logs/<task-id>.log`, which outlives the task.
+  `tasks/<task-id>/` beside it holds `workspace/`, `home/` and `tmp/` until the
+  task is deleted.
 - **Data:** connect with `DATABASE_URL` from the base env plus
   `PGOPTIONS="-c search_path=<schema>"`.
 

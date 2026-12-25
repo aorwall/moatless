@@ -21,7 +21,7 @@ use crate::agent::scheduled_job::ScheduledJobRegistry;
 use crate::agent::wakeup_job::WakeupJob;
 use crate::config::test_support::minimal_config;
 use crate::init::InitPhase;
-use crate::state::SandboxState;
+use crate::state::{SandboxState, TaskContext};
 
 /// A registry wired the way `compose_task_context` wires the production one.
 fn registry(state: &SandboxState) -> ScheduledJobRegistry {
@@ -38,6 +38,22 @@ fn wakeup(id: &str, prompt: &str) -> WakeupJob {
         prompt.to_string(),
         Instant::now() + Duration::from_millis(10),
     )
+}
+
+/// Wait until the wake a job queued has been through its own dispatch.
+///
+/// The fetch happens under `dispatch_lock`, so once one is counted, taking the
+/// lock waits out the rest of that dispatch.
+async fn wake_dispatched(backend: &ReplayBackend, context: &TaskContext) {
+    tokio::time::timeout(Duration::from_secs(5), async {
+        while backend.get_pending_calls() == 0 {
+            // reason: the fake backend has no event to wait on.
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+        drop(context.dispatch_lock.lock().await);
+    })
+    .await
+    .expect("the job's wake was never dispatched");
 }
 
 #[tokio::test]
@@ -109,6 +125,7 @@ async fn a_job_prompt_does_not_answer_a_parked_prompt() {
         CancellationToken::new(),
     )
     .await;
+    wake_dispatched(&backend, &context).await;
 
     assert!(
         settled_inputs(&recorder).await.is_empty(),
@@ -146,6 +163,7 @@ async fn a_withheld_wake_survives_the_answer_and_opens_its_own_turn() {
         CancellationToken::new(),
     )
     .await;
+    wake_dispatched(&backend, &context).await;
     assert!(settled_inputs(&recorder).await.is_empty());
 
     backend
@@ -170,6 +188,8 @@ async fn a_withheld_wake_survives_the_answer_and_opens_its_own_turn() {
     // The redispatch the answer schedules runs after `REDISPATCH_BACKOFF`; drive
     // it directly rather than holding the test open for 15s.
     dispatch_pending_messages_for_task(state.clone(), state.config.task_id.clone()).await;
+    // An opened turn is acked in a spawned task that holds the lock until then.
+    drop(context.dispatch_lock.lock().await);
     let inputs = settled_inputs(&recorder).await;
     assert_eq!(inputs.len(), 1, "the wake never opened a turn: {inputs:?}");
     assert_eq!(inputs[0].text, "a background command finished");

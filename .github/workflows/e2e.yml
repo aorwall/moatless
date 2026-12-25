@@ -279,7 +279,7 @@ jobs:
           path: |
             test-results/
             /run/moatless/local-e2e/
-            /tmp/le-*/tasks/*/sandbox.log
+            /tmp/le-*/logs/
           if-no-files-found: ignore
 
   # ── Real-CLI trajectory tier ──

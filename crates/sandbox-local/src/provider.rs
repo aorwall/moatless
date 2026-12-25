@@ -123,7 +123,7 @@ impl LocalSandboxAdapter {
             .spawn(
                 task_id,
                 &env,
-                &paths.log_file(),
+                &paths.log_file,
                 http_port,
                 grpc_port,
                 Some(ctx.operation_generation),
@@ -318,10 +318,9 @@ impl SandboxStatusReader for LocalSandboxAdapter {
         options: moatless_sandbox_runtime::access::LogOptions,
     ) -> Result<BoxStream<'static, Result<String, SandboxError>>, SandboxError> {
         let sandbox_id = self.sandbox_id_for_task(task_id).await?;
-        let base = naming::task_base_dir(self.client.root(), &sandbox_id)
+        let paths = naming::task_paths(self.client.root(), &sandbox_id)
             .map_err(SandboxError::BadRequest)?;
-        let log_path = base.join("sandbox.log");
-        let contents = tokio::fs::read_to_string(&log_path)
+        let contents = tokio::fs::read_to_string(&paths.log_file)
             .await
             .map_err(|e| SandboxError::NotFound(format!("no local sandbox log yet: {e}")))?;
 
@@ -390,5 +389,44 @@ impl core_sandbox::SandboxPortPublisher for LocalSandboxAdapter {
                 "the local-process runtime has no reverse proxy",
             ),
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use moatless_sandbox_runtime::operation::OperationGeneration;
+
+    #[tokio::test]
+    async fn deleting_a_task_keeps_its_sandbox_log() {
+        let root = tempfile::tempdir().unwrap();
+        let root_path = root.path().display().to_string();
+        let paths = naming::task_paths(&root_path, "task-1").unwrap();
+        for dir in paths.dirs_to_create() {
+            std::fs::create_dir_all(dir).unwrap();
+        }
+        std::fs::write(&paths.log_file, "why the sandbox exited\n").unwrap();
+        let adapter = LocalSandboxAdapter::new(
+            Arc::new(Config::test_minimal()),
+            LocalClient::new(root_path, "sandbox".to_string()),
+            None,
+        );
+
+        adapter
+            .remove(
+                "task-1",
+                ArchiveRetention::DeleteArchives,
+                RuntimeOperationContext::new(OperationGeneration(1)),
+            )
+            .await
+            .unwrap();
+
+        let base_dir = naming::task_base_dir(adapter.client.root(), "task-1").unwrap();
+        assert!(!base_dir.exists(), "the task's files must be deleted");
+        assert_eq!(
+            std::fs::read_to_string(&paths.log_file).unwrap(),
+            "why the sandbox exited\n",
+            "the log is the only record of why a sandbox did not stay up"
+        );
     }
 }
