@@ -16,7 +16,7 @@ schedule:
   # weekdays, after the 06:00 Agent CLI Upgrade.
   cron: "0 0 7 * * MON-FRI *"
   timezone: UTC
-  message: "Act on saved triage decisions, then cluster the last seven days of open feedback and publish today's approval page."
+  message: "Act on saved triage decisions, then cluster the last 28 days of open feedback and publish today's approval page."
 # active and the run-as user come from the deployment's Helm `loops` list. The
 # run reads and closes the inbox through `feedback.handle`, a meet: the owner's, the
 # run-as user's and the Workspace's policies must grant it with this Loop's.
@@ -27,7 +27,7 @@ schedule:
 
 Agents and people record what cost them time with `moat feedback`, and the
 items pile up open. This run acts on the decisions saved on earlier pages,
-closes clusters whose fix PR merged, then takes the last seven days of open
+closes clusters whose fix PR merged, then takes the last 28 days of open
 feedback, groups it into clusters that share one root cause, names the
 repository that owns each fix, publishes the clusters on a new approval
 page, and posts a summary with the page link to Slack.

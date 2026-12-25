@@ -22,11 +22,11 @@ it and skip it.
 
 | Decision | Bucket | What to do | `status` after |
 |---|---|---|---|
-| `approve` | `fix` or `later` | Hold it and propose fix-task groups, below | `proposed` |
+| `approve` | `fix`, `small` or `later` | Hold it and propose fix-task groups, below | `proposed` |
 | `approve` | `close`, label `noise` | Every member `not_relevant` | `closed` |
 | `approve` | `close`, other labels | Every member `fixed` | `fixed` |
 | `reject` | any | Every member `not_relevant` | `rejected` |
-| `defer` | any | Set `deferUntil` to 14 days from today | `deferred` |
+| `defer` | any | Set `deferUntil` to 14 days from today. A report filed after the decision brings the cluster back sooner (`SKILL.md` step 6) | `deferred` |
 
 Once a cluster is `in-progress`, a later decision changes nothing: the fix
 task is already running. Append it to the entry's `laterDecisions` list and

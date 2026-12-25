@@ -72,6 +72,75 @@ describe('feedback-triage members.sh', () => {
   })
 })
 
+describe('feedback-triage rank.sh', () => {
+  const cluster = (slug, harm, ease, members = 1, rest = {}) => ({
+    slug,
+    status: 'proposed',
+    members: Array.from({ length: members }, (_, n) => uuid(n)),
+    reportedFrom: ['a'],
+    lastSeen: '2026-12-01T00:00:00Z',
+    priority: { harm, ease },
+    ...rest,
+  })
+  const rank = (clusters) => {
+    const { run } = setup()
+    return run(path.join(skill, 'scripts/rank.sh'), [], { input: JSON.stringify(clusters) })
+  }
+  const ranked = (clusters) => {
+    const result = rank(clusters)
+    expect(result.status, result.stderr).toBe(0)
+    return Object.fromEntries(JSON.parse(result.stdout).map((c) => [c.slug, [c.bucket, c.priority.impact, c.priority.rank]]))
+  }
+
+  it('ranks impact before ease, and keeps an impact of 1 out of the ranking', () => {
+    const result = ranked([
+      cluster('easy', 2, 3),
+      cluster('serious', 3, 1),
+      cluster('often', 2, 1, 5),
+      cluster('typo', 1, 3),
+      cluster('rare-and-hard', 1, 1),
+    ])
+    expect(result).toEqual({
+      often: ['fix', 4, 1],
+      serious: ['fix', 3, 2],
+      easy: ['fix', 2, 3],
+      typo: ['small', 1, null],
+      'rare-and-hard': ['later', 1, null],
+    })
+  })
+
+  it('ranks at most ten, breaking a tie by the newest report', () => {
+    const tied = Array.from({ length: 11 }, (_, n) =>
+      cluster(`c${n}`, 2, 2, 1, { lastSeen: `2026-12-${String(n + 10)}T00:00:00Z` })
+    )
+    const result = ranked(tied)
+    expect(result.c10).toEqual(['fix', 2, 1])
+    expect(result.c0).toEqual(['later', 2, null])
+  })
+
+  it('leaves decided, closing and unreported clusters unranked, without an old rank', () => {
+    const old = { harm: 3, ease: 3, impact: 3, rank: 1 }
+    const result = ranked([
+      cluster('running', 3, 3, 1, { status: 'in-progress', bucket: 'fix', priority: old }),
+      cluster('held', 3, 3, 1, { bucket: 'fix', decision: { held: true }, priority: old }),
+      cluster('gone', 3, 3, 1, { bucket: 'close', priority: old }),
+      cluster('quiet', 3, 3, 0, { bucket: 'later', priority: old }),
+    ])
+    expect(result).toEqual({
+      running: ['fix', 3, null],
+      held: ['fix', 3, null],
+      gone: ['close', 3, null],
+      quiet: ['later', 3, null],
+    })
+  })
+
+  it('refuses a cluster nobody scored', () => {
+    const result = rank([cluster('scored', 2, 2), { ...cluster('unscored'), priority: { impact: 3, ease: 3 } }])
+    expect(result.status).not.toBe(0)
+    expect(result.stderr).toContain('on: unscored')
+  })
+})
+
 describe('feedback-triage create-fix-task.sh', () => {
   it('builds the brief from allMembers when members is null, and retries a rate-limit 503', () => {
     const env = setup()

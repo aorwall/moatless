@@ -5,7 +5,7 @@ description: "Cluster open Moatless feedback by root cause, name the repository 
 
 # Feedback triage
 
-Each run takes the open feedback from the last seven days, groups it into
+Each run takes the open feedback from the last 28 days, groups it into
 clusters that share one root cause, proposes one fix per cluster in the
 repository that owns it, and publishes the clusters on a new approval page. A
 person reads the page, saves approve, reject or defer on a cluster, and
@@ -16,17 +16,19 @@ groups, each becomes one task in the owning repository's workspace. When
 that task's PR merges, or an admin rejects a cluster, the run closes its
 open items with `moat feedback status`.
 
-Older open feedback is left alone. Items stay open after their week passes,
-and no run reads them again: what matters is what agents hit now, and a cause
-that still bites shows up again in fresh feedback. A cluster keeps every item
-it ever held, so a fix that merges closes the earlier reports too.
+An undecided cluster competes for a rank on every run until its last report is
+28 days old, deliberately: ranking only the newest reports lets a serious one
+drop off undecided in a busy week and a trivial one rank in a quiet week.
+Older open feedback is left alone, since a cause that still bites shows up
+again. A cluster keeps every item it ever held, so a fix that merges closes
+the earlier reports too.
 
 ```
 1. State      → known clusters and earlier runs from loop memory
 2. Decide     → act on admin decisions saved on earlier pages
 3. Follow up  → close clusters whose fix PR merged
-4. Batch      → open items from the last 7 days
-5. Label      → one first label per item
+4. Batch      → open items from the last 28 days, split into known and new
+5. Label      → one first label per new item
 6. Cluster    → join known clusters, then group the rest by root cause
 7. Check      → open or merged work in the owning repository
 8. Rank       → at most 10 clusters to fix first
@@ -87,8 +89,8 @@ A cluster entry's data, which is also the page record `clusters/<slug>`:
  "members": ["<feedbackId>", "…"],
  "samples": [{"feedbackId": "…", "comment": "…"}],
  "count": 3, "firstSeen": "<createdAt>", "lastSeen": "<createdAt>",
- "bucket": "fix", "priority": {"impact": 4, "ease": 2, "score": 6, "rank": 1,
- "why": "…", "reasons": {"impact": "…", "ease": "…"}},
+ "bucket": "fix", "priority": {"harm": 3, "repeats": false, "impact": 4, "ease": 2,
+ "rank": 1, "why": "…", "reasons": {"impact": "…", "ease": "…"}},
  "status": "proposed", "pages": ["feedback-triage-2026-10-26"],
  "decision": {"key": "…", "updatedAt": "…", "decision": "approve", "login": "…",
  "note": "", "actedAt": "…"}, "laterDecisions": [], "childTaskId": "…",
@@ -140,13 +142,12 @@ and stage the members' close as `fixed` once every PR of the fix has merged.
 ## 4. Take the batch
 
 ```bash
-<skill>/scripts/batch.sh 7 > batch.json
+<skill>/scripts/batch.sh 28 > batch.json
 moat feedback list --status open --json --limit 1 | jq .total   # openTotal
 ```
 
-The batch is every open item created in the last seven days, oldest first.
-Runs overlap, so one item lands on up to five weekday pages; each run clusters
-its window from scratch rather than carrying anything forward. An empty batch
+The batch is every open item created in the last 28 days, oldest first. Runs
+overlap, so most items already belong to a known cluster. An empty batch
 is a normal result: publish a page that says so and record the run.
 
 Then drop every item whose close is already staged. Such an item stays open
@@ -166,9 +167,23 @@ jq --slurpfile staged staged.json \
   && mv batch.tmp batch.json
 ```
 
-## 5. Give each item a first label
+Then split off the items a known cluster already holds. They keep their
+cluster, so steps 5 and 6 read only the comments in `new.json`. Look them up in
+the full member sets: an entry's own `members` covers only the window of the
+run that wrote it, and settles which cluster holds an item found in two sets.
 
-Read every comment in the batch and give it one label:
+```bash
+mkdir -p sets && sed 's/^triage:cluster://' known-keys.txt \
+  | xargs -P 8 -I{} sh -c '<skill>/scripts/members.sh read "$1" > "sets/$1.json"' _ {}
+{ jq -c '(input_filename | ltrimstr("sets/") | rtrimstr(".json")) as $s | .[] | {key: ., value: $s}' sets/*.json
+  jq -c 'select(. != null) | .slug as $s | (.members // [])[] | {key: ., value: $s}' known/*.json
+} | jq -s from_entries > slug-of.json
+jq --slurpfile s slug-of.json 'map(select($s[0][.feedbackId] == null))' batch.json > new.json
+```
+
+## 5. Give each new item a first label
+
+Read every comment in `new.json` and give it one label:
 
 | Label | The comment reports |
 |---|---|
@@ -181,25 +196,28 @@ The label only seeds step 6, so a wrong one costs little.
 
 ## 6. Cluster
 
-1. **Match each item against the known clusters first.**
+1. **Match each new item against the known clusters first.**
 
    An item with the same root cause as a known cluster reuses its slug,
    whatever its label: a slug is stable for the life of the cluster, and a
    later run finds earlier decisions under it. `members`, `count`, `samples`,
-   `firstSeen` and `lastSeen` describe this window only, so rewrite them from
-   the batch rather than adding to the stored ones. Step 10 adds the window's
+   `reportedFrom`, `firstSeen` and `lastSeen` describe this window only, so
+   rewrite them from the batch, on every known cluster that holds an item in
+   it, rather than adding to the stored ones. Step 10 adds the window's
    members to the full set, which never loses one: a merged fix closes them
    all. A known cluster with no member in the window stays in memory and off
-   the page.
+   the page. One that step 9 lists anyway, for a `followUp` or a held approval,
+   gets `members: []` and `count: 0`, so old reports earn it no rank.
 
-   The known cluster's `status` decides what a match does:
+   The known cluster's `status` decides what a member in the window does,
+   newly matched or already held:
 
-   | `status` | A new member |
+   | `status` | A member |
    |---|---|
    | `proposed` | Joins it as usual |
    | `in-progress` | Joins it; the fix is coming, and step 3 closes it with the rest |
-   | `deferred`, `deferUntil` not yet reached | Joins it, and the cluster stays off the page |
-   | `deferred`, `deferUntil` reached | Joins it and reopens it: `status: proposed`, `deferUntil` cleared |
+   | `deferred`, `deferUntil` not yet reached, and the item's `createdAt` before `decision.updatedAt` | Joins it, and the cluster stays off the page |
+   | `deferred`, `deferUntil` reached or the item's `createdAt` after `decision.updatedAt` | Joins it and reopens it: `status: proposed`, `deferUntil` cleared, `decision` kept |
    | `fixed`, the item's `createdAt` before `mergedAt` | Joins the full set only (`members.sh add`), and the cluster stays `fixed` and off the page: add its id to the staged set (`staged.sh read`, append it, `staged.sh set`), and give the entry `closes: {status: "fixed", note: "Fixed by <pr> (feedback-triage <slug>)"}` when it has none, so the restage in `references/acting.md` § "Stage the closes" closes it as `fixed` with the cluster's note. It predates the fix, so it is no recurrence |
    | `fixed` reported after `mergedAt` or with no `mergedAt`, `closed` or `rejected` | Reopens it: `status: proposed`, `recurred: true`, keep `decision`, `pr` and `mergedAt` so the page shows the earlier outcome |
 
@@ -255,48 +273,58 @@ did.
 
 ## 8. Rank what to fix first
 
-Every run ranks every cluster on its page afresh, because counts change as
-items arrive and fixes merge. Put each cluster in one `bucket`:
+Every run ranks every undecided cluster with a member in the window, not only
+the ones that got a new item. Each lands in one `bucket`:
 
 | Bucket | Holds |
 |---|---|
 | `close` | A merged PR already fixed it, or it is `noise`. The `pr` a `recurred` cluster keeps did not fix it. The decision it needs is close or reject, not a fix |
-| `fix` | The top ten by score, at most. Fewer is fine when the rest score low |
+| `fix` | At most ten, all with an `impact` of 2 or more. Fewer is fine |
+| `small` | `impact` 1 and `ease` 3. The page lists these per owner, with one button that approves them all |
 | `later` | Everything else, still open for a decision |
 
-Score each `fix` and `later` cluster on two axes:
+You set `close`; `scripts/rank.sh` sets the other three from what you score:
 
-- `impact`, 1 to 5: how bad one occurrence is, plus how often it happens.
-  Start from the harm: 3 when it destroys work, ships a broken or unverified
-  change, or blocks a Loop; 2 when it costs a recurring class of tasks real
-  time; 1 for one-off friction. Add 1 for 2 to 4 items, or 2 for 5 or more
-  items or 3 or more reporting repositories. A single report that shows the
-  harm will repeat, such as a Loop that fails on every run or an incident in
-  prod, adds 1.
+- `harm`, 1 to 3, how bad one occurrence is: 3 when it destroys work, ships a
+  broken or unverified change, or blocks a Loop; 2 when it costs a recurring
+  class of tasks real time; 1 for one-off friction.
+- `repeats`, true when even a single report shows the harm will happen again,
+  such as a Loop that fails on every run or an incident in prod.
 - `ease`, 1 to 3: 3 for a doc, skill or one-line config edit; 2 for a
   contained change in one repository; 1 for infrastructure, several
   repositories, or a design question.
 
-`score` is `impact + ease`, from 2 to 8. Break ties by `impact`, then by
-`count`, then by the newest `lastSeen`.
+A known cluster keeps its scores until a new report or a merged change alters
+the harm or the fix. An entry without `harm` predates it: score it once.
 
-Rank the ten highest-scoring clusters 1 to 10 and give them `bucket: "fix"`.
-Set `rank` to null on every other cluster, so one that drops out of the top
-ten carries no old rank. Before a cluster takes a rank, confirm its cause is
-still on `main`: read the file or run the command its brief names. A cluster
-whose cause is gone moves to `close`. Write `why` as one sentence a person can
-check, naming the cost and the fix, such as *Six Codex bump runs unverified;
-rotate one credential*. It is for the final reply only: the page already shows
-the cost in `summary` and `reasons`, and the fix in `brief`.
+```bash
+jq -s . clusters/*.json | <skill>/scripts/rank.sh > ranked.json
+jq -c '.[]' ranked.json | while read -r c; do jq . <<<"$c" > "clusters/$(jq -r .slug <<<"$c").json"; done
+```
+
+The script computes `impact` as `harm` plus 1 for 2 to 4 members or `repeats`,
+or plus 2 for 5 or more members or 3 or more reporting repositories. It ranks
+by `impact`; `ease`, then the member count, then the newest `lastSeen` only
+break ties, deliberately: added together, a trivial edit outranks a serious
+problem that is hard to fix.
+
+Then confirm that the cause of each `fix` cluster is still on `main`: read the
+file or run the command its brief names. Move one whose cause is gone to
+`close`, and run the script again until every ranked cluster is confirmed.
+
+Write `why` on each ranked cluster as one sentence a person can check, naming
+the cost and the fix, such as *Six Codex bump runs unverified; rotate one
+credential*. It is for the final reply only: the page already shows the cost
+in `summary` and `reasons`, and the fix in `brief`.
 
 Give every scored cluster `reasons`: one sentence per axis naming the evidence
-behind its score, the harm and the count for `impact`, and the file or system
+behind it, the harm and the count for `impact`, and the file or system
 the fix touches for `ease`. The page shows them under the meter. Write
 `brief` for a `fix` cluster as the change itself, naming the file or command:
 the page shows it on the card as the suggested change.
 
-Rank only `proposed` clusters that are not held. An `in-progress` cluster
-keeps its bucket and shows its task on the page instead of a rank; a held one
+The script ranks only `proposed` clusters that are not held. An `in-progress`
+cluster keeps its bucket and shows its task on the page instead of a rank; a held one
 keeps its bucket and shows that it waits for its group.
 
 The ranking is a proposal. A person can approve any cluster, ranked or not.
@@ -304,8 +332,8 @@ The ranking is a proposal. A person can approve any cluster, ranked or not.
 ## 9. Publish the page
 
 One page per run, under the slug `feedback-triage-<YYYY-MM-DD>` in UTC. It
-lists the clusters with a member in this run's window, except `deferred` ones
-whose `deferUntil` is still ahead, plus every `proposed` cluster with a
+lists the clusters with a member in the 28-day window, except `deferred` ones
+step 6 did not reopen, plus every `proposed` cluster with a
 `followUp` or a held approval. Save `meta/groups` from `triage:groups` too,
 so the page shows the groups waiting for confirmation.
 
@@ -330,10 +358,11 @@ for f in clusters/*.json; do moat artifact data save "$slug" "clusters/$(basenam
 Then restage the open closes on this page, as `references/acting.md` §
 "Stage the closes" says.
 
-`meta/run` holds `{runDate, windowDays, processed, windowFrom, windowTo,
-clusters, openTotal, oldestOpen, closedThisWeek, medianDaysToClose,
+`meta/run` holds `{runDate, windowDays, processed, newItems, windowFrom,
+windowTo, clusters, openTotal, oldestOpen, closedThisWeek, medianDaysToClose,
 medianDaysApprovalToMerge, recurred}`:
 
+- `processed` counts `batch.json`, and `newItems` counts `new.json`.
 - `closedThisWeek` and `medianDaysToClose` come from
   `moat feedback list --status fixed` and `--status not_relevant` with
   `--since` seven days back, using `statusUpdatedAt − createdAt`.
@@ -394,8 +423,11 @@ restarts the 28-day expiry, and `members.sh add` rewrites every chunk, so a
 cluster lasts while its cause keeps being reported and expires after four
 quiet weeks; with `--no-expiry` they pile up until `list` hits 500 and step 1
 stops every run. A cause that returns after that gets a new slug.
-Write an `in-progress` cluster every run even when no item joined it, so it
-cannot expire while its fix task works.
+Write a `deferred` cluster with a member in the window too, though it is off the
+page, or its member set expires and the next run's split reads its items as
+new. Write an `in-progress`
+cluster every run even when no item joined it, so it cannot expire while its
+fix task works.
 
 `triage:runs` keeps the newest 60 runs, which stays well under 16 KiB. A page
 lives on the task that published it, so reading its decisions later takes
@@ -417,7 +449,7 @@ moat send --to "channel:$channel" --via slack --text "$(cat slack.txt)"
 the text to five lines a person reads in Slack without opening the page:
 
 ```
-Feedback triage, last 7 days: 120 items in 78 clusters, 10 to fix first.
+Feedback triage: 21 new items; 190 open from the last 28 days in 78 clusters, 9 to fix first.
 Top 3: <title> (<owner>), <title> (<owner>), <title> (<owner>).
 Since the last run: 2 fix tasks created, 1 PR merged, 5 items to close on the page.
 Awaiting confirmation: 3 fix-task groups for 5 approved clusters.
@@ -431,7 +463,7 @@ state; report it in the reply and go on.
 
 End with one reply: what steps 2 and 3 did (tasks created, items staged to close,
 decisions ignored and why, fix-task groups awaiting confirmation), the page
-link, how many items and clusters, the
+link, how many items, new items and clusters, the
 ranked clusters with their owners and `why`, and how many clusters to close.
 
 ## Done when
@@ -440,8 +472,8 @@ ranked clusters with their owners and `why`, and how many clusters to close.
   cluster on it has a record.
 - Each cluster names an owner, and an owner that differs from every
   `reportedFrom` carries an `ownerReason`.
-- Each cluster has a `bucket`, at most ten have `bucket: "fix"`, and each of
-  those has a `rank`, a `score` and a `why`.
+- `rank.sh` set every cluster's `bucket`, and each `fix` cluster has a `why` and
+  a cause confirmed on `main`.
 - Every cluster on the page, then the run, is in loop memory.
 - A full run posted its summary and page link to the triage channel.
 - Each admin decision since the last run was acted on once: an approval

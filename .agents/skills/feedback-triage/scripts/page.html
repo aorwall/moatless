@@ -48,13 +48,17 @@
   .empty { margin: 0; color: var(--ink-2); font-style: italic; }
 
   .cluster { display: grid; grid-template-columns: 3rem minmax(0, 1fr); gap: 4px 12px; padding: 16px 0; }
-  .cluster .body { display: grid; gap: 8px; min-width: 0; grid-column: 2; }
+  .cluster .body { display: grid; gap: 8px; min-width: 0; overflow-wrap: anywhere; grid-column: 2; }
   .cluster h2 { font-size: 1.15rem; font-weight: 600; line-height: 1.3; }
   .cluster p { margin: 0; max-width: 65ch; }
   .rank { grid-row: 1 / span 2; font: 600 2rem/1 var(--font-display); color: var(--signal); font-variant-numeric: tabular-nums; }
   .fix .cluster { background: var(--sheet); border: 1px solid var(--rule); border-radius: var(--radius, 10px); padding: 16px 18px 16px 8px; }
-  .close .cluster, .later .cluster { border-top: 1px solid var(--rule); grid-template-columns: minmax(0, 1fr); }
-  .close .cluster .body, .later .cluster .body { grid-column: 1; }
+  .close .cluster, .later .cluster, .small .cluster { border-top: 1px solid var(--rule); grid-template-columns: minmax(0, 1fr); }
+  .close .cluster .body, .later .cluster .body, .small .cluster .body { grid-column: 1; }
+  .bundle { display: grid; gap: 8px; border-top: 1px solid var(--rule); padding: 16px 0; }
+  .bundle ul { margin: 0; padding-left: 18px; }
+  .bundle button.all { justify-self: start; }
+  .bundle summary { cursor: pointer; color: var(--ink-2); font-size: 0.9rem; }
   .cluster.group { grid-template-columns: minmax(0, 1fr); border-top: 1px solid var(--rule); }
   .cluster.group .body { grid-column: 1; }
 
@@ -64,7 +68,6 @@
   .close .chip.owner { color: var(--done); background: var(--done-wash); }
 
   .meter { display: flex; flex-wrap: wrap; gap: 6px 16px; align-items: center; font-size: 0.86rem; }
-  .meter .score { font: 600 0.95rem/1 var(--font-data); }
   .axis { display: inline-flex; gap: 6px; align-items: center; color: var(--ink-2); }
   .pips { display: inline-flex; gap: 2px; }
   .pip { width: 8px; height: 8px; border-radius: 2px; border: 1px solid var(--signal); }
@@ -222,7 +225,7 @@
   function meter(p) {
     const axis = (name, n) => `<span class="axis">${name}<span class="pips" aria-label="${name} ${n} of ${AXES[name]}">${Array.from({ length: AXES[name] }, (_, i) => `<span class="pip${i < n ? " on" : ""}"></span>`).join("")}</span></span>`;
     const names = Object.keys(AXES);
-    const bar = `<span class="score tnum">${esc(p.score)}/8</span>${names.map((a) => axis(a, p[a])).join("")}`;
+    const bar = names.map((a) => axis(a, p[a])).join("");
     const r = p.reasons || {};
     if (!names.some((a) => r[a])) return `<div class="meter">${bar}</div>`;
     const rows = names.map((a) => `<dt>${a} <span class="tnum">${esc(p[a])}/${AXES[a]}</span></dt><dd>${prose(r[a] || "")}</dd>`).join("");
@@ -336,7 +339,7 @@
         <h2>${prose(c.title)}</h2>
         <div class="chips"><span class="chip owner">${esc(c.owner)}</span><span class="chip tnum">${esc(c.count)} item${c.count === 1 ? "" : "s"}</span><span class="chip">${esc(c.label)}</span></div>
         ${outcome(c)}
-        ${p && p.score && c.bucket !== "close" ? meter(p) : ""}
+        ${p && p.impact && c.bucket !== "close" ? meter(p) : ""}
         <p>${prose(c.bucket === "close" ? c.brief : c.summary)}</p>
         ${fix ? `<div class="change"><span class="eyebrow">Suggested change</span><p>${prose(c.brief)}</p></div>` : ""}
         <details class="samples"><summary>Details, ${esc((c.samples || []).length)} sample comments</summary>
@@ -422,12 +425,13 @@
     const byCount = (a, b) => (b[1].count - a[1].count) || a[0].localeCompare(b[0]);
     const fix = inBucket("fix").sort((a, b) => (a[1].priority?.rank ?? 99) - (b[1].priority?.rank ?? 99));
     const close = inBucket("close").sort(byCount);
-    const later = inBucket("later").sort((a, b) => ((b[1].priority?.score ?? 0) - (a[1].priority?.score ?? 0)) || byCount(a, b));
+    const later = inBucket("later").sort((a, b) => ((b[1].priority?.impact ?? 0) - (a[1].priority?.impact ?? 0)) || ((b[1].priority?.ease ?? 0) - (a[1].priority?.ease ?? 0)) || byCount(a, b));
+    const small = Map.groupBy(inBucket("small").sort(byCount), ([, c]) => c.owner);
     if (m) {
       $("eyebrow").textContent = `Feedback triage · last ${m.windowDays ?? 7} days`;
       $("title").textContent = `What agents hit, ${day(m.windowFrom)} to ${day(m.windowTo)}`;
       $("lede").textContent = m.processed
-        ? `${m.processed} open items from the last ${m.windowDays ?? 7} days, grouped into ${m.clusters} clusters. Older open feedback is left alone.`
+        ? `${m.processed} open items from the last ${m.windowDays ?? 7} days, ${m.newItems != null ? `${m.newItems} of them new, ` : ""}grouped into ${m.clusters} clusters. Older open feedback is left alone.`
         : `No open feedback arrived in the last ${m.windowDays ?? 7} days.`;
       const pace = [
         m.closedThisWeek != null ? `${m.closedThisWeek} items closed this week` : "",
@@ -441,21 +445,72 @@
         + tally("Fix first", fix.filter(([, c]) => c.priority?.rank).length, true) + tally("Open in total", m.openTotal);
     }
     // Each record re-renders every cluster, so keep what a reader is typing.
-    const typed = new Map([...document.querySelectorAll(".cluster")].map((el) => [el.dataset.slug, el.querySelector("input").value]));
+    const typed = new Map([...document.querySelectorAll(".cluster[data-slug]")].map((el) => [el.dataset.slug, el.querySelector("input").value]));
     const laterOpen = document.querySelector("details.later")?.open ?? false;
+    const openBundles = new Set([...document.querySelectorAll(".bundle details.each[open]")].map((el) => el.closest(".bundle").dataset.owner));
     const cards = (list) => list.length ? list.map(([slug, c]) => renderCluster(c, slug)).join("") : `<p class="empty">None this run.</p>`;
     $("clusters").innerHTML =
-      `<section class="section fix"><header><span class="eyebrow">Ranked by impact and ease</span><h3>Fix first</h3></header><div class="list">${cards(fix)}</div></section>`
+      `<section class="section fix"><header><span class="eyebrow">Ranked by impact, then ease</span><h3>Fix first</h3></header><div class="list">${cards(fix)}</div></section>`
+      + (small.size ? `<section class="section small"><header><span class="eyebrow">Low impact, easy to fix</span><h3>Small fixes</h3><p class="muted">Approve all of one repository's small fixes at once, or open the list to decide on each.</p></header>${[...small].map(([owner, list]) => bundle(owner, list, openBundles.has(owner))).join("")}</section>` : "")
       + `<section class="section close"><header><span class="eyebrow">Already fixed, or nothing to fix</span><h3>Close these</h3><p class="muted">Approve, and the agent lists the items to close once it is notified.</p></header><div class="list">${cards(close)}</div></section>`
       + `<section class="section later"><details class="later"${laterOpen ? " open" : ""}><summary class="fold">Everything else (${later.length})</summary><div class="list">${cards(later)}</div></details></section>`;
-    for (const el of document.querySelectorAll(".cluster")) {
+    for (const el of document.querySelectorAll(".cluster[data-slug]")) {
       if (typed.has(el.dataset.slug)) el.querySelector("input").value = typed.get(el.dataset.slug);
       wire(el);
     }
+    for (const el of document.querySelectorAll(".bundle")) wireBundle(el);
     renderSent();
     renderGroups();
     renderCloses();
     renderTrend();
+  }
+
+  const approving = new Set();
+  // A cluster someone already decided keeps that decision when its bundle is approved.
+  const undecided = (list) => list.filter(([slug, c]) => c.status === "proposed" && !c.decision?.held
+    && !decisionsFor(slug).some((r) => counts(r) || r.submittedBy === api?.viewerId));
+
+  function bundle(owner, list, open) {
+    const left = undecided(list).length;
+    return `<article class="bundle" data-owner="${esc(owner)}">
+      <div class="chips"><span class="chip owner">${esc(owner)}</span><span class="chip tnum">${list.length} small fix${list.length === 1 ? "" : "es"}</span></div>
+      <ul>${list.map(([, c]) => `<li>${prose(c.title)}</li>`).join("")}</ul>
+      <button type="button" class="all"${left && api?.viewerId && !approving.has(owner) ? "" : " disabled"}>${left ? `Approve all ${left}` : "All decided"}</button>
+      <span class="status" role="status"></span>
+      <details class="each"${open ? " open" : ""}><summary>Decide on each</summary><div class="list">${list.map(([slug, c]) => renderCluster(c, slug)).join("")}</div></details>
+    </article>`;
+  }
+
+  function wireBundle(el) {
+    const owner = el.dataset.owner;
+    el.querySelector("button.all").addEventListener("click", async () => {
+      approving.add(owner);
+      const list = undecided([...state.clusters].filter(([, c]) => c.bucket === "small" && c.owner === owner));
+      let failed = null;
+      try {
+        for (const [slug, c] of list) {
+          // Rechecked: the reader can decide on a later cluster while an earlier one saves.
+          if (undecided([[slug, c]]).length) await saveDecision(slug, "approve", "");
+        }
+      } catch (error) {
+        failed = error;
+      }
+      approving.delete(owner);
+      render();
+      if (!failed) return;
+      const now = [...document.querySelectorAll(".bundle")].find((b) => b.dataset.owner === owner);
+      if (now) now.querySelector(":scope > .status").textContent = refusal(failed);
+    });
+  }
+
+  const refusal = (error) => error.code === "permission-denied" ? "Not saved: this page refused the write." : `Not saved: ${error.message}`;
+
+  async function saveDecision(slug, decision, note) {
+    // `append` picks a key no other reader can claim first; a later change updates that record.
+    const mine = decisionsFor(slug).find((r) => r.submittedBy === api.viewerId);
+    // Recorded now, so a second click before `subscribe` delivers this one updates it.
+    const record = mine ? await api.save(mine.key, { decision, note }) : await api.append(`decisions/${slug}`, { decision, note });
+    if (record && record.key) state.decisions.set(record.key, record);
   }
 
   function wire(el) {
@@ -469,15 +524,11 @@
     const store = async (decision) => {
       const note = form.elements.note.value.trim();
       try {
-        // `append` picks a key no other reader can claim first; a later change updates that record.
-        const mine = decisionsFor(el.dataset.slug).find((r) => r.submittedBy === api.viewerId);
-        // Recorded now, so a second click before `subscribe` delivers this one updates it.
-        const record = mine ? await api.save(mine.key, { decision, note }) : await api.append(`decisions/${el.dataset.slug}`, { decision, note });
-        if (record && record.key) state.decisions.set(record.key, record);
+        await saveDecision(el.dataset.slug, decision, note);
         status.textContent = "Saved. Notify the agent to act on it now.";
         renderSent();
       } catch (error) {
-        status.textContent = error.code === "permission-denied" ? "Not saved: this page refused the write." : `Not saved: ${error.message}`;
+        status.textContent = refusal(error);
       }
     };
     for (const b of form.querySelectorAll("button[data-decision]")) {

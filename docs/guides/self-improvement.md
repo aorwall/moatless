@@ -48,15 +48,15 @@ The Feedback Triage Loop (`.moatless/loops/feedback-triage/LOOP.md`) runs every 
 Each run:
 
 1. Acts on the decisions saved since the last run, and lists the reports to close for clusters whose fix has merged.
-2. Groups the last week's open feedback into clusters that share one root cause. A cluster seen before keeps its name, so earlier decisions still apply.
+2. Groups the last 28 days' open feedback into clusters that share one root cause. A cluster seen before keeps its name, so earlier decisions still apply.
 3. Names the repository that owns each fix and checks it for a PR that already fixes the cause.
-4. Ranks the clusters and publishes the top ones on an approval page, with a short summary in Slack.
+4. Ranks every undecided cluster by impact, with ease as the tie-breaker, and publishes them on an approval page, with a short summary in Slack.
 
 ### The approval page
 
-The page is an [Artifact](artifacts.md) with one entry per cluster: its cause, sample reports, the suggested change and the owning repository. An admin approves, rejects or defers each cluster, then sends the decisions to the agent.
+The page is an [Artifact](artifacts.md) with one entry per cluster: its cause, sample reports, the suggested change and the owning repository. An admin approves, rejects or defers each cluster, then sends the decisions to the agent. Small, easy fixes are listed per repository, where one button approves them all.
 
-Approved clusters that share an owner and fit in one PR are proposed as a fix-task group. Once the admin confirms the groups, the run creates one fix task per group in the owning repository. When a fix PR merges, the run closes every open report in its clusters with `moat feedback status`. Rejected clusters are closed the same way, and deferred ones stay off the page for a while.
+Approved clusters that share an owner and fit in one PR are proposed as a fix-task group. Once the admin confirms the groups, the run creates one fix task per group in the owning repository. When a fix PR merges, the run closes every open report in its clusters with `moat feedback status`. Rejected clusters are closed the same way, and deferred ones stay off the page for 14 days or until a new report arrives.
 
 ## Memory
 

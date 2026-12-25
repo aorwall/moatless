@@ -3,11 +3,11 @@
 #
 #   batch.sh [<days>]
 #
-# <days> defaults to 7. Older open items are left out on purpose: a run triages
-# what is fresh, not the backlog.
+# <days> defaults to 28. Older open items are left out on purpose: a run triages
+# what still happens, not the backlog.
 set -euo pipefail
 
-days="${1:-7}"
+days="${1:-28}"
 page=200
 since=$(date -u -d "$days days ago" +%Y-%m-%dT%H:%M:%SZ)
 
