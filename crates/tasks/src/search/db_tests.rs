@@ -358,3 +358,34 @@ async fn a_search_narrows_to_its_workspaces_and_to_names(pool: PgPool) {
     assert_eq!(found(None, true).await, ["here", "there"]);
     assert_eq!(found(Some("ws-2"), false).await, ["there"]);
 }
+
+/// A message withdrawn from the queue is in no conversation to jump to. The
+/// short term is answered by the walk, the long one through the indexes.
+#[sqlx::test]
+async fn a_message_withdrawn_from_the_queue_is_not_found(pool: PgPool) {
+    seed_repo(&pool).await;
+    for task in ["sent", "withdrawn"] {
+        seed_owned(&pool, task, USER_1).await;
+        seed_inbox_message(&pool, task, 1, "user", "zebra crossing").await;
+    }
+    sqlx::query(
+        "UPDATE task_inbox SET status = 'cancelled', delivered_at = NULL
+         WHERE task_id = 'withdrawn'",
+    )
+    .execute(&pool)
+    .await
+    .expect("withdraw");
+    let search = TaskSearch::new(pool.clone());
+    let viewer = ScopeContext::user(USER_1.to_string());
+
+    for term in ["ze", "zebra"] {
+        let found: Vec<String> = search
+            .search(&viewer, &SearchTerms::anywhere(term, 10))
+            .await
+            .unwrap()
+            .into_iter()
+            .map(|found| found.task_id)
+            .collect();
+        assert_eq!(found, ["sent"], "{term}");
+    }
+}

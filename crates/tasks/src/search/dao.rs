@@ -212,6 +212,8 @@ async fn ranked(
                  AND m.parent_tool_use_id IS NULL
                  -- A sandbox wake is in no conversation to jump to.
                  AND i.origin IS DISTINCT FROM 'sandbox'
+                 -- Withdrawn from the queue, so no conversation shows it.
+                 AND i.status IS DISTINCT FROM 'cancelled'
                  AND COALESCE(m.text, i.text) ILIKE ${pattern} ESCAPE '\'
                ORDER BY m.created_at DESC
                LIMIT 1"#
