@@ -8,7 +8,7 @@
 //! attaches instead of starting a second. [`replace`] writes the
 //! `project.meta.update` command's `scripts` field back to the Workspace.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 use std::sync::Arc;
 
 use serde::Deserialize;
@@ -315,11 +315,12 @@ pub(crate) async fn run(
     // The nominal worktree path the sandbox maps back to the real checkout.
     let cwd = nominal_path::nominal_worktree(task_id);
 
+    let start = start(&script.command, script.env_vars.clone());
     let open = terminal::TerminalInput {
         thread_id: Some(task_id.to_string()),
         terminal_id: Some(terminal_id.clone()),
         cwd: Some(cwd),
-        env: script.env_vars.clone(),
+        env: start.env,
         ..Default::default()
     };
     let (_, is_new_process) =
@@ -336,7 +337,7 @@ pub(crate) async fn run(
         let write = terminal::TerminalInput {
             thread_id: Some(task_id.to_string()),
             terminal_id: Some(terminal_id.clone()),
-            data: Some(exec_line(&script.command)),
+            data: Some(start.line),
             ..Default::default()
         };
         terminal::write_from_environment(conversations, sandboxes, viewer, &write)
@@ -525,6 +526,36 @@ fn exec_line(command: &str) -> String {
     )
 }
 
+/// The longest line typed into a terminal. Until the shell reads raw, the
+/// kernel keeps 4095 bytes of a line and drops the rest with its return.
+const TYPED_LINE_MAX_BYTES: usize = 4_000;
+
+/// Carries a command too long to type.
+const COMMAND_VAR: &str = "MOATLESS_SCRIPT_COMMAND";
+
+/// How a Script's session starts: the variables its terminal opens with, and
+/// the line typed into it.
+struct Start {
+    env: Option<HashMap<String, String>>,
+    line: String,
+}
+
+/// `command` typed as [`exec_line`], or past [`TYPED_LINE_MAX_BYTES`] read from
+/// the environment. A variable rather than a file deliberately: a command may
+/// hold a secret, and a file would outlive a killed session.
+fn start(command: &str, env: Option<HashMap<String, String>>) -> Start {
+    let line = exec_line(command);
+    if line.len() <= TYPED_LINE_MAX_BYTES {
+        return Start { env, line };
+    }
+    let mut env = env.unwrap_or_default();
+    env.insert(COMMAND_VAR.to_string(), command.to_string());
+    Start {
+        env: Some(env),
+        line: format!("{SETUP_GATE}exec env -u {COMMAND_VAR} sh -c \"${COMMAND_VAR}\"\r"),
+    }
+}
+
 /// Hold the Script until the sandbox's workspace setup has finished.
 ///
 /// A Sandbox reports Ready before Phase 2 runs setup, so this waits on the same
@@ -624,6 +655,57 @@ mod tests {
             SETUP_GATE.starts_with(r#"if [ ! -f "#),
             "the wait is guarded by a file test: {SETUP_GATE}"
         );
+    }
+
+    /// Typed into the terminal, a line past the limit never runs: the kernel
+    /// drops its end, carriage return included, until the shell reads raw.
+    #[test]
+    fn a_long_command_is_not_typed() {
+        let command = format!("echo '{}'", "é".repeat(TYPED_LINE_MAX_BYTES));
+        let start = start(&command, None);
+
+        assert!(start.line.len() <= TYPED_LINE_MAX_BYTES);
+        assert!(start.line.starts_with(SETUP_GATE) && start.line.ends_with('\r'));
+        assert_eq!(start.env.unwrap()[COMMAND_VAR], command);
+    }
+
+    #[test]
+    fn a_short_command_adds_nothing_to_the_environment() {
+        let env = Some(HashMap::from([("PORT".to_string(), "3000".to_string())]));
+        let start = start("bun dev", env.clone());
+        assert_eq!(start.env, env);
+        assert_eq!(start.line, exec_line("bun dev"));
+    }
+
+    /// Run by a real shell, as the terminal's would: same exit status, working
+    /// directory and variables as a typed command, and none it did not ask for.
+    #[test]
+    fn a_long_command_runs_as_a_typed_one_does() {
+        let data = tempfile::TempDir::new().unwrap();
+        std::fs::write(data.path().join(".workspace-ready"), "").unwrap();
+        let body = format!(r#"echo "$PORT|$PWD|${{{COMMAND_VAR}-unset}}|$$|it's"; exit 7"#);
+        for command in [body.clone(), format!("{body} # {}", "x".repeat(20_000))] {
+            let start = start(
+                &command,
+                Some(HashMap::from([("PORT".to_string(), "3000".to_string())])),
+            );
+            let child = std::process::Command::new("bash")
+                .args(["-c", start.line.trim_end_matches('\r')])
+                .current_dir(data.path())
+                .env("DATA_DIR", data.path())
+                .envs(start.env.unwrap())
+                .stdout(std::process::Stdio::piped())
+                .spawn()
+                .unwrap();
+            let pid = child.id();
+            let output = child.wait_with_output().unwrap();
+            assert_eq!(output.status.code(), Some(7));
+            let cwd = data.path().canonicalize().unwrap();
+            assert_eq!(
+                String::from_utf8(output.stdout).unwrap(),
+                format!("3000|{}|unset|{pid}|it's\n", cwd.display())
+            );
+        }
     }
 
     #[test]

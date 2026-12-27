@@ -55,6 +55,7 @@ moatless-workspaces = { workspace = true }
 [dev-dependencies]
 http-body-util = { workspace = true }
 mockall = { workspace = true }
+tempfile = { workspace = true }
 # `test-support` for the factories the `#[sqlx::test]` blocks seed Task and
 # Workspace rows through, so a fixture here writes the shape their own
 # PostgreSQL tests write.
