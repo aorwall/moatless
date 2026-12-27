@@ -42,18 +42,18 @@ const ACTIVITY_QUERY: &str = r#"query($owner: String!, $name: String!, $number: 
       reviewRequests(first: 50) @include(if: $head) {
         nodes { requestedReviewer { __typename ... on User { login name avatarUrl } ... on Bot { login avatarUrl } ... on Team { combinedSlug name avatarUrl } } }
       }
-      latestReviews(first: 50) @include(if: $head) { nodes { author { ACTOR } } }
+      latestReviews(first: 50) @include(if: $head) { nodes { isMinimized author { ACTOR } } }
       commits(last: 100) @include(if: $head) {
         nodes { commit { oid messageHeadline committedDate additions deletions authors(first: 3) { nodes { name avatarUrl user { login } } } } }
       }
       comments(first: 100, after: $commentsAfter) @include(if: $withComments) {
         totalCount
         pageInfo { hasNextPage endCursor }
-        nodes { id body createdAt lastEditedAt url viewerCanUpdate reactionGroups { REACTIONS } author { ACTOR } }
+        nodes { id isMinimized body createdAt lastEditedAt url viewerCanUpdate reactionGroups { REACTIONS } author { ACTOR } }
       }
       reviews(first: 100, after: $reviewsAfter) @include(if: $withReviews) {
         pageInfo { hasNextPage endCursor }
-        nodes { id body state submittedAt lastEditedAt url viewerCanUpdate reactionGroups { REACTIONS } author { ACTOR } }
+        nodes { id isMinimized body state submittedAt lastEditedAt url viewerCanUpdate reactionGroups { REACTIONS } author { ACTOR } }
       }
       reviewThreads(first: 100, after: $threadsAfter) @include(if: $withThreads) {
         pageInfo { hasNextPage endCursor }
@@ -62,7 +62,7 @@ const ACTIVITY_QUERY: &str = r#"query($owner: String!, $name: String!, $number: 
           comments(first: 10) {
             totalCount
             pageInfo { hasNextPage endCursor }
-            nodes { id body createdAt lastEditedAt url viewerCanUpdate reactionGroups { REACTIONS } author { ACTOR } }
+            nodes { id isMinimized body createdAt lastEditedAt url viewerCanUpdate reactionGroups { REACTIONS } author { ACTOR } }
           }
         }
       }
@@ -77,7 +77,7 @@ const THREAD_COMMENTS_QUERY: &str = r#"query($threadId: ID!, $cursor: String) {
       pullRequest { number repository { nameWithOwner } }
       comments(first: 100, after: $cursor) {
         pageInfo { hasNextPage endCursor }
-        nodes { id body createdAt lastEditedAt url viewerCanUpdate reactionGroups { REACTIONS } author { ACTOR } }
+        nodes { id isMinimized body createdAt lastEditedAt url viewerCanUpdate reactionGroups { REACTIONS } author { ACTOR } }
       }
     }
   }
@@ -154,7 +154,15 @@ async fn read_activity(
         .await?;
         comments_after = read.take_comments(pr.comments);
         reviews_after = read.take_reviews(pr.reviews);
-        threads_after = read.take_threads(pr.review_threads);
+        threads_after = None;
+        if let Some(threads) = pr.review_threads {
+            for thread in threads.nodes.into_iter().flatten() {
+                let thread =
+                    read_past_hidden(api, owner, repo, number, thread.into_thread()).await?;
+                read.take_thread(thread);
+            }
+            threads_after = threads.page_info.next();
+        }
         if page == 0 {
             read.reactions = reactions(pr.reaction_groups);
             read.take_head(pr.author, pr.review_requests, pr.latest_reviews, pr.commits);
@@ -164,6 +172,27 @@ async fn read_activity(
         with_threads = with_threads && threads_after.is_some();
     }
     Ok(read.finish(with_comments || with_reviews, with_threads))
+}
+
+/// `thread` with the first comments of it that are not hidden, or with none
+/// when all are. The client leaves out a thread that opens with no comment.
+async fn read_past_hidden(
+    api: &GithubPrApi,
+    owner: &str,
+    repo: &str,
+    number: u64,
+    mut thread: ReviewThread,
+) -> Result<ReviewThread, AdapterError> {
+    while thread.comments.is_empty()
+        && let Some(cursor) = thread.next_comments_cursor.take()
+    {
+        let page =
+            read_thread_comments(api, owner, repo, number, &thread.id, Some(&cursor)).await?;
+        thread.comment_count = thread.comment_count.saturating_sub(page.hidden_count);
+        thread.comments = page.comments;
+        thread.next_comments_cursor = page.next_cursor;
+    }
+    Ok(thread)
 }
 
 /// The page of thread `thread_id`'s comments after `cursor`. Refused unless
@@ -209,13 +238,13 @@ async fn read_thread_comments(
         ))
         .into());
     };
+    let (shown, hidden_count) = shown(comments.nodes);
     Ok(ReviewThreadCommentPage {
-        comments: comments
-            .nodes
+        comments: shown
             .into_iter()
-            .flatten()
             .map(RawComment::into_thread_comment)
             .collect(),
+        hidden_count,
         next_cursor: comments.page_info.next(),
     })
 }
@@ -355,6 +384,7 @@ impl ActivityRead {
             .nodes
             .into_iter()
             .flatten()
+            .filter(|review| !review.is_minimized)
             .filter_map(|review| review.author)
             .map(RawActor::into_actor)
         {
@@ -376,7 +406,9 @@ impl ActivityRead {
         let comments = comments?;
         // Every page repeats the same total.
         self.issue_comment_total = comments.total_count;
-        for comment in comments.nodes.into_iter().flatten() {
+        let (shown, hidden) = shown(comments.nodes);
+        self.issue_comments_read += hidden;
+        for comment in shown {
             self.issue_comments_read += 1;
             self.remarks
                 .push(comment.into_remark(PullRequestRemarkKind::IssueComment, None));
@@ -396,30 +428,28 @@ impl ActivityRead {
         reviews.page_info.next()
     }
 
-    fn take_threads(&mut self, threads: Option<RawThreadConnection>) -> Option<String> {
-        let threads = threads?;
-        for thread in threads.nodes.into_iter().flatten() {
-            let thread = thread.into_thread();
-            self.unread_thread_comments += thread
-                .comment_count
-                .saturating_sub(u64::try_from(thread.comments.len()).unwrap_or(u64::MAX));
-            self.remarks
-                .extend(thread.comments.iter().map(|comment| PullRequestRemark {
-                    id: comment.id.clone(),
-                    kind: PullRequestRemarkKind::ReviewComment,
-                    author: comment.author.clone(),
-                    body: comment.body.clone(),
-                    created_at: comment.created_at.clone(),
-                    edited_at: comment.edited_at.clone(),
-                    url: comment.url.clone(),
-                    path: Some(thread.path.clone()),
-                    review_state: None,
-                    can_edit: comment.can_edit,
-                    reactions: comment.reactions.clone(),
-                }));
-            self.threads.push(thread);
+    fn take_thread(&mut self, thread: ReviewThread) {
+        if thread.comments.is_empty() {
+            return;
         }
-        threads.page_info.next()
+        self.unread_thread_comments += thread
+            .comment_count
+            .saturating_sub(u64::try_from(thread.comments.len()).unwrap_or(u64::MAX));
+        self.remarks
+            .extend(thread.comments.iter().map(|comment| PullRequestRemark {
+                id: comment.id.clone(),
+                kind: PullRequestRemarkKind::ReviewComment,
+                author: comment.author.clone(),
+                body: comment.body.clone(),
+                created_at: comment.created_at.clone(),
+                edited_at: comment.edited_at.clone(),
+                url: comment.url.clone(),
+                path: Some(thread.path.clone()),
+                review_state: None,
+                can_edit: comment.can_edit,
+                reactions: comment.reactions.clone(),
+            }));
+        self.threads.push(thread);
     }
 
     fn finish(mut self, remarks_cut: bool, threads_cut: bool) -> PullRequestActivity {
@@ -528,7 +558,10 @@ impl RawRequestedReviewer {
 }
 
 #[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
 struct RawLatestReview {
+    #[serde(default)]
+    is_minimized: bool,
     author: Option<RawActor>,
 }
 
@@ -608,10 +641,24 @@ struct RawCommentConnection {
     nodes: Vec<Option<RawComment>>,
 }
 
+/// `nodes` less the comments hidden on GitHub, and how many those are. Only
+/// the hidden comment goes: GitHub leaves the replies under it unmarked and
+/// shows them.
+fn shown(nodes: Vec<Option<RawComment>>) -> (Vec<RawComment>, u64) {
+    let (hidden, shown): (Vec<_>, Vec<_>) = nodes
+        .into_iter()
+        .flatten()
+        .partition(|comment| comment.is_minimized);
+    (shown, u64::try_from(hidden.len()).unwrap_or(u64::MAX))
+}
+
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct RawComment {
     id: String,
+    /// Hidden on GitHub, as spam, off-topic, outdated and so on.
+    #[serde(default)]
+    is_minimized: bool,
     #[serde(default)]
     body: String,
     created_at: String,
@@ -666,6 +713,8 @@ struct RawReviewConnection {
 struct RawReview {
     id: String,
     #[serde(default)]
+    is_minimized: bool,
+    #[serde(default)]
     body: String,
     state: String,
     submitted_at: Option<String>,
@@ -677,12 +726,12 @@ struct RawReview {
 }
 
 impl RawReview {
-    /// `None` for a pending review, and for a bodiless `COMMENTED` one: GitHub
-    /// opens that as the container of line comments, which are read from the
-    /// threads, so keeping it would show a name with nothing under it.
+    /// `None` for a pending or hidden review, and for a bodiless `COMMENTED`
+    /// one: GitHub opens that as the container of line comments, which are read
+    /// from the threads, so keeping it would show a name with nothing under it.
     fn into_remark(self) -> Option<PullRequestRemark> {
         let created_at = self.submitted_at?;
-        if self.body.trim().is_empty() && self.state == "COMMENTED" {
+        if self.is_minimized || (self.body.trim().is_empty() && self.state == "COMMENTED") {
             return None;
         }
         Some(PullRequestRemark {
@@ -725,11 +774,9 @@ struct RawThread {
 
 impl RawThread {
     fn into_thread(self) -> ReviewThread {
-        let comments: Vec<ReviewThreadComment> = self
-            .comments
-            .nodes
+        let (shown, hidden) = shown(self.comments.nodes);
+        let comments: Vec<ReviewThreadComment> = shown
             .into_iter()
-            .flatten()
             .map(RawComment::into_thread_comment)
             .collect();
         ReviewThread {
@@ -745,6 +792,7 @@ impl RawThread {
             comment_count: self
                 .comments
                 .total_count
+                .saturating_sub(hidden)
                 .max(u64::try_from(comments.len()).unwrap_or(u64::MAX)),
             next_comments_cursor: self.comments.page_info.next(),
             comments,

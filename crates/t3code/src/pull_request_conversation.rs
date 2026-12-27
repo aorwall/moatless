@@ -68,6 +68,7 @@ pub(crate) async fn thread_comments(
     Ok(json!({
         "comments": page.comments.iter().map(thread_comment_json).collect::<Vec<_>>(),
         "nextCursor": page.next_cursor,
+        "hiddenCount": page.hidden_count,
     }))
 }
 

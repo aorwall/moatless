@@ -95,6 +95,9 @@ pub struct ReviewThread {
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct ReviewThreadCommentPage {
     pub comments: Vec<ReviewThreadComment>,
+    /// Comments of this page the host hides, left out of `comments` but still
+    /// in the thread's `comment_count`.
+    pub hidden_count: u64,
     pub next_cursor: Option<String>,
 }
 

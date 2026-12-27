@@ -258,3 +258,140 @@ fn each_merge_queue_state_has_t3s_name() {
     assert_eq!(state("LOCKED"), Some("locked"));
     assert_eq!(state("SOMETHING_NEW"), None);
 }
+
+fn hidden(mut remark: Value) -> Value {
+    remark["isMinimized"] = json!(true);
+    remark
+}
+
+fn review(id: &str, login: &str) -> Value {
+    json!({ "id": id, "body": id, "state": "APPROVED", "submittedAt": "2026-10-01T10:00:00Z", "lastEditedAt": null, "url": null, "author": actor(login) })
+}
+
+fn thread(id: &str, total: u64, more: bool, comments: Vec<Value>) -> Value {
+    json!({
+        "id": id, "isResolved": false, "isOutdated": false, "path": "src/lib.rs", "line": 4, "diffSide": "RIGHT",
+        "comments": { "totalCount": total, "pageInfo": page(more, "tc1"), "nodes": comments }
+    })
+}
+
+/// As GitHub answers it: a hidden comment is still counted, and hiding a
+/// thread's first comment leaves its replies unmarked.
+fn partly_hidden_activity(_: &Value) -> Value {
+    let at = "2026-10-01T09:00:00Z";
+    json!({ "repository": { "pullRequest": {
+        "author": actor("alice"),
+        "latestReviews": { "nodes": [
+            { "author": actor("spammer"), "isMinimized": true },
+            { "author": actor("carol"), "isMinimized": false },
+        ] },
+        "comments": { "totalCount": 2, "pageInfo": page(false, "c1"), "nodes": [comment("ic-shown", at), hidden(comment("ic-hidden", at))] },
+        "reviews": { "pageInfo": page(false, "r1"), "nodes": [review("rv-shown", "carol"), hidden(review("rv-hidden", "spammer"))] },
+        "reviewThreads": { "pageInfo": page(false, "t1"), "nodes": [
+            thread("th-replied", 2, false, vec![hidden(comment("rc-parent", at)), comment("rc-reply", at)]),
+            thread("th-gone", 1, false, vec![hidden(comment("rc-only", at))]),
+        ] }
+    } } })
+}
+
+#[tokio::test]
+async fn hidden_remarks_are_left_out_and_not_counted_as_unread() {
+    let (api, _) = graphql_stub(partly_hidden_activity).await;
+    let activity = read_activity(&api, "acme", "app", 7).await.unwrap();
+
+    let ids: Vec<&str> = activity
+        .remarks
+        .iter()
+        .map(|remark| remark.id.as_str())
+        .collect();
+    assert_eq!(ids, ["ic-shown", "rc-reply", "rv-shown"]);
+    assert_eq!(activity.remark_count, 3);
+    assert!(!activity.remarks_truncated);
+
+    let threads: Vec<(&str, u64)> = activity
+        .review_threads
+        .iter()
+        .map(|thread| (thread.id.as_str(), thread.comment_count))
+        .collect();
+    assert_eq!(
+        threads,
+        [("th-replied", 1)],
+        "a thread left empty is dropped"
+    );
+
+    let reviewers: Vec<&str> = activity
+        .reviewers
+        .iter()
+        .map(|actor| actor.login.as_str())
+        .collect();
+    assert_eq!(reviewers, ["carol"]);
+}
+
+/// Two threads whose first page is all hidden: one goes on with a visible
+/// comment two pages later, the other with nothing.
+fn hidden_first_pages(variables: &Value) -> Value {
+    let at = "2026-10-01T09:00:00Z";
+    let thread_page = |more, cursor, nodes: Vec<Value>| {
+        json!({ "node": {
+            "pullRequest": { "number": 7, "repository": { "nameWithOwner": "acme/app" } },
+            "comments": { "pageInfo": page(more, cursor), "nodes": nodes }
+        } })
+    };
+    match (variables["threadId"].as_str(), variables["cursor"].as_str()) {
+        (Some("th-late"), Some("tc1")) => {
+            thread_page(true, "tc2", vec![hidden(comment("rc-2", at))])
+        }
+        (Some("th-late"), Some("tc2")) => thread_page(true, "tc3", vec![comment("rc-3", at)]),
+        (Some("th-gone"), Some("tc1")) => {
+            thread_page(false, "tc2", vec![hidden(comment("rc-6", at))])
+        }
+        (None, None) => json!({ "repository": { "pullRequest": {
+            "reviewThreads": { "pageInfo": page(false, "t1"), "nodes": [
+                thread("th-late", 4, true, vec![hidden(comment("rc-1", at))]),
+                thread("th-gone", 2, true, vec![hidden(comment("rc-5", at))]),
+            ] }
+        } } }),
+        asked => panic!("unexpected read of {asked:?}"),
+    }
+}
+
+#[tokio::test]
+async fn a_thread_is_read_on_until_a_comment_that_is_not_hidden() {
+    let (api, _) = graphql_stub(hidden_first_pages).await;
+    let activity = read_activity(&api, "acme", "app", 7).await.unwrap();
+
+    assert_eq!(activity.review_threads.len(), 1);
+    let thread = &activity.review_threads[0];
+    assert_eq!(thread.id, "th-late");
+    assert_eq!(thread.comments[0].id, "rc-3");
+    assert_eq!(thread.comment_count, 2);
+    assert_eq!(thread.next_comments_cursor.as_deref(), Some("tc3"));
+    assert_eq!(activity.remark_count, 2, "one shown, one not yet read");
+}
+
+fn partly_hidden_thread(_: &Value) -> Value {
+    let at = "2026-10-01T09:00:00Z";
+    json!({ "node": {
+        "pullRequest": { "number": 7, "repository": { "nameWithOwner": "acme/app" } },
+        "comments": { "pageInfo": page(false, "x"), "nodes": [hidden(comment("rc-1", at)), comment("rc-2", at)] }
+    } })
+}
+
+#[tokio::test]
+async fn a_thread_page_says_how_many_hidden_comments_it_left_out() {
+    let (api, _) = graphql_stub(partly_hidden_thread).await;
+    let page = read_thread_comments(&api, "acme", "app", 7, "th-1", Some("tc1"))
+        .await
+        .unwrap();
+    assert_eq!(page.comments.len(), 1);
+    assert_eq!(page.comments[0].id, "rc-2");
+    assert_eq!(page.hidden_count, 1);
+}
+
+/// The stubs above answer whatever is asked, so only this notices a query
+/// that stopped asking.
+#[test]
+fn every_remark_is_read_with_whether_it_is_hidden() {
+    assert_eq!(ACTIVITY_QUERY.matches("isMinimized").count(), 4);
+    assert_eq!(THREAD_COMMENTS_QUERY.matches("isMinimized").count(), 1);
+}
