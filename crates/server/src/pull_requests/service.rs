@@ -523,14 +523,7 @@ impl PullRequestService {
     ) -> Result<TaskBinding, AdapterError> {
         let connection = self.instance_connection(kind, target.repo.host()).await?;
         let pull_request = pull_request_ref(target, number);
-        let destination = json!({
-            "provider": pull_request.provider.as_str(),
-            "host": pull_request.host,
-            "owner": pull_request.owner,
-            "repo": pull_request.repo,
-            "pr_number": number,
-            "url": target.driver.definition.pull_request_url(&pull_request),
-        });
+        let destination = destination_config(target, &pull_request);
         self.bindings
             .bind(
                 &connection,
@@ -576,12 +569,28 @@ impl PullRequestReadCheck for PullRequestService {
         ctx: &ScopeContext,
         task_id: &str,
         pull_request: &PullRequestRef,
-    ) -> Result<(), AdapterError> {
+    ) -> Result<serde_json::Value, AdapterError> {
         let target = self
             .target_on(ctx, pull_request.source_control_repo(), Some(task_id))
             .await?;
-        read(&target, pull_request.number).await.map(|_| ())
+        read(&target, pull_request.number).await?;
+        Ok(destination_config(
+            &target,
+            &pull_request_ref(&target, pull_request.number),
+        ))
     }
+}
+
+/// The `destination_config` of a Binding on `pull_request`.
+fn destination_config(target: &Target, pull_request: &PullRequestRef) -> serde_json::Value {
+    json!({
+        "provider": pull_request.provider.as_str(),
+        "host": pull_request.host,
+        "owner": pull_request.owner,
+        "repo": pull_request.repo,
+        "pr_number": pull_request.number,
+        "url": target.driver.definition.pull_request_url(pull_request),
+    })
 }
 
 /// The pull request `number` on `target`, `NotFound` when the host has none.

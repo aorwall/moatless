@@ -441,7 +441,10 @@ async fn a_forgejo_pull_request_opened_for_a_task_is_bound_to_it(pool: PgPool) {
 }
 
 /// The read the generic Binding route makes first, as `AppState` wires it.
-async fn check_bind(pool: PgPool, pull_request_key: &str) -> Result<(), AdapterError> {
+async fn check_bind(
+    pool: PgPool,
+    pull_request_key: &str,
+) -> Result<serde_json::Value, AdapterError> {
     use moatless_loops::bindings::creation::PullRequestReadCheck;
     let mut state = common::test_app_state(pool);
     state.source_control = FakeForgejo::drivers(false).0;
@@ -457,9 +460,21 @@ async fn check_bind(pool: PgPool, pull_request_key: &str) -> Result<(), AdapterE
 async fn a_bind_on_a_forgejo_pull_request_its_caller_reads_passes(pool: PgPool) {
     seed(&pool, "ws-fj").await;
 
-    check_bind(pool, &format!("forgejo:{HOST}/acme/api#7"))
+    let destination = check_bind(pool, &format!("forgejo:{HOST}/acme/api#7"))
         .await
         .unwrap();
+
+    assert_eq!(
+        destination,
+        serde_json::json!({
+            "provider": "forgejo",
+            "host": HOST,
+            "owner": "acme",
+            "repo": "api",
+            "pr_number": 7,
+            "url": format!("https://{HOST}/acme/api/pulls/7"),
+        })
+    );
 }
 
 #[sqlx::test]

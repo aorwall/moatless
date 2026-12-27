@@ -46,6 +46,8 @@ pub enum BindingAction {
         subject_key: String,
         #[arg(long)]
         loop_id: Option<String>,
+        /// Where replies go, as JSON. Taken from `--subject-key` for a pull
+        /// request; anything else is refused there.
         #[arg(long)]
         destination_config: Option<String>,
         #[arg(long)]

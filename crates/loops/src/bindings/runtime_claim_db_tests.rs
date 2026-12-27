@@ -556,10 +556,14 @@ impl crate::bindings::creation::PullRequestReadCheck for FixedRead {
         _ctx: &moatless_types::access_control::ScopeContext,
         _task_id: &str,
         pull_request: &moatless_types::source_control::PullRequestRef,
-    ) -> Result<(), AdapterError> {
+    ) -> Result<serde_json::Value, AdapterError> {
         self.reads.lock().unwrap().push(pull_request.clone());
         if self.readable {
-            Ok(())
+            Ok(serde_json::json!({
+                "owner": pull_request.owner,
+                "repo": pull_request.repo,
+                "pr_number": pull_request.number,
+            }))
         } else {
             Err(
                 moatless_adapter_model::error::SharedAdapterError::NotFound("pull request".into())
@@ -787,6 +791,75 @@ async fn an_api_binding_on_a_readable_pull_request_is_written(pool: PgPool) {
             .collect::<Vec<_>>(),
         [("acme", "private", 7)]
     );
+}
+
+/// The stored destination is the checked pull request's, and a request naming
+/// another one, an acting user or another kind of subject writes no row.
+#[sqlx::test]
+async fn an_api_binding_is_addressed_by_its_checked_key(pool: PgPool) {
+    let connections = moatless_adapter_model::compose::adapter_connections(
+        pool.clone(),
+        &declared_one("pc_github", github_acme()),
+    );
+    let administration = connections.administration();
+    let bob = moatless_types::access_control::ScopeContext::user("bob");
+    let tasks = bob_reads_task_b();
+    let graph = crate::compose::loop_graph(pool);
+    let bindings = graph.bindings();
+    let loops = graph.loops();
+    let reads = FixedRead::new(true);
+    let bind = |edit: fn(&mut moatless_api_schemas::bindings::CreateTaskBindingRequest)| {
+        let mut request =
+            binding_request(AdapterKind::Github, "pc_github", KIND, UNREAD_PULL_REQUEST);
+        edit(&mut request);
+        crate::bindings::creation::create_task_binding(
+            tasks.as_ref(),
+            &bindings,
+            &administration,
+            &loops,
+            &reads,
+            &bob,
+            "task-b",
+            request,
+        )
+    };
+
+    let refused = [
+        bind(|request| {
+            request.destination_config =
+                Some(serde_json::json!({ "owner": "acme", "repo": "other", "pr_number": 7 }));
+        })
+        .await,
+        bind(|request| {
+            request.destination_config = Some(serde_json::json!({ "filter_user_id": "alice" }));
+        })
+        .await,
+        bind(|request| request.metadata = Some(serde_json::json!({ "filter_user_id": "alice" })))
+            .await,
+        bind(|request| request.subject_kind = "thread".into()).await,
+    ];
+    for error in refused.map(|result| result.expect_err("the request is refused")) {
+        assert!(
+            matches!(
+                error,
+                AdapterError::Shared(
+                    moatless_adapter_model::error::SharedAdapterError::BadRequest(_)
+                )
+            ),
+            "{error:?}"
+        );
+    }
+    assert!(bindings.for_task("task-b").await.unwrap().is_empty());
+
+    let expected = serde_json::json!({ "owner": "acme", "repo": "private", "pr_number": 7 });
+    let omitted = bind(|_| {}).await.expect("no destination binds");
+    assert_eq!(omitted.destination_config, expected);
+    let matching = bind(|request| {
+        request.destination_config = Some(serde_json::json!({ "owner": "acme", "pr_number": 7 }));
+    })
+    .await
+    .expect("a destination agreeing with the key binds");
+    assert_eq!(matching.destination_config, expected);
 }
 
 /// A key that names no pull request is a bad request, not a skipped check.

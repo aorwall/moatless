@@ -18,18 +18,20 @@ use moatless_types::source_control::PullRequestRef;
 /// request's comments, so the caller must be able to read them.
 #[async_trait::async_trait]
 pub trait PullRequestReadCheck: Send + Sync {
-    /// Read `pull_request` as the identity a write for `task_id` acts as. An
-    /// error refuses the bind and reaches the caller unchanged.
+    /// Read `pull_request` as the identity a write for `task_id` acts as, and
+    /// return the `destination_config` that addresses it. An error refuses the
+    /// bind and reaches the caller unchanged.
     async fn check(
         &self,
         ctx: &ScopeContext,
         task_id: &str,
         pull_request: &PullRequestRef,
-    ) -> Result<(), AdapterError>;
+    ) -> Result<serde_json::Value, AdapterError>;
 }
 
 /// Create a binding after authorizing its Task, connection, optional Loop and,
-/// for a pull request on any provider, the subject itself.
+/// for a pull request on any provider, the subject itself. The pull request's
+/// destination comes from its checked `subject_key`, never from the caller.
 ///
 /// A Slack or Linear subject gets no subject check: neither has a per-user
 /// read to make (see `docs/deferred-changes.md`).
@@ -88,14 +90,33 @@ pub(crate) async fn create_task_binding(
             .into());
         }
     }
-    if req.subject_kind == PULL_REQUEST_SUBJECT_KIND {
+    refuse_acting_user(req.destination_config.as_ref())?;
+    refuse_acting_user(req.metadata.as_ref())?;
+    let names_pull_request = req.subject_kind == PULL_REQUEST_SUBJECT_KIND;
+    if matches!(
+        adapter_kind,
+        AdapterKind::Github | AdapterKind::Forgejo | AdapterKind::PullRequest
+    ) && !names_pull_request
+    {
+        return Err(SharedAdapterError::BadRequest(format!(
+            "a {adapter_kind} binding needs subject_kind {PULL_REQUEST_SUBJECT_KIND}, not {}",
+            req.subject_kind
+        ))
+        .into());
+    }
+    let destination_config = if names_pull_request {
         let pull_request = parse_pull_request_key(&req.subject_key).ok_or_else(|| {
             SharedAdapterError::BadRequest(format!("{} is not a pull request key", req.subject_key))
         })?;
-        pull_requests
+        let destination = pull_requests
             .check(ctx, &task.task_id, &pull_request)
             .await?;
-    }
+        refuse_other_destination(req.destination_config.as_ref(), &destination)?;
+        destination
+    } else {
+        req.destination_config
+            .unwrap_or_else(|| serde_json::json!({}))
+    };
     let now = Utc::now();
     let row = TaskBinding {
         id: format!("tb_{}", uuid::Uuid::new_v4()),
@@ -105,9 +126,7 @@ pub(crate) async fn create_task_binding(
         subject_key: req.subject_key,
         connection_id: req.connection_id,
         loop_id: req.loop_id,
-        destination_config: req
-            .destination_config
-            .unwrap_or_else(|| serde_json::json!({})),
+        destination_config,
         metadata: binding_metadata(req.metadata, req.close_task_on_close)?,
         last_external_event_id: None,
         origin: req.origin.unwrap_or_else(|| "api".to_string()),
@@ -124,6 +143,40 @@ pub(crate) async fn create_task_binding(
     };
     let saved = task_bindings.upsert(&row).await?;
     Ok(saved)
+}
+
+/// `filter_user_id` names the user a Binding's posts act as, which only the
+/// server records.
+fn refuse_acting_user(value: Option<&serde_json::Value>) -> Result<(), AdapterError> {
+    if value.is_some_and(|value| value.get("filter_user_id").is_some()) {
+        return Err(SharedAdapterError::BadRequest(
+            "filter_user_id is recorded by the server and cannot be set".into(),
+        )
+        .into());
+    }
+    Ok(())
+}
+
+/// Refuse a caller's destination that says anything `derived` does not, rather
+/// than bind somewhere the caller did not ask for.
+fn refuse_other_destination(
+    requested: Option<&serde_json::Value>,
+    derived: &serde_json::Value,
+) -> Result<(), AdapterError> {
+    let agrees = match requested {
+        None | Some(serde_json::Value::Null) => true,
+        Some(serde_json::Value::Object(fields)) => fields
+            .iter()
+            .all(|(name, value)| derived.get(name) == Some(value)),
+        Some(_) => false,
+    };
+    if agrees {
+        return Ok(());
+    }
+    Err(SharedAdapterError::BadRequest(
+        "a pull request's destination comes from subject_key; omit destination_config".into(),
+    )
+    .into())
 }
 
 /// The caller's `metadata`, with the close opt-in written under the key
