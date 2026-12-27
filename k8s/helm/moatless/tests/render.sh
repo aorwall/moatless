@@ -3,6 +3,7 @@
 # A fixture's header comments say what to check:
 #   # expect: <text>   the render contains <text>
 #   # reject: <text>   the render does not contain <text>
+#   # env: <NAME>=<value>   a container's env sets <NAME> to <value>
 #   # fail: <text>     the render fails with <text> in its error
 # Every zone gateway's envoy.yaml in a passing render goes through
 # `envoy --mode validate`: the local `envoy`, else the chart's image in Docker,
@@ -34,6 +35,11 @@ fail() {
 
 directives() {
   sed -n "s/^# $2: //p" "$1"
+}
+
+# Every container's literal env as NAME=value lines.
+container_env() {
+  yq -r 'select(.kind == "Deployment") | .spec.template.spec.containers[].env[]? | select(has("value")) | .name + "=" + .value' "$1"
 }
 
 # A gateway pod's files, under `$1`: /etc/envoy holds the rendered ConfigMap's
@@ -137,6 +143,9 @@ for fixture in "$here"/fixtures/*.yaml; do
   while IFS= read -r text; do
     [ -n "$text" ] && grep -qF -- "$text" "$render" && fail "$name" "'$text' in the render"
   done < <(directives "$fixture" reject)
+  while IFS= read -r pair; do
+    [ -n "$pair" ] && ! grep -qxF -- "$pair" <(container_env "$render") && fail "$name" "no env '$pair' in the render"
+  done < <(directives "$fixture" env)
   check_client_address "$name" "$render"
   validate_envoy "$name" "$render"
 done

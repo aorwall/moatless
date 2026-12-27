@@ -227,19 +227,19 @@ spec:
             - name: K8S_SANDBOX_RESOURCE_CEILING
               value: {{ toJson . | quote }}
             {{- end }}
-            - name: K8S_SANDBOX_STORAGE_ENABLED
-              value: {{ .Values.kubernetes.sandboxStorage.enabled | default true | quote }}
             - name: K8S_SANDBOX_STORAGE_SIZE
               value: {{ .Values.kubernetes.sandboxStorage.size | default "3Gi" | quote }}
             # Rendered with a plain `quote` (no `| default`): Helm's `default`
             # treats a boolean `false` as empty and would flip an explicit
             # `false` back to the default. A missing key renders "" instead,
-            # which the backend's env_bool reads as its own default (true).
+            # which the backend reads as its own default (true).
+            - name: K8S_SANDBOX_STORAGE_ENABLED
+              value: {{ .Values.kubernetes.sandboxStorage.enabled | quote }}
             - name: K8S_SANDBOX_DEFAULT_PVC
               value: {{ .Values.kubernetes.sandboxStorage.defaultPvc | quote }}
             - name: K8S_SANDBOX_DEFAULT_S3
               value: {{ .Values.kubernetes.sandboxStorage.defaultS3 | quote }}
-            # Plain `quote` for the same reason as the two switches above — and
+            # Plain `quote` for the same reason as the three switches above — and
             # `coldAfterHours` has the same hazard with a numeric `0`, which
             # `default` would also read as empty and replace.
             - name: SANDBOX_COLD_AFTER_HOURS

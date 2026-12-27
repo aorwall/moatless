@@ -1,0 +1,4 @@
+# env: K8S_SANDBOX_STORAGE_ENABLED=false
+kubernetes:
+  sandboxStorage:
+    enabled: false
