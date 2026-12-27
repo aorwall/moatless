@@ -625,11 +625,11 @@ impl Reconciler {
         // target this had before members were resolved.
         let targets = match self.pending_work.members_awaiting_dispatch(task_id).await {
             Ok(targets) if targets.is_empty() => {
-                // The claim landed between the candidate read and this one.
-                // Nothing is waiting, so the wake has already been answered.
+                // Claimed since the candidate read, or held by a person's Stop
+                // until their next send.
                 debug!(
                     task_id,
-                    "reconciler: pending wake settled before notify; nothing to deliver"
+                    "reconciler: nothing pending to wake for; not notifying"
                 );
                 return;
             }

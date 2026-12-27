@@ -1,11 +1,12 @@
 //! `task_inbox` reads and writes.
 
-use sqlx::{Postgres, Transaction};
+use sqlx::{AssertSqlSafe, Postgres, Transaction};
 use uuid::Uuid;
 
 use moatless_core::db::DbPool;
+use moatless_types::event::EventType;
 use moatless_types::sandbox::SandboxDesiredState;
-use moatless_types::task::{TaskStatus, TurnStatus};
+use moatless_types::task::{TaskStatus, TaskTurnSubType, TurnStatus};
 
 use super::models::{DeliveryOptions, InboxItem, InboxRow, NewInboxItem, RunStamp};
 
@@ -104,6 +105,34 @@ macro_rules! waits {
         "COALESCE(delivery_options ? 'queue' \
                   OR (delivery_options ->> 'startFresh')::boolean, false)"
     };
+}
+
+/// An item `i` a person's Stop holds: one that `waits!` and was sent before the
+/// Task's newest turn was stopped. Only a wake nobody asked for reads this; the
+/// next send opens a turn that takes the held items too.
+///
+/// The turn's first `stopped` event names who stopped it, since a later idle
+/// stop of the Sandbox logs its own. A platform stop holds nothing.
+fn held_by_stop() -> String {
+    format!(
+        r#"{waits} AND EXISTS (
+              SELECT 1 FROM task_turns last
+               WHERE last.task_id = i.task_id AND last.status = '{stopped_turn}'
+                 AND (last.ended_at IS NULL OR i.created_at <= last.ended_at)
+                 AND NOT EXISTS (
+                     SELECT 1 FROM task_turns later
+                      WHERE later.task_id = last.task_id
+                        AND later.turn_number > last.turn_number)
+                 AND COALESCE((
+                     SELECT e.payload ->> 'source' FROM task_events e
+                      WHERE e.task_id = last.task_id AND e.turn_number = last.turn_number
+                        AND e.type = '{agent}' AND e.sub_type = '{stopped}'
+                      ORDER BY e.id LIMIT 1), 'user') = 'user')"#,
+        waits = waits!(),
+        stopped_turn = TurnStatus::Stopped.as_str(),
+        agent = EventType::Agent.as_str(),
+        stopped = TaskTurnSubType::Stopped.as_str(),
+    )
 }
 
 /// Oldest first, at most `limit`, less every item that `waits!` when
@@ -487,13 +516,13 @@ pub(crate) async fn clear_settled_pending_work(
 
 /// Every open Task waiting since before `cutoff`, longest first, with since
 /// when: on a pending item no open turn will take, or on a newest turn that an
-/// idle or system stop cut off. Leaves out a removed Sandbox and one stopped by
-/// a person, a crash or cleanup.
+/// idle or system stop cut off. Leaves out a removed Sandbox, one stopped by a
+/// person, a crash or cleanup, and an item [`held_by_stop`] covers.
 pub(crate) async fn stranded(
     pool: &DbPool,
     cutoff: chrono::DateTime<chrono::Utc>,
 ) -> Result<Vec<(String, chrono::DateTime<chrono::Utc>)>, sqlx::Error> {
-    sqlx::query_as(
+    let sql = format!(
         r#"SELECT t.task_id, MIN(i.created_at) AS waiting_since
              FROM task_inbox i
              JOIN tasks t ON t.task_id = i.task_id
@@ -507,6 +536,7 @@ pub(crate) async fn stranded(
                   SELECT 1 FROM task_turns tt
                    WHERE tt.task_id = t.task_id AND tt.status = ANY($3)
               )
+              AND NOT ({held})
             GROUP BY t.task_id
            HAVING MIN(i.created_at) < $1
            UNION ALL
@@ -529,24 +559,27 @@ pub(crate) async fn stranded(
                    WHERE later.task_id = tt.task_id AND later.turn_number > tt.turn_number
               )
             ORDER BY waiting_since"#,
-    )
-    .bind(cutoff)
-    .bind(TaskStatus::Open.as_str())
-    .bind(&TurnStatus::OPEN_WIRE[..])
-    .bind(TurnStatus::Interrupted.as_str())
-    .bind(SandboxDesiredState::Running.as_str())
-    .bind(SandboxDesiredState::Stopped.as_str())
-    .fetch_all(pool)
-    .await
+        held = held_by_stop(),
+    );
+    sqlx::query_as(AssertSqlSafe(sql))
+        .bind(cutoff)
+        .bind(TaskStatus::Open.as_str())
+        .bind(&TurnStatus::OPEN_WIRE[..])
+        .bind(TurnStatus::Interrupted.as_str())
+        .bind(SandboxDesiredState::Running.as_str())
+        .bind(SandboxDesiredState::Stopped.as_str())
+        .fetch_all(pool)
+        .await
 }
 
-/// Every open Task sharing `task_id`'s Sandbox with a pending item — matches
-/// `clear_settled_pending_work`, so a wake that survives always names someone.
+/// Every open Task sharing `task_id`'s Sandbox with a pending item to wake for.
+/// Empty while `pending_work_at` stands means [`held_by_stop`] covers every item,
+/// which `clear_settled_pending_work` still counts.
 pub(crate) async fn members_awaiting_dispatch(
     pool: &DbPool,
     task_id: &str,
 ) -> Result<Vec<String>, sqlx::Error> {
-    sqlx::query_scalar(
+    let sql = format!(
         r#"SELECT peer.task_id
              FROM tasks t
              JOIN tasks peer ON peer.sandbox_id = t.sandbox_id
@@ -555,13 +588,16 @@ pub(crate) async fn members_awaiting_dispatch(
               AND EXISTS (
                   SELECT 1 FROM task_inbox i
                    WHERE i.task_id = peer.task_id AND i.status = 'pending'
+                     AND NOT ({held})
               )
             ORDER BY peer.created_at_db NULLS LAST, peer.task_id"#,
-    )
-    .bind(task_id)
-    .bind(&TaskStatus::LIVE_WIRE[..])
-    .fetch_all(pool)
-    .await
+        held = held_by_stop(),
+    );
+    sqlx::query_scalar(AssertSqlSafe(sql))
+        .bind(task_id)
+        .bind(&TaskStatus::LIVE_WIRE[..])
+        .fetch_all(pool)
+        .await
 }
 
 /// Marks a seeded item delivered as history: stamped, with no trigger decided.

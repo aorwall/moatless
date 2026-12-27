@@ -1,4 +1,5 @@
-//! Database tests for `dao::stranded`: which waiting Tasks the reaper re-wakes.
+//! Database tests for the two wakes nobody asked for: `dao::stranded`, which the
+//! reaper reads, and `dao::members_awaiting_dispatch`, which the reconciler reads.
 
 use chrono::{Duration, Utc};
 use sqlx::PgPool;
@@ -160,4 +161,113 @@ async fn a_cut_off_turn_nothing_should_resume_is_not_stranded(pool: PgPool) {
     .unwrap();
 
     assert!(stranded_ids(&pool).await.is_empty());
+}
+
+/// Seed an open Task on a running Sandbox whose only turn ended 15 minutes ago
+/// as `stopped`, with one `stopped` event per source, and an item sent
+/// `minutes_ago`, to the queue or to steer.
+async fn seed_stopped(
+    pool: &PgPool,
+    task_id: &str,
+    sources: &[&str],
+    queue: bool,
+    minutes_ago: i64,
+) {
+    seed_waiting(pool, task_id, minutes_ago).await;
+    set_sandbox(pool, task_id, "running", None).await;
+    if queue {
+        sqlx::query(
+            "UPDATE task_inbox SET delivery_options = delivery_options || '{\"queue\": true}' \
+             WHERE task_id = $1",
+        )
+        .bind(task_id)
+        .execute(pool)
+        .await
+        .unwrap();
+    }
+    sqlx::query(
+        "INSERT INTO task_turns (task_id, turn_number, status, ended_at) \
+         VALUES ($1, 1, 'stopped', NOW() - INTERVAL '15 minutes')",
+    )
+    .bind(task_id)
+    .execute(pool)
+    .await
+    .unwrap();
+    for (n, source) in sources.iter().enumerate() {
+        sqlx::query(
+            "INSERT INTO task_events (event_id, task_id, type, sub_type, turn_number, payload, timestamp) \
+             VALUES ($1 || $2::text, $1, 'agent', 'stopped', 1, jsonb_build_object('source', $3::text), '')",
+        )
+        .bind(task_id)
+        .bind(n.to_string())
+        .bind(source)
+        .execute(pool)
+        .await
+        .unwrap();
+    }
+}
+
+/// Which of `task_ids` the reaper and the reconciler each wake.
+async fn woken(pool: &PgPool, task_ids: &[&str]) -> (Vec<String>, Vec<String>) {
+    let mut reconciled = Vec::new();
+    for task_id in task_ids {
+        reconciled.extend(dao::members_awaiting_dispatch(pool, task_id).await.unwrap());
+    }
+    let mut reaped = stranded_ids(pool).await;
+    reaped.sort();
+    reconciled.sort();
+    (reaped, reconciled)
+}
+
+#[sqlx::test]
+async fn a_queue_a_persons_stop_left_waiting_stays_waiting(pool: PgPool) {
+    seed_stopped(&pool, "t-user", &["user"], true, 30).await;
+    // The idle reaper stopping the Sandbox later logs its own stop.
+    seed_stopped(&pool, "t-reaped", &["user", "idle_reaper"], true, 30).await;
+    set_sandbox(&pool, "t-reaped", "stopped", Some("idle_reaper")).await;
+    // No event names who stopped it.
+    seed_stopped(&pool, "t-unnamed", &[], true, 30).await;
+
+    let (reaped, reconciled) = woken(&pool, &["t-user", "t-reaped", "t-unnamed"]).await;
+    assert!(reaped.is_empty(), "the reaper wakes {reaped:?}");
+    assert!(reconciled.is_empty(), "the reconciler wakes {reconciled:?}");
+}
+
+#[sqlx::test]
+async fn a_queue_no_person_stopped_is_still_woken_for(pool: PgPool) {
+    let tasks = ["t-steer", "t-system", "t-time"];
+    seed_stopped(&pool, "t-system", &["system"], true, 30).await;
+    seed_stopped(&pool, "t-time", &["time_limit"], true, 30).await;
+    // Sent to the running turn, not to wait it out.
+    seed_stopped(&pool, "t-steer", &["user"], false, 30).await;
+
+    let (reaped, reconciled) = woken(&pool, &tasks).await;
+    assert_eq!(reaped, tasks);
+    assert_eq!(reconciled, tasks);
+}
+
+#[sqlx::test]
+async fn a_message_queued_after_the_stop_is_woken_for(pool: PgPool) {
+    seed_stopped(&pool, "t1", &["user"], true, 12).await;
+
+    let (reaped, reconciled) = woken(&pool, &["t1"]).await;
+    assert_eq!(reaped, ["t1"]);
+    assert_eq!(reconciled, ["t1"]);
+}
+
+/// The person sent again and that turn failed, so the Stop is not the last word.
+#[sqlx::test]
+async fn a_later_turn_ends_the_hold(pool: PgPool) {
+    seed_stopped(&pool, "t1", &["user"], true, 30).await;
+    sqlx::query(
+        "INSERT INTO task_turns (task_id, turn_number, status, ended_at) \
+         VALUES ('t1', 2, 'error', NOW())",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+
+    let (reaped, reconciled) = woken(&pool, &["t1"]).await;
+    assert_eq!(reaped, ["t1"]);
+    assert_eq!(reconciled, ["t1"]);
 }
