@@ -192,7 +192,7 @@ impl ChangePoller {
 
     /// Poll until `cancel`. A failed read is retried on the next tick, and
     /// every subscriber keeps waiting on the value before it.
-    pub fn spawn(self, cancel: CancellationToken) -> JoinHandle<()> {
+    pub fn spawn(self: Arc<Self>, cancel: CancellationToken) -> JoinHandle<()> {
         tokio::spawn(async move {
             info!("The T3 UI change poller started");
             self.run(cancel).await;
@@ -200,7 +200,7 @@ impl ChangePoller {
         })
     }
 
-    async fn run(self, cancel: CancellationToken) {
+    async fn run(&self, cancel: CancellationToken) {
         let mut listing_ticks = interval(SHELL_POLL_INTERVAL);
         listing_ticks.set_missed_tick_behavior(MissedTickBehavior::Skip);
         let mut thread_ticks = interval(THREAD_POLL_INTERVAL);
@@ -261,13 +261,13 @@ impl ChangePoller {
                     });
                 }
             }
-            // A replaced database: nothing in the old numbering says which
-            // conversations moved, so every one is told to look.
-            Some(_) => {
+            // A replaced database, or this poller's first read, which after a
+            // restart leaves a gap: nothing says which conversations moved, so
+            // every one is told to look.
+            _ => {
                 self.watch.publish_listed(None);
                 *read_through = Some(head.clone());
             }
-            None => *read_through = Some(head.clone()),
         }
         self.watch.listing.send_if_modified(|published| {
             let moved = published.as_ref() != Some(&head);

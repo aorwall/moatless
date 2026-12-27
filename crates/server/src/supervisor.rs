@@ -12,7 +12,7 @@ use std::collections::BTreeSet;
 use std::sync::Arc;
 use std::time::Duration;
 
-use moatless_supervisor::{Completion, Joined, Outcome, classify, drain, watch};
+use moatless_supervisor::{Completion, Joined, Outcome, Policy, classify, drain, watch};
 pub use moatless_supervisor::{ExitCause, SupervisorHealth, TaskExit};
 use tokio::task::{JoinHandle, JoinSet};
 use tokio_util::sync::CancellationToken;
@@ -29,8 +29,8 @@ pub enum Criticality {
     /// cancels every other supervised task and fails `main`.
     Fatal,
     /// The replica can still serve in-flight work, but `/ready` reports
-    /// unavailable until it restarts; `/health` keeps answering, so Kubernetes
-    /// leaves restarting an unready-but-live pod to an operator.
+    /// unavailable until the task has been restarted and has kept running for
+    /// [`STABLE_AFTER`]; `/health` keeps answering.
     ///
     /// Chosen over [`Fatal`](Self::Fatal): failing on a panic would trade one
     /// stopped worker for a crash loop that also takes serving down.
@@ -40,7 +40,7 @@ pub enum Criticality {
     Optional,
 }
 
-impl moatless_supervisor::Policy for Criticality {
+impl Policy for Criticality {
     fn on_early_exit(self, name: &'static str, cause: &ExitCause) -> Outcome {
         match self {
             Self::Fatal => {
@@ -58,7 +58,7 @@ impl moatless_supervisor::Policy for Criticality {
                 }
             }
             Self::Optional => {
-                warn!(task = name, %cause, "Optional task terminated; continuing without it");
+                warn!(task = name, %cause, "Optional task terminated");
                 Outcome {
                     fatal: false,
                     degraded: false,
@@ -67,6 +67,19 @@ impl moatless_supervisor::Policy for Criticality {
         }
     }
 }
+
+/// The delay before a worker's first restart; each further restart doubles it.
+const RESTART_DELAY: Duration = Duration::from_secs(1);
+
+/// The longest wait between two restarts of a worker that keeps failing.
+const MAX_RESTART_DELAY: Duration = Duration::from_mins(5);
+
+/// How long a restarted worker must run before it counts as recovered.
+///
+/// Longer than any [`Criticality::Readiness`] worker waits before its first
+/// pass: with a shorter one, a worker that fails on every pass would report
+/// ready between two failures.
+pub const STABLE_AFTER: Duration = Duration::from_mins(2);
 
 type Supervised = moatless_supervisor::Supervised<Criticality>;
 
@@ -114,6 +127,35 @@ impl Supervisor {
             completion: Completion::RunsUntilShutdown,
             handle,
         });
+    }
+
+    /// Start a worker, and start it again whenever it ends before shutdown,
+    /// waiting longer between restarts for as long as it keeps failing.
+    ///
+    /// `start` is called with a clone of `state` for every run, so anything
+    /// that must survive a restart belongs behind an `Arc` in `state`. Not for
+    /// [`Criticality::Fatal`]: such a task ends the process instead.
+    pub fn supervise_restarting<S: Clone + Send + 'static>(
+        &mut self,
+        name: &'static str,
+        criticality: Criticality,
+        state: S,
+        start: impl Fn(S, CancellationToken) -> JoinHandle<()> + Send + 'static,
+    ) {
+        let cancel = self.cancel.clone();
+        // Started here rather than inside the keeper, so workers start in the
+        // order they are registered.
+        let first = start(state.clone(), cancel.clone());
+        let restart_cancel = cancel.clone();
+        let keeper = tokio::spawn(keep_running(
+            name,
+            criticality,
+            Arc::clone(&self.health),
+            cancel,
+            first,
+            move || start(state.clone(), restart_cancel.clone()),
+        ));
+        self.supervise(name, criticality, keeper);
     }
 
     /// [`Self::supervise`] for a task with a finite job: a clean return is
@@ -178,5 +220,50 @@ impl Supervisor {
             Some(exit) => Err(exit),
             None => Ok(()),
         }
+    }
+}
+
+/// Await `running`, and replace it with `restart` each time it ends, until
+/// `cancel`.
+async fn keep_running(
+    name: &'static str,
+    criticality: Criticality,
+    health: Arc<SupervisorHealth>,
+    cancel: CancellationToken,
+    mut running: JoinHandle<()>,
+    restart: impl Fn() -> JoinHandle<()> + Send,
+) {
+    let mut delay = RESTART_DELAY;
+    loop {
+        let ended = tokio::select! {
+            ended = &mut running => ended,
+            () = tokio::time::sleep(STABLE_AFTER) => {
+                delay = RESTART_DELAY;
+                health.recover(name);
+                (&mut running).await
+            }
+        };
+        let cause = ExitCause::from_join(ended);
+        if cancel.is_cancelled() {
+            if !matches!(cause, ExitCause::EarlyReturn) {
+                warn!(task = name, %cause, "Supervised task ended abnormally during shutdown");
+            }
+            return;
+        }
+
+        if criticality.on_early_exit(name, &cause).degraded {
+            health.record(name);
+        }
+        info!(
+            task = name,
+            delay_secs = delay.as_secs(),
+            "Restarting supervised task"
+        );
+        tokio::select! {
+            () = cancel.cancelled() => return,
+            () = tokio::time::sleep(delay) => {}
+        }
+        delay = (delay * 2).min(MAX_RESTART_DELAY);
+        running = restart();
     }
 }

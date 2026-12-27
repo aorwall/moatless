@@ -7,7 +7,6 @@ use tokio::net::TcpListener;
 use tokio_util::sync::CancellationToken;
 use tracing::{info, warn};
 
-use crate::adapters::events::TaskEventSubscribers;
 use crate::compose::{Ports, compose};
 use crate::event_handler;
 use crate::sandbox;
@@ -116,12 +115,13 @@ pub async fn run() -> Result<(), Box<dyn std::error::Error>> {
         ports.task_reader.clone() as Arc<dyn moatless_ports::task::TaskReader>,
         cancel.clone(),
     );
-    supervisor.supervise(
+    supervisor.supervise_restarting(
         "sse-event-feed",
         // Readiness: without it the live SSE tail silently stops, so this
         // replica must stop receiving traffic.
         Criticality::Readiness,
-        sse_feed,
+        Arc::new(sse_feed),
+        |feed, _| tokio::spawn(async move { feed.run().await }),
     );
     // Assumes the workspace-repository role so a sandbox can reach its own
     // repository prefix directly. `None` when no role is configured.
@@ -190,17 +190,25 @@ pub async fn run() -> Result<(), Box<dyn std::error::Error>> {
     } = sandbox_dependencies;
 
     if let Some(docker_client) = docker_watcher_client {
-        supervisor.supervise(
+        supervisor.supervise_restarting(
             "docker-container-watcher",
             // Readiness: sandbox lifecycle observation stops without it.
             Criticality::Readiness,
-            sandbox::docker::container_watcher::spawn_container_lifecycle_watcher(
+            (
                 docker_client,
                 event_publisher.clone(),
-                cancel.clone(),
                 config.sandbox.max_crash_restart_count,
-                Some(lifecycle.clone()),
+                lifecycle.clone(),
             ),
+            |(client, events, max_restarts, lifecycle), cancel| {
+                sandbox::docker::container_watcher::spawn_container_lifecycle_watcher(
+                    client,
+                    events,
+                    cancel,
+                    max_restarts,
+                    Some(lifecycle),
+                )
+            },
         );
         info!(
             max_crash_restart_count = config.sandbox.max_crash_restart_count,
@@ -212,20 +220,31 @@ pub async fn run() -> Result<(), Box<dyn std::error::Error>> {
     // in K8s mode (reaper_k8s is None under Docker; the container watcher
     // above covers Docker).
     if let Some(k8s) = reaper_k8s.as_ref() {
-        supervisor.supervise(
+        supervisor.supervise_restarting(
             "k8s-pod-watcher",
             // Readiness: sandbox lifecycle observation stops without it.
             Criticality::Readiness,
-            sandbox::k8s::pod_watcher::spawn_pod_lifecycle_watcher(
+            (
                 k8s.clone(),
                 event_publisher.clone(),
-                cancel.clone(),
                 config.sandbox.max_crash_restart_count,
                 config.sandbox.node_archive_enabled,
-                Some(lifecycle.clone()),
+                lifecycle.clone(),
                 storage_fallback.clone(),
                 config.server.worker_identity.clone(),
             ),
+            |(k8s, events, max_restarts, node_archive, lifecycle, fallback, identity), cancel| {
+                sandbox::k8s::pod_watcher::spawn_pod_lifecycle_watcher(
+                    k8s,
+                    events,
+                    cancel,
+                    max_restarts,
+                    node_archive,
+                    Some(lifecycle),
+                    fallback,
+                    identity,
+                )
+            },
         );
         info!(
             max_crash_restart_count = config.sandbox.max_crash_restart_count,
@@ -277,30 +296,30 @@ pub async fn run() -> Result<(), Box<dyn std::error::Error>> {
             crate::secret_refs::SecretRefs::mounted(),
         )),
     ) {
-        supervisor.supervise(
+        supervisor.supervise_restarting(
             "egress-authz-server",
             // Readiness: every zone gateway refuses all traffic without it,
             // which fails closed but stops each zone's Tasks.
             Criticality::Readiness,
-            crate::egress_authz::spawn_egress_authz_server(
-                zones.port,
-                &zones.token,
-                zones.authz,
-                cancel.clone(),
-            ),
+            (zones.port, zones.token, zones.authz),
+            |(port, token, authz), cancel| {
+                crate::egress_authz::spawn_egress_authz_server(port, &token, authz, cancel)
+            },
         );
-        supervisor.supervise(
+        supervisor.supervise_restarting(
             "egress-ingress-refresh",
             // Readiness: a stopped refresh leaves the load balancer's
             // addresses stale, and a new one would then be reachable.
             Criticality::Readiness,
-            crate::egress_authz::spawn_ingress_refresh(zones.ingress, cancel.clone()),
+            zones.ingress,
+            crate::egress_authz::spawn_ingress_refresh,
         );
-        supervisor.supervise(
+        supervisor.supervise_restarting(
             "egress-authz-pod-departures",
             // Optional: without it each check looks its pod up uncached.
             Criticality::Optional,
-            crate::egress_authz::spawn_pod_departures(zones.k8s, zones.pods, cancel.clone()),
+            (zones.k8s, zones.pods),
+            |(k8s, pods), cancel| crate::egress_authz::spawn_pod_departures(k8s, pods, cancel),
         );
     }
 
@@ -427,34 +446,31 @@ pub async fn run() -> Result<(), Box<dyn std::error::Error>> {
         });
     }
     if let Some(activation) = &ports.declared_loops {
-        supervisor.supervise(
+        supervisor.supervise_restarting(
             "declared-loops-refresh",
             // Readiness: without it a replica whose startup resolve failed
             // runs no Loop while the others do.
             Criticality::Readiness,
-            crate::compose::workers::spawn_declared_loops_refresh(
-                activation.clone(),
-                cancel.clone(),
-            ),
+            activation.clone(),
+            crate::compose::workers::spawn_declared_loops_refresh,
         );
     }
-    supervisor.supervise(
+    supervisor.supervise_restarting(
         "workspace-catalog",
         // Optional: a stale catalog still serves every Workspace it held; a
         // repository registered on another replica waits for the next start.
         Criticality::Optional,
-        crate::compose::workers::spawn_workspace_catalog_rebuild(
-            ports.workspace_catalog.clone(),
-            cancel.clone(),
-        ),
+        ports.workspace_catalog.clone(),
+        crate::compose::workers::spawn_workspace_catalog_rebuild,
     );
 
-    supervisor.supervise(
+    supervisor.supervise_restarting(
         "action-sweep",
         // Optional: without it a request nobody answered stays pending on its
         // card past `expiresAfter`; an approval of it is still refused.
         Criticality::Optional,
-        crate::compose::workers::spawn_action_sweep(app_state.actions.clone(), cancel.clone()),
+        app_state.actions.clone(),
+        crate::compose::workers::spawn_action_sweep,
     );
 
     // Background workers
@@ -474,15 +490,20 @@ pub async fn run() -> Result<(), Box<dyn std::error::Error>> {
         );
     }
     let event_subscribers = Arc::new(subscribers);
-    if let Some(handle) =
-        spawn_event_handler(&config, &app_state, event_subscribers, cancel.clone())
-    {
-        supervisor.supervise(
+    if crate::compose::workers::event_handler_enabled(&config) {
+        supervisor.supervise_restarting(
             "event-handler-consumer",
             // Readiness: agent lifecycle events stop being processed, so
             // tasks silently never complete on this replica.
             Criticality::Readiness,
-            handle,
+            (app_state.clone(), event_subscribers),
+            |(state, subscribers), cancel| {
+                tokio::spawn(event_handler::spawn_event_handler(
+                    state,
+                    subscribers,
+                    cancel,
+                ))
+            },
         );
     }
 
@@ -492,7 +513,7 @@ pub async fn run() -> Result<(), Box<dyn std::error::Error>> {
     // what carries the open across. Gated on the T3 module, which owns
     // both halves.
     if let Some(preview_relay) = preview_relay {
-        supervisor.supervise(
+        supervisor.supervise_restarting(
             "preview-tab-relay",
             // Optional: without it a Script's tab still opens for viewers
             // on the replica that ran it, and everyone else reaches the
@@ -500,7 +521,8 @@ pub async fn run() -> Result<(), Box<dyn std::error::Error>> {
             // from the UI. Shedding traffic over it would be the larger
             // outage.
             Criticality::Optional,
-            preview_relay.spawn(cancel.clone()),
+            Arc::new(preview_relay),
+            moatless_t3code::preview_relay::PreviewRelayWorker::spawn,
         );
     }
 
@@ -508,37 +530,40 @@ pub async fn run() -> Result<(), Box<dyn std::error::Error>> {
     // same split: a Script run over HTTP starts its session on whichever
     // replica the balancer picked.
     if let Some(terminal_relay) = terminal_relay {
-        supervisor.supervise(
+        supervisor.supervise_restarting(
             "terminal-session-relay",
             // Optional: without it the session still runs and still lists
             // for viewers on the replica that started it. Everyone else
             // does not list it at all until a client of theirs opens the
             // terminal, which is where this stood before the relay.
             Criticality::Optional,
-            terminal_relay.spawn(cancel.clone()),
+            Arc::new(terminal_relay),
+            moatless_t3code::terminal_relay::TerminalRelayWorker::spawn,
         );
     }
 
     // The change counters every T3 subscription on this replica waits on.
     if let Some(change_poller) = change_poller {
-        supervisor.supervise(
+        supervisor.supervise_restarting(
             "t3-change-poller",
             // Readiness: without it every open sidebar and conversation on
             // this replica stops updating while still reporting itself
             // live, and a restart reconnects them to a replica that serves.
             Criticality::Readiness,
-            change_poller.spawn(cancel.clone()),
+            Arc::new(change_poller),
+            moatless_t3code::change_watch::ChangePoller::spawn,
         );
     }
 
     // The record heads every Artifact page socket on this replica waits on.
-    supervisor.supervise(
+    supervisor.supervise_restarting(
         "record-collection-watch",
         // Optional: without it a socket still rereads the change log on its
         // 15 s access recheck, so a page updates late rather than never.
         // Shedding traffic over it would be the larger outage.
         Criticality::Optional,
-        app_state.records.spawn_watch(cancel.clone()),
+        app_state.records.clone(),
+        |records, cancel| records.spawn_watch(cancel),
     );
 
     // The Task listing feed's retention. `task_listing_changes` is written
@@ -546,61 +571,59 @@ pub async fn run() -> Result<(), Box<dyn std::error::Error>> {
     // enabled, so this is not gated on it. What it deletes is what
     // `task_listing::resume` already refuses to replay from, so falling
     // behind costs disk and nothing else.
-    supervisor.supervise(
+    supervisor.supervise_restarting(
         "listing-change-pruner",
         // Optional: a stalled pruner grows one table and changes no answer
         // any client receives — `resume` refuses the same cursors either
         // way. Shedding traffic over it would be the larger outage.
         Criticality::Optional,
-        task_listing::spawn_change_pruner(app_state.db.clone(), cancel.clone()),
+        app_state.db.clone(),
+        task_listing::spawn_change_pruner,
     );
 
     // The same job for the conversation feed, and Optional for the same
     // reason — `moatless_core::change_feed::conversation::resume` refuses the cursors this
     // reclaims, whether or not it has run.
-    supervisor.supervise(
+    supervisor.supervise_restarting(
         "conversation-change-pruner",
         Criticality::Optional,
-        moatless_tasks::activities::spawn_change_pruner(app_state.db.clone(), cancel.clone()),
+        app_state.db.clone(),
+        moatless_tasks::activities::spawn_change_pruner,
     );
 
     // The same job for the event feed, Optional for the same reason: it
     // skips anything the dispatcher has not cleared, so falling behind
     // costs disk and never an event.
-    supervisor.supervise(
+    supervisor.supervise_restarting(
         "task-event-pruner",
         Criticality::Optional,
-        event_handler::spawn_change_pruner(app_state.db.clone(), cancel.clone()),
+        app_state.db.clone(),
+        event_handler::spawn_change_pruner,
     );
 
     // Optional: stalled gauges hold the `LoopTaskFailing` alert at its last
     // state, which is worse than nothing only for the alert itself.
-    supervisor.supervise(
+    supervisor.supervise_restarting(
         "loop-failure-gauges",
         Criticality::Optional,
-        crate::loop_failures::spawn_gauges(
-            app_state.loop_failures.clone(),
-            app_state.loops.clone(),
-            cancel.clone(),
-        ),
+        (app_state.loop_failures.clone(), app_state.loops.clone()),
+        |(failures, loops), cancel| crate::loop_failures::spawn_gauges(failures, loops, cancel),
     );
 
     // Optional for the same reason as task retention below.
-    supervisor.supervise(
+    supervisor.supervise_restarting(
         "memory-sweep",
         Criticality::Optional,
-        moatless_tasks::memory::sweep::spawn_memory_sweep(
-            app_state.memories.clone(),
-            cancel.clone(),
-        ),
+        app_state.memories.clone(),
+        moatless_tasks::memory::sweep::spawn_memory_sweep,
     );
 
     // Optional: a stalled sweep keeps closed tasks longer and changes no answer.
     if app_state.config.sandbox.task_retention_days > 0 {
-        supervisor.supervise(
+        supervisor.supervise_restarting(
             "task-retention",
             Criticality::Optional,
-            moatless_tasks::task::retention::spawn_task_retention(
+            (
                 app_state.db.clone(),
                 moatless_tasks::task::retention::TaskRemoval {
                     sandbox: app_state.sandbox.clone(),
@@ -609,8 +632,15 @@ pub async fn run() -> Result<(), Box<dyn std::error::Error>> {
                     artifacts: app_state.artifacts.clone(),
                 },
                 app_state.config.sandbox.task_retention_days,
-                cancel.clone(),
             ),
+            |(db, removal, retention_days), cancel| {
+                moatless_tasks::task::retention::spawn_task_retention(
+                    db,
+                    removal,
+                    retention_days,
+                    cancel,
+                )
+            },
         );
     }
 
@@ -620,7 +650,7 @@ pub async fn run() -> Result<(), Box<dyn std::error::Error>> {
     // registered per Adapter — an empty registry simply means this build
     // claims no kinds.
     let adapter_delivery_handlers = Arc::new(adapter_installations.delivery_handlers(&app_state));
-    supervisor.supervise(
+    supervisor.supervise_restarting(
         "adapter-delivery-worker",
         // Readiness, not liveness: losing this worker only delays
         // durable webhooks (any replica can claim them), so shedding
@@ -628,23 +658,27 @@ pub async fn run() -> Result<(), Box<dyn std::error::Error>> {
         // API down too. Liveness deliberately excludes it, so a stall
         // doesn't restart the pod; metrics keep the backlog visible.
         Criticality::Readiness,
-        app_state
-            .adapter_delivery_worker
-            .spawn(adapter_delivery_handlers, cancel.clone()),
+        (
+            app_state.adapter_delivery_worker.clone(),
+            adapter_delivery_handlers,
+        ),
+        |(worker, handlers), cancel| worker.spawn(handlers, cancel),
     );
 
     // The other half of that seam: an inbound event whose Loop buffers is
     // committed to `inbound_message_buffer` and its delivery reports
     // success, so nothing reaches the task until this flusher runs.
-    supervisor.supervise(
+    supervisor.supervise_restarting(
         "inbound-buffer-flusher",
         // Readiness, for the same reason as the delivery worker: the rows
         // are durable and any replica can claim them, so losing this
         // flusher delays combined messages rather than dropping them.
         Criticality::Readiness,
-        app_state
-            .message_buffer_worker
-            .spawn(app_state.routing.clone(), cancel.clone()),
+        (
+            app_state.message_buffer_worker.clone(),
+            app_state.routing.clone(),
+        ),
+        |(worker, routing), cancel| worker.spawn(routing, cancel),
     );
 
     // Build cron leader guard before reaper_k8s is moved
@@ -679,38 +713,31 @@ pub async fn run() -> Result<(), Box<dyn std::error::Error>> {
             config: sandbox::lifecycle::ReconcilerConfig::default(),
         },
     );
-    supervisor.supervise(
+    supervisor.supervise_restarting(
         "sandbox-reconciler",
         // Readiness: durable desired-state synchronization stops, so
         // Sandbox intent and the real fleet drift apart unnoticed.
         Criticality::Readiness,
-        sandbox::lifecycle::reconciler::spawn(reconciler, reconciler_leader, cancel.clone()),
+        (Arc::new(reconciler), reconciler_leader),
+        |(reconciler, leader), cancel| {
+            sandbox::lifecycle::reconciler::spawn(reconciler, leader, cancel)
+        },
     );
 
     if let Some(k8s) = reaper_k8s {
-        if let Some(handle) = spawn_task_reaper(
-            &app_state,
-            sandbox_connector.clone(),
-            k8s.clone(),
-            cancel.clone(),
-        ) {
-            supervisor.supervise(
+        if let Some(reaper) =
+            crate::compose::workers::task_reaper(&app_state, sandbox_connector.clone(), k8s.clone())
+        {
+            supervisor.supervise_restarting(
                 "task-reaper",
                 // Readiness: required cleanup — idle sandboxes and inactive
                 // tasks accumulate for as long as it is gone.
                 Criticality::Readiness,
-                handle,
+                Arc::new(reaper),
+                super::reaper::TaskReaper::spawn,
             );
         }
-        if let Some(handle) = spawn_codex_refresher(&app_state, k8s, cancel.clone()) {
-            supervisor.supervise(
-                "codex-refresher",
-                // Readiness: durable credential synchronization — agents
-                // start failing once tokens expire unrefreshed.
-                Criticality::Readiness,
-                handle,
-            );
-        }
+        supervise_codex_refresher(&mut supervisor, &app_state, &k8s);
     } else {
         info!("Task reaper disabled (Docker mode — K8s leader election not available)");
     }
@@ -718,44 +745,56 @@ pub async fn run() -> Result<(), Box<dyn std::error::Error>> {
     // Schedule runner and long-polling adapters (when configured).
     if app_state.adapters.is_some() {
         if config.sandbox.cron_scheduler_enabled {
-            supervisor.supervise(
+            supervisor.supervise_restarting(
                 "cron-scheduler",
                 // Readiness: durable scheduled jobs stop firing entirely.
                 Criticality::Readiness,
-                crate::compose::workers::schedule_runner(&ports, &app_state)
-                    .spawn(cron_leader, cancel.clone()),
+                (
+                    Arc::new(crate::compose::workers::schedule_runner(&ports, &app_state)),
+                    cron_leader,
+                ),
+                |(runner, leader), cancel| runner.spawn(leader, cancel),
             );
-            supervisor.supervise(
+            supervisor.supervise_restarting(
                 "default-branch-loop-sync",
                 // Optional: a merged `LOOP.md` waits for `sync-config`
                 // instead, and every synced Loop keeps firing. Gated with
                 // the scheduler so a shadow backend sharing the database
                 // never writes its Loops.
                 Criticality::Optional,
-                crate::repository_sync::watch::DefaultBranchWatch::new(
-                    app_state.repositories.clone(),
-                    app_state.connection_routing.clone(),
-                    app_state.loop_sync.clone(),
-                    app_state.git_sync.clone(),
-                )
-                .spawn(
+                (
+                    Arc::new(crate::repository_sync::watch::DefaultBranchWatch::new(
+                        app_state.repositories.clone(),
+                        app_state.connection_routing.clone(),
+                        app_state.loop_sync.clone(),
+                        app_state.git_sync.clone(),
+                    )),
                     loop_sync_leader,
-                    crate::repository_sync::watch::DEFAULT_BRANCH_POLL_INTERVAL,
-                    cancel.clone(),
                 ),
+                |(watch, leader), cancel| {
+                    watch.spawn(
+                        leader,
+                        crate::repository_sync::watch::DEFAULT_BRANCH_POLL_INTERVAL,
+                        cancel,
+                    )
+                },
             );
             if let Some(installations) = &app_state.adapter_installations {
-                supervisor.supervise(
+                supervisor.supervise_restarting(
                     "pull-request-reconcile",
                     // Optional: webhooks still deliver; only an event a
                     // provider dropped goes unheard. Gated with the
                     // scheduler, as above.
                     Criticality::Optional,
-                    crate::compose::workers::spawn_pull_request_reconcile(
-                        installations.pull_request_reconciler(&app_state),
+                    (
+                        Arc::new(installations.pull_request_reconciler(&app_state)),
                         pull_request_reconcile_leader,
-                        cancel.clone(),
                     ),
+                    |(reconciler, leader), cancel| {
+                        crate::compose::workers::spawn_pull_request_reconcile(
+                            reconciler, leader, cancel,
+                        )
+                    },
                 );
             }
             if let Some(org_sync) = moatless_workspaces::compose::org_sync(
@@ -765,18 +804,20 @@ pub async fn run() -> Result<(), Box<dyn std::error::Error>> {
                 app_state.source_control.clone(),
                 &config.workspace_sync,
             ) {
-                supervisor.supervise(
+                supervisor.supervise_restarting(
                     "github-org-sync",
                     // Optional: a new organization repository waits for an
                     // explicit registration, and every registered one keeps
                     // working. Gated with the scheduler, as above.
                     Criticality::Optional,
-                    crate::repository_sync::org_watch::spawn(
-                        org_sync,
+                    (
+                        Arc::new(org_sync),
                         app_state.connection_routing.clone(),
                         org_sync_leader,
-                        cancel.clone(),
                     ),
+                    |(sync, connections, leader), cancel| {
+                        crate::repository_sync::org_watch::spawn(sync, connections, leader, cancel)
+                    },
                 );
             }
         } else {
@@ -913,75 +954,42 @@ async fn shutdown_otel_provider(provider: opentelemetry_sdk::trace::SdkTracerPro
 // Small private helpers (kept in main to avoid over-abstracting)
 // =========================================================================
 
-/// Spawn the fleet's event dispatcher, unless this process is a shadow.
-///
-/// `None` means nothing started, so there is nothing for the supervisor to own.
-fn spawn_event_handler(
-    config: &Config,
+/// Supervise the background Codex token refresher if enabled. Leader-elected via
+/// a dedicated K8s Lease (`moatless-codex-refresher`).
+fn supervise_codex_refresher(
+    supervisor: &mut Supervisor,
     app_state: &AppState,
-    subscribers: Arc<TaskEventSubscribers>,
-    cancel: CancellationToken,
-) -> Option<tokio::task::JoinHandle<()>> {
-    if !crate::compose::workers::event_handler_enabled(config) {
-        return None;
-    }
-    let state = app_state.clone();
-    let handle = tokio::spawn(event_handler::spawn_event_handler(
-        state,
-        subscribers,
-        cancel,
-    ));
-    info!("Event dispatcher spawned");
-    Some(handle)
-}
-
-/// Spawn the unified task reaper (idle-sandbox stop, auto-settle and auto-close) if
-/// enabled. `None` when the reaper is switched off.
-fn spawn_task_reaper(
-    app_state: &AppState,
-    connector: Arc<dyn sandbox_proto::client::SandboxConnector>,
-    k8s: sandbox::k8s::client::K8sClient,
-    cancel: CancellationToken,
-) -> Option<tokio::task::JoinHandle<()>> {
-    let handle = crate::compose::workers::task_reaper(app_state, connector, k8s)?.spawn(cancel);
-    info!(
-        idle_timeout_minutes = app_state.config.sandbox.idle_timeout_minutes,
-        check_interval_secs = app_state.config.sandbox.idle_check_interval_secs,
-        settle_after_hours = app_state.config.sandbox.settle_after_hours,
-        close_after_settled_days = app_state.config.sandbox.close_after_settled_days,
-        "Task reaper spawned"
-    );
-    Some(handle)
-}
-
-/// Spawn the background Codex token refresher if enabled. Leader-elected via a
-/// dedicated K8s Lease (`moatless-codex-refresher`). `None` when disabled.
-fn spawn_codex_refresher(
-    app_state: &AppState,
-    k8s: sandbox::k8s::client::K8sClient,
-    cancel: CancellationToken,
-) -> Option<tokio::task::JoinHandle<()>> {
+    k8s: &sandbox::k8s::client::K8sClient,
+) {
     let interval_secs = app_state.config.sandbox.codex_refresher_interval_secs;
     if interval_secs == 0 {
         info!("Codex refresher disabled (CODEX_REFRESHER_INTERVAL_SECS=0)");
-        return None;
+        return;
     }
     let interval = std::time::Duration::from_secs(interval_secs);
     let lease_duration_secs: i32 = (interval.as_secs() * 2).try_into().unwrap_or(i32::MAX);
     let leader_guard = crate::compose::workers::leader(
-        &k8s,
+        k8s,
         &app_state.config,
         "moatless-codex-refresher",
         lease_duration_secs,
     );
-    let handle = moatless_tasks::credential_sync::refresher::spawn_codex_refresher(
-        app_state.harness_credentials.clone(),
-        Arc::clone(&app_state.credential_sync),
-        leader_guard,
-        app_state.config.server.worker_identity.clone(),
-        interval,
-        cancel,
+    supervisor.supervise_restarting(
+        "codex-refresher",
+        // Readiness: durable credential synchronization — agents
+        // start failing once tokens expire unrefreshed.
+        Criticality::Readiness,
+        (
+            app_state.harness_credentials.clone(),
+            Arc::clone(&app_state.credential_sync),
+            leader_guard,
+            app_state.config.server.worker_identity.clone(),
+        ),
+        move |(scopes, sync, leader, identity), cancel| {
+            moatless_tasks::credential_sync::refresher::spawn_codex_refresher(
+                scopes, sync, leader, identity, interval, cancel,
+            )
+        },
     );
     info!(interval_secs, "Codex refresher spawned");
-    Some(handle)
 }

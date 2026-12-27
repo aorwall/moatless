@@ -15,8 +15,7 @@ pub struct Outcome {
 ///
 /// Each process declares its own criticality enum and implements this trait
 /// once per variant, so the logging text stays local to the process while
-/// [`classify`](crate::classify) stays policy-agnostic and is the ledger's
-/// only writer.
+/// [`classify`](crate::classify) stays policy-agnostic.
 pub trait Policy: Copy + std::fmt::Debug + Send + 'static {
     fn on_early_exit(self, name: &'static str, cause: &ExitCause) -> Outcome;
 }

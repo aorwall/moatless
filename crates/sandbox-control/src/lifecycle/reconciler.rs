@@ -797,7 +797,7 @@ struct SpentBudget {
 
 /// Run reconciliation on elected ticks until the host cancels it.
 pub fn spawn(
-    reconciler: Reconciler,
+    reconciler: Arc<Reconciler>,
     leader: Option<Arc<dyn moatless_core::leader::LeaderGuard>>,
     cancel: tokio_util::sync::CancellationToken,
 ) -> tokio::task::JoinHandle<()> {

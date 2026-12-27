@@ -27,6 +27,7 @@ const SWEEP_INTERVAL: Duration = Duration::from_hours(1);
 const SWEEP_LIMIT: i64 = 100;
 
 /// What [`delete_task`] needs, which the HTTP delete handler also holds.
+#[derive(Clone)]
 pub struct TaskRemoval {
     pub sandbox: Arc<dyn SandboxLifecycle>,
     pub bindings: Arc<dyn TaskBindings>,

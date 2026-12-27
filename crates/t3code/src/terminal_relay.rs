@@ -8,6 +8,7 @@
 //! Built on `preview_relay`'s pattern, which documents the poll, the prune and
 //! the head-read the two halves below share.
 
+use std::sync::Arc;
 use std::time::Duration;
 
 use moatless_core::change_feed::terminal as feed;
@@ -103,7 +104,7 @@ impl TerminalRelayWorker {
     /// Reads from the head onwards rather than from 0. Nothing retained
     /// predates this process, so a replay would only raise drawers for Scripts
     /// that have already exited.
-    pub fn spawn(self, cancel: CancellationToken) -> JoinHandle<()> {
+    pub fn spawn(self: Arc<Self>, cancel: CancellationToken) -> JoinHandle<()> {
         tokio::spawn(async move {
             let Some(pool) = self.hub.relay().pool.clone() else {
                 info!(

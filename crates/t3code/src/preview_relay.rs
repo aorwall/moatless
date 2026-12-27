@@ -5,6 +5,7 @@
 //! socketed to a different replica. [`PreviewRelay::announce`] records the open
 //! on the durable feed and [`PreviewRelayWorker`] applies everyone else's.
 
+use std::sync::Arc;
 use std::time::Duration;
 
 use moatless_core::change_feed::preview as feed;
@@ -95,7 +96,7 @@ impl PreviewRelayWorker {
     /// The cursor starts at the feed's head, deliberately: this replica holds
     /// no subscriber older than itself, and replaying the window would raise
     /// tabs for Scripts that have since stopped.
-    pub fn spawn(self, cancel: CancellationToken) -> JoinHandle<()> {
+    pub fn spawn(self: Arc<Self>, cancel: CancellationToken) -> JoinHandle<()> {
         tokio::spawn(async move {
             let Some(pool) = self.preview.relay.pool.clone() else {
                 info!("The preview tab relay has no database handle; tabs stay in this process");

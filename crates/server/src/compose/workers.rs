@@ -70,6 +70,13 @@ pub(crate) fn task_reaper(
         k8s,
         app_state.loop_failures.clone(),
     );
+    info!(
+        idle_timeout_minutes = app_state.config.sandbox.idle_timeout_minutes,
+        check_interval_secs = app_state.config.sandbox.idle_check_interval_secs,
+        settle_after_hours = app_state.config.sandbox.settle_after_hours,
+        close_after_settled_days = app_state.config.sandbox.close_after_settled_days,
+        "Task reaper configured"
+    );
     Some(reaper)
 }
 
@@ -91,7 +98,7 @@ pub(crate) fn schedule_runner(
 ///
 /// [`RECONCILE_INTERVAL`]: moatless_adapter_pull_request::reconcile::RECONCILE_INTERVAL
 pub(crate) fn spawn_pull_request_reconcile(
-    reconciler: moatless_adapter_pull_request::reconcile::PullRequestReconciler,
+    reconciler: Arc<moatless_adapter_pull_request::reconcile::PullRequestReconciler>,
     leader: Option<Arc<dyn LeaderGuard>>,
     cancel: tokio_util::sync::CancellationToken,
 ) -> tokio::task::JoinHandle<()> {

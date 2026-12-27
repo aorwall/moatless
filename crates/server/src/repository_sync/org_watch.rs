@@ -43,7 +43,7 @@ struct Synced {
 /// [`due`] decides. A `None` leader syncs on every replica, for a
 /// single-replica Docker deployment.
 pub fn spawn(
-    sync: OrgSync,
+    sync: Arc<OrgSync>,
     connections: Arc<ConnectionRouting>,
     leader: Option<Arc<dyn LeaderGuard>>,
     cancel: CancellationToken,

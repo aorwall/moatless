@@ -101,7 +101,7 @@ async fn reads_with(subscribers: usize) -> Arc<Database> {
     db.listing_position.store(7, Ordering::SeqCst);
     let changes = ChangeWatch::new();
     let cancel = CancellationToken::new();
-    let poller = ChangePoller::new(changes.clone(), db.dao()).spawn(cancel.clone());
+    let poller = Arc::new(ChangePoller::new(changes.clone(), db.dao())).spawn(cancel.clone());
 
     let (frames, _pushed) = crate::rpc::outbound::channel(1024);
     let mut streams = StreamSet::new(frames);
@@ -228,6 +228,24 @@ async fn a_replaced_database_wakes_every_watched_conversation() {
     assert_eq!(read_through.expect("read").identity, identity());
 }
 
+/// A restarted poller cannot say what moved while it was gone.
+#[tokio::test]
+async fn a_restarted_poller_wakes_every_watched_conversation() {
+    let db = Arc::new(Database::default());
+    let changes = ChangeWatch::new();
+    let poller = ChangePoller::new(changes.clone(), db.dao());
+    let signals = changes.thread("unnamed");
+    pass(&poller, &mut None).await;
+    let before = signals.borrow().expect("read on the first pass");
+
+    pass(&poller, &mut None).await;
+
+    assert_eq!(
+        signals.borrow().expect("still read").listed,
+        before.listed + 1
+    );
+}
+
 #[tokio::test]
 async fn the_link_change_count_is_read_only_while_someone_listens() {
     let mut dao = MockConversationDao::new();
@@ -268,7 +286,7 @@ async fn a_shell_behind_by_more_than_one_batch_reads_the_rest_without_another_mo
     db.listing_position.store(7, Ordering::SeqCst);
     let changes = ChangeWatch::new();
     let cancel = CancellationToken::new();
-    let poller = ChangePoller::new(changes.clone(), db.dao()).spawn(cancel.clone());
+    let poller = Arc::new(ChangePoller::new(changes.clone(), db.dao())).spawn(cancel.clone());
     let (frames, _pushed) = crate::rpc::outbound::channel(16);
     let mut streams = StreamSet::new(frames);
     let feed = ShellFeed::resuming_from(identity(), 7);

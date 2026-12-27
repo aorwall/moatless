@@ -87,7 +87,7 @@ impl DefaultBranchWatch {
     /// Spawn the poll loop. A `None` leader syncs on every replica, for a
     /// single-replica Docker deployment.
     pub fn spawn(
-        self,
+        self: Arc<Self>,
         leader: Option<Arc<dyn LeaderGuard>>,
         interval: Duration,
         cancel: CancellationToken,

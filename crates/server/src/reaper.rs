@@ -208,7 +208,7 @@ impl TaskReaper {
     /// Loops: try to acquire leadership via `LeaderGuard`, run a reap cycle if
     /// leader, then sleep `config.sandbox.idle_check_interval_secs` before
     /// repeating.
-    pub fn spawn(self, cancel: CancellationToken) -> JoinHandle<()> {
+    pub fn spawn(self: Arc<Self>, cancel: CancellationToken) -> JoinHandle<()> {
         metrics::describe_counter!(
             "task_turns_reconciled_total",
             "Open task turns the reaper closed after a lost terminal event, by pass (orphaned | superseded)"

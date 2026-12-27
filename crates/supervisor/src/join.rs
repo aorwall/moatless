@@ -52,11 +52,7 @@ pub fn classify<C: Policy>(
     };
     outstanding.remove(name);
 
-    let cause = match result {
-        Ok(()) => ExitCause::EarlyReturn,
-        Err(join_error) if join_error.is_panic() => ExitCause::Panic(panic_message(join_error)),
-        Err(_) => ExitCause::Aborted,
-    };
+    let cause = ExitCause::from_join(result);
 
     if shutting_down {
         match cause {
@@ -109,17 +105,6 @@ pub async fn drain<C: Policy>(
         );
     } else {
         info!("All supervised tasks joined");
-    }
-}
-
-fn panic_message(join_error: JoinError) -> String {
-    let payload = join_error.into_panic();
-    if let Some(message) = payload.downcast_ref::<&'static str>() {
-        (*message).to_string()
-    } else if let Some(message) = payload.downcast_ref::<String>() {
-        message.clone()
-    } else {
-        "unknown panic payload".to_string()
     }
 }
 

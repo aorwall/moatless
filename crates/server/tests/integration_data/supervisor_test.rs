@@ -7,7 +7,7 @@
 //! verification cases is proved once at the level it actually matters.
 
 use std::io::Write;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, Once, PoisonError};
 use std::time::{Duration, Instant};
 
@@ -21,7 +21,7 @@ use tower::ServiceExt;
 use tracing_subscriber::fmt::MakeWriter;
 
 use moatless_backend::startup::{ReadinessPools, readiness_router};
-use moatless_backend::supervisor::{Criticality, ExitCause, Supervisor};
+use moatless_backend::supervisor::{Criticality, ExitCause, STABLE_AFTER, Supervisor};
 
 // =========================================================================
 // Harness
@@ -305,6 +305,143 @@ async fn a_required_worker_exit_flips_readiness_without_killing_the_process() {
         .expect("not fatal");
 }
 
+/// Start a worker that panics on its first `failures` runs and then works, and
+/// return how many times it was started.
+fn supervise_flaky(
+    supervisor: &mut Supervisor,
+    name: &'static str,
+    criticality: Criticality,
+    failures: usize,
+) -> Arc<AtomicUsize> {
+    let starts = Arc::new(AtomicUsize::new(0));
+    supervisor.supervise_restarting(
+        name,
+        criticality,
+        Arc::clone(&starts),
+        move |starts, cancel| {
+            tokio::spawn(async move {
+                let earlier = starts.fetch_add(1, Ordering::SeqCst);
+                assert!(earlier >= failures, "synthetic worker panic");
+                cancel.cancelled().await;
+            })
+        },
+    );
+    starts
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_panicked_worker_is_started_again_and_readiness_returns() {
+    let cancel = CancellationToken::new();
+    let mut supervisor = Supervisor::new(cancel.clone());
+    let health = supervisor.health();
+    let starts = supervise_flaky(&mut supervisor, "panics-once", Criticality::Readiness, 1);
+    let running = tokio::spawn(supervisor.run(Duration::from_secs(5)));
+
+    tokio::time::sleep(Duration::from_secs(10)).await;
+    assert_eq!(starts.load(Ordering::SeqCst), 2, "started again");
+    let (status, body) = ready_response(Arc::clone(&health)).await;
+    assert_eq!(
+        status,
+        StatusCode::SERVICE_UNAVAILABLE,
+        "a restart alone is not a recovery"
+    );
+    assert_eq!(body["tasks"], serde_json::json!(["panics-once"]));
+
+    tokio::time::sleep(STABLE_AFTER).await;
+    let (status, _) = ready_response(health).await;
+    assert_eq!(status, StatusCode::OK, "it has kept running");
+
+    cancel.cancel();
+    running
+        .await
+        .expect("supervisor joined")
+        .expect("not fatal");
+    assert_eq!(starts.load(Ordering::SeqCst), 2, "one restart was enough");
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_worker_that_keeps_failing_stays_not_ready_and_restarts_ever_more_slowly() {
+    let cancel = CancellationToken::new();
+    let mut supervisor = Supervisor::new(cancel.clone());
+    let health = supervisor.health();
+    let starts = supervise_flaky(
+        &mut supervisor,
+        "always-panics",
+        Criticality::Readiness,
+        usize::MAX,
+    );
+    let running = tokio::spawn(supervisor.run(Duration::from_secs(5)));
+
+    // Restarts after 1, 2, 4, 8, 16 and 32 seconds: 63 in all.
+    tokio::time::sleep(Duration::from_secs(64)).await;
+    assert_eq!(starts.load(Ordering::SeqCst), 7);
+
+    let mut previous = 7;
+    for _ in 0..12 {
+        tokio::time::sleep(Duration::from_mins(5)).await;
+        assert_eq!(health.failed_tasks(), vec!["always-panics"]);
+        let now = starts.load(Ordering::SeqCst);
+        assert!(now > previous, "a worker is never given up on");
+        previous = now;
+    }
+    assert!(!running.is_finished(), "a worker never ends the process");
+
+    cancel.cancel();
+    running
+        .await
+        .expect("supervisor joined")
+        .expect("not fatal");
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_optional_worker_is_started_again_without_touching_readiness() {
+    let cancel = CancellationToken::new();
+    let mut supervisor = Supervisor::new(cancel.clone());
+    let health = supervisor.health();
+    let starts = supervise_flaky(
+        &mut supervisor,
+        "optional-panics-once",
+        Criticality::Optional,
+        1,
+    );
+    let running = tokio::spawn(supervisor.run(Duration::from_secs(5)));
+
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    assert!(health.failed_tasks().is_empty());
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    assert_eq!(starts.load(Ordering::SeqCst), 2);
+
+    cancel.cancel();
+    running
+        .await
+        .expect("supervisor joined")
+        .expect("not fatal");
+}
+
+#[tokio::test(start_paused = true)]
+async fn shutdown_ends_the_wait_for_a_restart_and_starts_nothing() {
+    let cancel = CancellationToken::new();
+    let mut supervisor = Supervisor::new(cancel.clone());
+    let starts = supervise_flaky(
+        &mut supervisor,
+        "fails-before-shutdown",
+        Criticality::Readiness,
+        usize::MAX,
+    );
+    let running = tokio::spawn(supervisor.run(Duration::from_secs(5)));
+    tokio::time::sleep(Duration::from_secs(40)).await;
+    let before = starts.load(Ordering::SeqCst);
+
+    cancel.cancel();
+    running
+        .await
+        .expect("supervisor joined")
+        .expect("not fatal");
+    tokio::time::sleep(Duration::from_mins(10)).await;
+
+    assert_eq!(starts.load(Ordering::SeqCst), before);
+}
+
 #[tokio::test]
 async fn a_database_pool_that_cannot_serve_queries_flips_readiness() {
     let cancel = CancellationToken::new();
@@ -337,7 +474,7 @@ async fn a_slow_probe_connect_is_not_cancelled_by_the_readiness_budget() {
         .await
         .expect("bind stalling database");
     let port = listener.local_addr().expect("listener address").port();
-    let accepted = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let accepted = Arc::new(AtomicUsize::new(0));
     let counter = Arc::clone(&accepted);
     tokio::spawn(async move {
         let mut held = Vec::new();

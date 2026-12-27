@@ -229,7 +229,8 @@ pub fn spawn_metrics_server(port: u16, cancel: CancellationToken) -> JoinHandle<
 // SSE
 // =========================================================================
 
-/// Create the SSE broadcast sender and spawn this pod's change-feed poller.
+/// Create the SSE broadcast sender and this pod's change-feed poller, which the
+/// caller runs.
 ///
 /// The feed carries only the live tail; historical replay is served separately
 /// from `task_events`.
@@ -238,11 +239,10 @@ pub fn init_sse(
     pool: DbPool,
     tasks: Arc<dyn TaskReader>,
     cancel: CancellationToken,
-) -> (SseState, JoinHandle<()>) {
+) -> (SseState, EventFeed) {
     let (tx, _) = broadcast::channel::<String>(config.sse.broadcast_capacity);
 
-    let feed_handle = tokio::spawn(EventFeed::new(pool, tx.clone(), cancel.clone()).run());
-    info!("SSE event feed spawned");
+    let feed = EventFeed::new(pool, tx.clone(), cancel.clone());
 
     (
         SseState {
@@ -250,7 +250,7 @@ pub fn init_sse(
             cancel,
             tasks,
         },
-        feed_handle,
+        feed,
     )
 }
 

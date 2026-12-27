@@ -38,7 +38,7 @@ impl ScheduleRunner {
     /// The join handle is returned for the root supervisor to own — durable
     /// scheduled work stops firing if this loop ends.
     pub fn spawn(
-        self,
+        self: Arc<Self>,
         leader: Option<Arc<dyn LeaderGuard>>,
         cancel: CancellationToken,
     ) -> JoinHandle<()> {

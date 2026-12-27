@@ -1,5 +1,7 @@
 use std::fmt;
 
+use tokio::task::JoinError;
+
 /// Whether a supervised task is expected to return on its own before shutdown.
 ///
 /// Split from the process's own criticality because the two are orthogonal:
@@ -26,6 +28,28 @@ pub enum ExitCause {
     Panic(String),
     /// The runtime aborted the task.
     Aborted,
+}
+
+impl ExitCause {
+    /// Read the cause from what awaiting the task's `JoinHandle` gave.
+    pub fn from_join(result: Result<(), JoinError>) -> Self {
+        match result {
+            Ok(()) => Self::EarlyReturn,
+            Err(error) if error.is_panic() => Self::Panic(panic_message(error)),
+            Err(_) => Self::Aborted,
+        }
+    }
+}
+
+fn panic_message(join_error: JoinError) -> String {
+    let payload = join_error.into_panic();
+    if let Some(message) = payload.downcast_ref::<&'static str>() {
+        (*message).to_string()
+    } else if let Some(message) = payload.downcast_ref::<String>() {
+        message.clone()
+    } else {
+        "unknown panic payload".to_string()
+    }
 }
 
 impl fmt::Display for ExitCause {

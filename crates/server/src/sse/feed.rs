@@ -4,6 +4,8 @@
 //! pod must see every event — a shared cursor would hand each event to one pod
 //! and starve the clients connected to the others.
 
+use std::sync::{Mutex, PoisonError};
+
 use moatless_core::change_feed::events as feed;
 use sqlx::PgPool;
 use tokio::sync::broadcast;
@@ -28,22 +30,34 @@ pub struct EventFeed {
     pool: PgPool,
     tx: broadcast::Sender<String>,
     cancel: CancellationToken,
+    /// The last position sent, so a restarted run sends what it missed.
+    cursor: Mutex<Option<i64>>,
 }
 
 impl EventFeed {
     pub fn new(pool: PgPool, tx: broadcast::Sender<String>, cancel: CancellationToken) -> Self {
-        Self { pool, tx, cancel }
+        Self {
+            pool,
+            tx,
+            cancel,
+            cursor: Mutex::new(None),
+        }
     }
 
     /// Poll the feed until cancelled.
     ///
-    /// Starts at the head rather than 0: SSE is the live tail, and history is
-    /// served from `task_events` by its own endpoint.
-    pub async fn run(self) {
-        let mut cursor = match self.start_position().await {
+    /// The first run starts at the head rather than 0: SSE is the live tail,
+    /// and history is served from `task_events` by its own endpoint.
+    pub async fn run(&self) {
+        let resumed = *self.cursor();
+        let mut cursor = match resumed {
             Some(position) => position,
-            None => return,
+            None => match self.start_position().await {
+                Some(position) => position,
+                None => return,
+            },
         };
+        *self.cursor() = Some(cursor);
         info!(cursor, "SSE event feed started");
 
         loop {
@@ -64,6 +78,7 @@ impl EventFeed {
             let full = batch.len() as i64 == BATCH;
             for change in batch {
                 cursor = change.position;
+                *self.cursor() = Some(cursor);
                 // A send fails only when no SSE client is connected to this
                 // pod, which is the common case and not an error.
                 let _ = self.tx.send(change.event);
@@ -75,6 +90,10 @@ impl EventFeed {
         }
 
         info!("SSE event feed stopped");
+    }
+
+    fn cursor(&self) -> std::sync::MutexGuard<'_, Option<i64>> {
+        self.cursor.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     /// Where to start reading; `None` when the loop should not start at all.
@@ -119,5 +138,39 @@ mod tests {
         );
         cancel.cancel();
         assert!(feed.sleep(std::time::Duration::from_secs(30)).await);
+    }
+    #[cfg(feature = "db-tests")]
+    #[sqlx::test]
+    async fn a_feed_run_again_sends_what_was_recorded_in_between(pool: PgPool) {
+        async fn record(pool: &PgPool, event: &str) {
+            let mut tx = pool.begin().await.expect("begin");
+            feed::record_event(&mut tx, event, "task", event)
+                .await
+                .expect("record");
+            tx.commit().await.expect("commit");
+        }
+        let (tx, mut rx) = broadcast::channel(4);
+        let feed = std::sync::Arc::new(EventFeed::new(pool.clone(), tx, CancellationToken::new()));
+        let run = || {
+            let feed = std::sync::Arc::clone(&feed);
+            tokio::spawn(async move { feed.run().await })
+        };
+        let first = run();
+        while feed.cursor().is_none() {
+            // reason: the feed signals nothing when it stores its first position.
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+        first.abort();
+        assert!(first.await.is_err(), "the first run is gone");
+
+        record(&pool, "in-between").await;
+        let second = run();
+
+        let received = tokio::time::timeout(std::time::Duration::from_secs(10), rx.recv())
+            .await
+            .expect("sent in time")
+            .expect("feed open");
+        assert_eq!(received, "in-between");
+        second.abort();
     }
 }
