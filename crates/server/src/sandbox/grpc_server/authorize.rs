@@ -5,7 +5,7 @@ use std::sync::Arc;
 use tonic::{Request, Status};
 use tracing::warn;
 
-use moatless_types::access_control::ScopeContext;
+use moatless_types::access_control::{Clearance, ScopeContext};
 use moatless_types::task::TaskStatus;
 
 use moatless_core::sandbox_jwt as jwt;
@@ -67,7 +67,7 @@ pub struct SandboxAuthorizer {
     /// Where a granted call's decision-log line goes; `None` logs nothing, as
     /// with no sealed profile.
     accesses: Option<Arc<SandboxAccesses>>,
-    /// What a Sandbox caller's clearance is read from; `None` gives none.
+    /// What a Sandbox caller's clearance is read from; `None` leaves it unread.
     clearance: Option<Arc<SandboxAccesses>>,
 }
 
@@ -405,15 +405,17 @@ impl SandboxAuthorizer {
             .as_ref()
             .ok_or_else(|| Status::internal("Tasks repository not configured"))?;
 
-        let ctx = self.scope_context_for(claims).await?;
+        // The token names only the Task, so the Task names the Sandbox.
+        let driver = self.driver_scope(claims).await?;
         let task = tasks
-            .find_by_id(task_id, &ctx)
+            .find_by_id(task_id, &driver)
             .await
             .map_err(|e| {
                 warn!(error = %e, task_id, "resolve_write: task lookup failed");
                 Status::internal("Failed to load task")
             })?
             .ok_or_else(|| Status::not_found("Task not found"))?;
+        let ctx = driver.with_clearance(self.clearance_of(task.sandbox_id()).await);
 
         if ctx.can_write(&task.scoped_resource(), Some(task.visibility)) {
             Ok(TaskGrant {
@@ -443,7 +445,10 @@ impl SandboxAuthorizer {
             .as_ref()
             .ok_or_else(|| Status::internal("Tasks repository not configured"))?;
 
-        let ctx = self.scope_context_for(claims).await?;
+        let ctx = self
+            .driver_scope(claims)
+            .await?
+            .with_clearance(self.clearance_of(sandbox_id).await);
         let task = tasks
             .find_by_id(task_id, &ctx)
             .await
@@ -478,22 +483,26 @@ impl SandboxAuthorizer {
         })
     }
 
-    /// Hydrate the caller's `ScopeContext` from the DB. The sandbox JWT carries
-    /// only `user_id`/`login`; the platform-admin flag requires one DB lookup.
-    async fn scope_context_for(
-        &self,
-        claims: &jwt::UserTokenClaims,
-    ) -> Result<ScopeContext, Status> {
+    /// The token's driver, before their Sandbox's clearance narrows them. The
+    /// sandbox JWT carries only `user_id`/`login`; the platform-admin flag
+    /// requires one DB lookup.
+    async fn driver_scope(&self, claims: &jwt::UserTokenClaims) -> Result<ScopeContext, Status> {
         let user_uuid = claims
             .user_id
             .parse::<uuid::Uuid>()
             .map_err(|_| Status::unauthenticated("Invalid user id in token"))?;
-        let ctx = ScopeContext::new(claims.user_id.clone(), self.user_is_admin(&user_uuid).await);
-        let (Some(accesses), Some(sandbox_id)) = (&self.clearance, claims.sandbox_id.as_deref())
-        else {
-            return Ok(ctx);
-        };
-        Ok(ctx.with_clearance(moatless_core::clearance::read(accesses.as_ref(), sandbox_id).await))
+        Ok(ScopeContext::new(
+            claims.user_id.clone(),
+            self.user_is_admin(&user_uuid).await,
+            Clearance::Unnarrowed,
+        ))
+    }
+
+    async fn clearance_of(&self, sandbox_id: &str) -> Clearance {
+        match &self.clearance {
+            Some(accesses) => moatless_core::clearance::read(accesses.as_ref(), sandbox_id).await,
+            None => moatless_core::clearance::unread(sandbox_id),
+        }
     }
 
     /// Platform-admin check for the control gate. Missing repo or a lookup
@@ -654,6 +663,10 @@ mod tests {
             .await
             .expect("matching binding + owner must be granted");
         assert_eq!(grant.sandbox_id, "task-1");
+        assert!(
+            matches!(&grant.ctx.clearance, Clearance::Sandbox(s) if s.sandbox_id == "task-1"),
+            "a token naming only its Task is still a Sandbox's"
+        );
     }
 
     #[tokio::test]

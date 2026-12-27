@@ -55,6 +55,12 @@ pub fn of_sandbox(
     })
 }
 
+/// The clearance of the Sandbox `sandbox_id` where nothing can read its access
+/// or its reach.
+pub fn unread(sandbox_id: &str) -> Clearance {
+    of_sandbox(sandbox_id, None, None)
+}
+
 /// The isolation class a Task with `access` labels its records with.
 ///
 /// A Sealed access with no profile, which an ambiguous meet compiles, is

@@ -7,7 +7,7 @@ use moatless_types::issue_tracker::IssueActor;
 use moatless_workspaces::workspace::models::ListedWorkspace;
 
 fn viewer() -> ScopeContext {
-    ScopeContext::new("user-1".to_string(), false)
+    ScopeContext::user("user-1".to_string())
 }
 
 fn project(id: &str, name: &str, team: Option<&str>) -> ListedWorkspace {

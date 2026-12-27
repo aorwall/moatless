@@ -1206,6 +1206,7 @@ pub(crate) fn viewer() -> UiRpcAuthIdentity {
         login: "viewer".into(),
         role: UserRole::User,
         provider: "test".into(),
+        clearance: moatless_types::access_control::Clearance::Unnarrowed,
     }
 }
 

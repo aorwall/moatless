@@ -8,7 +8,7 @@
 //! route — a `state` that doesn't parse is simply not a connect.
 
 use axum::response::Response;
-use moatless_types::access_control::ScopeContext;
+use moatless_types::access_control::{Clearance, ScopeContext};
 use moatless_types::auth::AuthIdentity;
 use moatless_types::user::UserRole;
 use tracing::warn;
@@ -157,6 +157,7 @@ fn principal(identity: &AuthIdentity) -> GitHostPrincipal {
         scope_context: ScopeContext::new(
             identity.user_id.to_string(),
             identity.role == UserRole::Admin,
+            Clearance::Unnarrowed,
         ),
     }
 }

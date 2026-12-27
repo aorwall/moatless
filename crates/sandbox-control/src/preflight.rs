@@ -20,7 +20,7 @@ use moatless_ports::identity::{GitHostTokenError, GitHostTokenIssuer};
 use moatless_ports::sandbox::{CodexCredentials, PreflightPort, PreflightRejection};
 use moatless_ports::source_control::SourceControlError;
 use moatless_source_control::SourceControlDrivers;
-use moatless_types::access_control::{ScopeContext, ScopedResource};
+use moatless_types::access_control::{Clearance, ScopeContext, ScopedResource};
 use moatless_types::task::{Task, Visibility};
 use moatless_workspace_ports::WorkspaceResolver;
 use moatless_workspace_types::repository::{Repository, SourceControlRepo};
@@ -308,7 +308,11 @@ async fn validate_control(
     resource: &ScopedResource,
     visibility: Visibility,
 ) -> Result<(), PreflightError> {
-    let ctx = ScopeContext::new(user_id.to_string(), is_platform_admin(users, user_id).await);
+    let ctx = ScopeContext::new(
+        user_id.to_string(),
+        is_platform_admin(users, user_id).await,
+        Clearance::Unnarrowed,
+    );
     if ctx.can_write(resource, Some(visibility)) {
         return Ok(());
     }

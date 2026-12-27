@@ -12,7 +12,7 @@ use moatless_identity::forgejo::ForgejoInstances;
 use moatless_loops::bindings::own_events::OwnEvents;
 use moatless_ports::identity::{CommitIdentity, GitHostTokenError, GitHostTokenIssuer};
 use moatless_sandbox_control::secrets::{resolve_task_actor, resolve_task_git_token};
-use moatless_types::access_control::{Actor, ScopeContext, ScopedResource};
+use moatless_types::access_control::{Actor, Clearance, ScopeContext, ScopedResource};
 use moatless_types::http::HttpStreamTimeouts;
 use moatless_types::source_control::SourceControlAccount;
 use moatless_workspace_ports::{RepoPlacement, RepositoryReader, WorkspaceResolver};
@@ -738,6 +738,7 @@ async fn usable_repository(
     let ctx = ScopeContext::new(
         user_id.to_string(),
         matches!(users.is_platform_admin(user_id).await, Ok(true)),
+        Clearance::Unnarrowed,
     );
     let repository = repositories
         .describe(&ctx, repository_id)

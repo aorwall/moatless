@@ -146,7 +146,7 @@ async fn bot_principal(
     }
     let user_id = user.id.to_string();
     Ok(GitHostPrincipal {
-        scope_context: ScopeContext::new(user_id.clone(), false),
+        scope_context: ScopeContext::user(user_id.clone()),
         user_id,
     })
 }
@@ -225,7 +225,7 @@ mod tests {
             task_id: None,
             sandbox_id: None,
             is_agent_context: false,
-            clearance: Default::default(),
+            clearance: moatless_types::access_control::Clearance::Unnarrowed,
         }
     }
 

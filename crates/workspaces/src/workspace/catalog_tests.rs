@@ -261,7 +261,7 @@ async fn a_user_reads_only_what_their_scope_admits() {
         &[],
     )
     .await;
-    let ctx = ScopeContext::new("user-1".to_string(), false);
+    let ctx = ScopeContext::user("user-1".to_string());
 
     let listed: Vec<String> = catalog
         .list(&ctx)

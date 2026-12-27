@@ -531,7 +531,7 @@ async fn settle_from(
     let (sender, stopped) = tokio::sync::oneshot::channel();
     let sandbox = Arc::new(StopRecorder(Mutex::new(Some(sender))));
     let tasks = Arc::new(TaskCommands::new(Arc::new(store_over(pool))));
-    let scope = ScopeContext::new(USER.to_string(), false);
+    let scope = ScopeContext::user(USER.to_string());
     let outcome = settle_as_agent(&tasks, sandbox, &scope, caller, task_id).await;
     (outcome, stopped)
 }

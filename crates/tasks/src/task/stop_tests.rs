@@ -106,7 +106,7 @@ fn turns_at(latest: i32) -> MockTaskTurnDao {
 }
 
 fn owner() -> ScopeContext {
-    ScopeContext::new(OWNER.to_string(), false)
+    ScopeContext::user(OWNER.to_string())
 }
 
 fn stops(events: &RecordingPublisher) -> usize {

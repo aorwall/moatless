@@ -508,7 +508,7 @@ async fn a_publisher_who_may_write_a_scope_creates_the_collection() {
         .expect_ensure_collection()
         .times(1)
         .returning(|_, _, _, _, _, _| Ok(global_collection("col-new")));
-    let admin = ScopeContext::new("user-1".to_string(), true);
+    let admin = ScopeContext::admin("user-1".to_string());
     let attached = attach(
         &artifacts(store),
         &admin,

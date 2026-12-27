@@ -11,7 +11,7 @@ use moatless_sandbox_control::lifecycle::{DriverChange, SandboxIngress, TokenGen
 use moatless_sandbox_control::notify::CredentialBroadcast;
 use moatless_tasks::task_event::models::InsertTaskEvent;
 use moatless_tasks::task_event::operations::TaskEvents;
-use moatless_types::access_control::ScopeContext;
+use moatless_types::access_control::{Clearance, ScopeContext};
 use moatless_types::credential_key::USER_AUTH_TOKEN;
 
 /// Switches a Sandbox's driver, then pushes the new driver's task token to the
@@ -70,7 +70,7 @@ impl SandboxDrivers {
             return Ok(None);
         };
         let admin = matches!(self.users.is_platform_admin(user_id).await, Ok(true));
-        let ctx = ScopeContext::new(user_id.to_string(), admin);
+        let ctx = ScopeContext::new(user_id.to_string(), admin, Clearance::Unnarrowed);
         let resource = intent.scoped_resource();
         if !ctx.can_write(&resource, Some(intent.visibility)) {
             return Err(DriveError::Forbidden(format!(

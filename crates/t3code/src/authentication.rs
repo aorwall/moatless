@@ -7,5 +7,6 @@ pub(crate) fn viewer_scope(identity: &UiRpcAuthIdentity) -> ScopeContext {
     ScopeContext::new(
         identity.user_id.to_string(),
         matches!(identity.role, UserRole::Admin),
+        identity.clearance.clone(),
     )
 }

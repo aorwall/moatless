@@ -28,6 +28,7 @@ use moatless_api_schemas::error::ErrorBody;
 use moatless_core::config::Config;
 use moatless_core::decision_log::Decision;
 use moatless_core::http_auth::{SandboxAccessReader, UserTokenVerifier};
+use moatless_types::access_control::Clearance;
 use moatless_types::auth::{AuthIdentity, AuthMethod};
 
 /// The `authenticated_via` of a session exchanged for a sandbox token, which
@@ -53,7 +54,8 @@ pub struct AuthMiddlewareState {
     pub token_verifier: Arc<dyn UserTokenVerifier>,
     /// `None` decides nothing, as in a host with no Sandbox profiles.
     pub sandbox_access: Option<Arc<dyn SandboxAccessReader>>,
-    /// `None` gives a Sandbox caller no clearance, as in a host with no tasks.
+    /// `None` leaves every Sandbox caller's clearance unread, as in a host with
+    /// no tasks.
     pub sandbox_clearance: Option<Arc<dyn SandboxAccessReader>>,
     pub cache: AuthCache,
     pub config: Arc<Config>,
@@ -197,7 +199,21 @@ fn strip_user_headers(req: &mut Request<Body>) {
     headers.remove("x-team-ids");
 }
 
-fn insert_auth_extensions(req: &mut Request<Body>, identity: AuthIdentity, method: AuthMethod) {
+/// The clearance of the Sandbox `sandbox_id`, which every credential minted for
+/// one takes, whatever route it came in by.
+async fn sandbox_clearance(state: &AuthMiddlewareState, sandbox_id: &str) -> Clearance {
+    match &state.sandbox_clearance {
+        Some(reader) => moatless_core::clearance::read(reader.as_ref(), sandbox_id).await,
+        None => moatless_core::clearance::unread(sandbox_id),
+    }
+}
+
+fn insert_auth_extensions(
+    req: &mut Request<Body>,
+    identity: AuthIdentity,
+    method: AuthMethod,
+    clearance: Clearance,
+) {
     let ui_rpc_role = match identity.role.as_str() {
         "admin" => UserRole::Admin,
         _ => UserRole::User,
@@ -207,7 +223,9 @@ fn insert_auth_extensions(req: &mut Request<Body>, identity: AuthIdentity, metho
         login: identity.login.clone(),
         role: ui_rpc_role,
         provider: identity.provider.clone(),
+        clearance: clearance.clone(),
     });
+    req.extensions_mut().insert(clearance);
     req.extensions_mut().insert(match method {
         AuthMethod::SessionCookie if identity.provider == session::API_KEY_SESSION_PROVIDER => {
             UiRpcAuthMethod::ApiKeySession
@@ -258,6 +276,10 @@ pub async fn auth_middleware(mut req: Request<Body>, next: Next) -> Response {
                 debug!(user_id = %claims.sub, path = %path, "Auth middleware: websocket ticket valid");
                 tracing::Span::current().record("user_id", claims.sub.to_string().as_str());
                 let role = claims.user_role();
+                let clearance = match &claims.sandbox_id {
+                    Some(sandbox_id) => sandbox_clearance(&state, sandbox_id).await,
+                    None => Clearance::Unnarrowed,
+                };
                 insert_auth_extensions(
                     &mut req,
                     AuthIdentity {
@@ -267,6 +289,7 @@ pub async fn auth_middleware(mut req: Request<Body>, next: Next) -> Response {
                         provider: claims.provider,
                     },
                     AuthMethod::WebSocketTicket,
+                    clearance,
                 );
                 next.run(req).await
             }
@@ -311,6 +334,7 @@ pub async fn auth_middleware(mut req: Request<Body>, next: Next) -> Response {
                         provider: payload.provider,
                     },
                     AuthMethod::ApiKey,
+                    Clearance::Unnarrowed,
                 );
                 return next.run(req).await;
             }
@@ -367,12 +391,7 @@ pub async fn auth_middleware(mut req: Request<Body>, next: Next) -> Response {
                                 access: std::sync::Arc::new(access),
                             });
                     }
-                    if let Some(reader) = &state.sandbox_clearance {
-                        let clearance =
-                            moatless_core::clearance::read(reader.as_ref(), &verified.sandbox_id)
-                                .await;
-                        req.extensions_mut().insert(clearance);
-                    }
+                    let clearance = sandbox_clearance(&state, &verified.sandbox_id).await;
                     insert_auth_extensions(
                         &mut req,
                         AuthIdentity {
@@ -382,6 +401,7 @@ pub async fn auth_middleware(mut req: Request<Body>, next: Next) -> Response {
                             provider: "user-token".to_string(),
                         },
                         AuthMethod::UserToken,
+                        clearance,
                     );
                     req.extensions_mut()
                         .insert(moatless_types::auth::TokenSandbox(verified.sandbox_id));
@@ -441,6 +461,7 @@ pub async fn auth_middleware(mut req: Request<Body>, next: Next) -> Response {
                         provider: auth_session.authenticated_via,
                     },
                     AuthMethod::SessionCookie,
+                    Clearance::Unnarrowed,
                 );
                 return next.run(req).await;
             }
@@ -930,7 +951,6 @@ mod tests {
 
     use moatless_access::{Profile, TaskAccess};
     use moatless_core::http_auth::SandboxAccessError;
-    use moatless_types::access_control::Clearance;
 
     /// `sb-1` sits on the sealed profile `p` and `sb-open` on none; no other
     /// Sandbox exists. `sb-open`'s Members are never read.
@@ -1003,6 +1023,80 @@ mod tests {
             unknown.isolation,
             moatless_types::access_control::Isolation::Unknown
         );
+    }
+
+    struct NoTokens;
+
+    #[async_trait::async_trait]
+    impl UserTokenVerifier for NoTokens {
+        async fn verify_user_token(
+            &self,
+            _token: &str,
+        ) -> Result<
+            moatless_core::http_auth::VerifiedUserToken,
+            moatless_core::http_auth::TokenVerifyError,
+        > {
+            panic!("a ticket carries no user token")
+        }
+    }
+
+    /// The profile a socket opened with a ticket minted for `sandbox_id` reads
+    /// under; `None` for a person's.
+    async fn socket_profile(sandbox_id: Option<&str>) -> Option<String> {
+        use tower::ServiceExt as _;
+
+        let mut config = Config::test_minimal();
+        config.auth.session_jwt_secret = Some("test-secret".to_string());
+        let users: Arc<dyn UserDao> = Arc::new(crate::auth::users_dao::MockUserDao::new());
+        let pool = sqlx::postgres::PgPoolOptions::new()
+            .connect_lazy("postgres://localhost/postgres")
+            .unwrap();
+        let state = AuthMiddlewareState {
+            api_keys: Arc::new(crate::auth::api_keys_dao::MockApiKeyDao::new()),
+            users: users.clone(),
+            access: Arc::new(crate::auth::access::UserAccess::new(
+                Arc::new(crate::auth::declared::DeclaredUsers::default()),
+                users,
+                60,
+            )),
+            sessions: Arc::new(crate::auth::sessions::PgSessionDao(pool)),
+            token_verifier: Arc::new(NoTokens),
+            sandbox_access: None,
+            sandbox_clearance: Some(Arc::new(SealedSandboxes)),
+            cache: AuthCache::new(60),
+            config: Arc::new(config),
+        };
+        let driver = AuthIdentity {
+            user_id: Uuid::nil(),
+            login: "driver".into(),
+            role: moatless_types::user::UserRole::User,
+            provider: "user-token".into(),
+        };
+        let ticket = jwt::generate_ws_ticket_jwt(&driver, sandbox_id, "test-secret").unwrap();
+
+        let (sent, mut seen) = tokio::sync::mpsc::channel(1);
+        let app = axum::Router::new()
+            .route(
+                "/ws",
+                axum::routing::get(
+                    move |axum::Extension(viewer): axum::Extension<UiRpcAuthIdentity>| async move {
+                        sent.send(viewer.clearance).await.unwrap();
+                    },
+                ),
+            )
+            .layer(axum::middleware::from_fn(auth_middleware))
+            .layer(axum::Extension(state));
+        app.oneshot(request_to(&format!("/ws?wsTicket={ticket}")))
+            .await
+            .unwrap();
+        let clearance = seen.recv().await.expect("the ticket is accepted");
+        clearance.sealed_profile().map(str::to_string)
+    }
+
+    #[tokio::test]
+    async fn a_socket_opened_from_a_sandbox_keeps_its_clearance() {
+        assert_eq!(socket_profile(Some("sb-1")).await.as_deref(), Some("p"));
+        assert_eq!(socket_profile(None).await, None);
     }
 
     /// Whether the lockdown would refuse `method` on `path` from `sandbox_id`.

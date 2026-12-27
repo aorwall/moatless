@@ -1,7 +1,7 @@
 //! Artifact records: JSON a page or the agent saves under a key on an
 //! Artifact, and the message that tells the Task's agent a reader saved one.
 
-use moatless_types::access_control::ScopeContext;
+use moatless_types::access_control::{Clearance, ScopeContext};
 use moatless_types::task::ExternalOrigin;
 
 use super::error::ArtifactError;
@@ -52,7 +52,7 @@ pub async fn page_viewer(
 ) -> Result<(PageClaims, Artifact), ArtifactError> {
     let key = artifacts.signing_key().ok_or(ArtifactError::Unauthorized)?;
     let claims = page_token::verify(token, key).map_err(|_| ArtifactError::Unauthorized)?;
-    let scope = ScopeContext::new(claims.sub.clone(), claims.adm);
+    let scope = ScopeContext::new(claims.sub.clone(), claims.adm, Clearance::Unnarrowed);
     let row = find_readable(tasks, artifacts, &scope, &claims.aid).await?;
     Ok((claims, row))
 }
@@ -71,7 +71,7 @@ pub(super) async fn attached_for_page<'a>(
         .iter()
         .find(|c| c.name == name)
         .ok_or_else(|| ArtifactError::NotFound(format!("collection {name:?} on {}", row.slug)))?;
-    let ctx = ScopeContext::new(claims.sub.clone(), claims.adm);
+    let ctx = ScopeContext::new(claims.sub.clone(), claims.adm, Clearance::Unnarrowed);
     let scope = ScopeRef {
         scope: attached.scope,
         id: attached.scope_id.clone(),

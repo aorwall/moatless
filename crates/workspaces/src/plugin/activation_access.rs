@@ -68,7 +68,11 @@ mod tests {
     const BOT: uuid::Uuid = uuid::Uuid::from_u128(2);
 
     fn auth(role: &str) -> ScopeContext {
-        ScopeContext::new(CALLER.to_string(), role == "admin")
+        ScopeContext::new(
+            CALLER.to_string(),
+            role == "admin",
+            moatless_types::access_control::Clearance::Unnarrowed,
+        )
     }
 
     #[test]

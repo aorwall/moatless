@@ -1241,7 +1241,7 @@ async fn publishing_a_task_publishes_the_owners_subtasks(pool: PgPool) {
             .unwrap()
     );
 
-    let admin = ScopeContext::new("admin".to_string(), true);
+    let admin = ScopeContext::admin("admin".to_string());
     for (task_id, expected) in [
         ("child", Visibility::Public),
         ("grandchild", Visibility::Public),

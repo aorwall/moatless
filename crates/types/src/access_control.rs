@@ -121,10 +121,12 @@ pub struct ScopeContext {
 }
 
 /// What a Sandbox caller reads beside the audience its filters test.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+///
+/// Deliberately no `Default`: a caller that states none would read as a person,
+/// so a Sandbox's request would pass every gate unnoticed.
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Clearance {
     /// A person, or the system: the audience alone decides.
-    #[default]
     Unnarrowed,
     /// A Sandbox, narrowed to its reach and to records its isolation reads.
     Sandbox(SandboxClearance),
@@ -309,13 +311,16 @@ impl ScopeContext {
         }
     }
 
-    /// Context for `user_id`, admin when `is_admin` is set.
-    pub fn new(user_id: impl Into<String>, is_admin: bool) -> Self {
+    /// Context for `user_id`, admin when `is_admin` is set, narrowed to
+    /// `clearance` as [`Self::with_clearance`] does. A request that a Sandbox
+    /// can make takes this one, rather than [`Self::user`] or [`Self::admin`].
+    pub fn new(user_id: impl Into<String>, is_admin: bool, clearance: Clearance) -> Self {
         Self {
             user_id: user_id.into(),
             is_admin,
             clearance: Clearance::Unnarrowed,
         }
+        .with_clearance(clearance)
     }
 
     /// The same caller, narrowed to `clearance`. An enforced Sandbox
@@ -330,14 +335,16 @@ impl ScopeContext {
         self
     }
 
-    /// Non-admin context for `user_id`.
+    /// Non-admin context for the person `user_id`, or for backend work that
+    /// runs as them: [`Clearance::Unnarrowed`].
     pub fn user(user_id: impl Into<String>) -> Self {
-        Self::new(user_id, false)
+        Self::new(user_id, false, Clearance::Unnarrowed)
     }
 
-    /// Admin context for `user_id`, which reads and writes every row.
+    /// Admin context for the person `user_id`, or for backend work that runs as
+    /// them, which reads and writes every row: [`Clearance::Unnarrowed`].
     pub fn admin(user_id: impl Into<String>) -> Self {
-        Self::new(user_id, true)
+        Self::new(user_id, true, Clearance::Unnarrowed)
     }
 
     /// Check if this context can read a resource with the given scope.

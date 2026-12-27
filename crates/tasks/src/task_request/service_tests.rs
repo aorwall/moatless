@@ -32,7 +32,7 @@ fn a_request_is_made_by_its_caller_with_its_text_trimmed() {
     let asked = asked(
         id,
         request(" prod-logs ", " Why? "),
-        &ScopeContext::new("u1".to_string(), false),
+        &ScopeContext::user("u1".to_string()),
     )
     .unwrap();
     assert_eq!(asked.request_id, id.to_string());
@@ -44,7 +44,7 @@ fn a_request_is_made_by_its_caller_with_its_text_trimmed() {
 
 #[test]
 fn a_request_names_a_workspace_and_a_message() {
-    let ctx = ScopeContext::new("u1".to_string(), false);
+    let ctx = ScopeContext::user("u1".to_string());
     assert!(asked(Uuid::new_v4(), request(" ", "Why?"), &ctx).is_err());
     assert!(asked(Uuid::new_v4(), request("prod-logs", " "), &ctx).is_err());
 }

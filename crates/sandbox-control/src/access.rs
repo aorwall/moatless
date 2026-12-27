@@ -226,7 +226,11 @@ mod authz_tests {
     }
 
     fn ctx(user_id: &str, is_admin: bool) -> ScopeContext {
-        ScopeContext::new(uid(user_id).to_string(), is_admin)
+        ScopeContext::new(
+            uid(user_id).to_string(),
+            is_admin,
+            moatless_types::access_control::Clearance::Unnarrowed,
+        )
     }
 
     #[test]

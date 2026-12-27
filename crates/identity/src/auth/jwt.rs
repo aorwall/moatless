@@ -45,6 +45,10 @@ pub struct SessionClaims {
     pub role: String,
     /// Auth provider: "github", "auth0", or "api-key".
     pub provider: String,
+    /// The Sandbox whose token a WebSocket ticket was minted from; absent on a
+    /// person's ticket and on every session.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sandbox_id: Option<String>,
     /// Issued at, Unix seconds.
     pub iat: u64,
     /// Expiration, Unix seconds.
@@ -79,6 +83,7 @@ pub fn generate_session_jwt(
         login: login.to_string(),
         role: role.as_str().to_string(),
         provider: provider.to_string(),
+        sandbox_id: None,
         iat: now,
         exp: now + max_age_secs,
         iss: SESSION_JWT_ISSUER.to_string(),
@@ -119,6 +124,7 @@ pub fn verify_session_jwt(
 /// [`WS_TICKET_TTL_SECS`], and good for nothing but the upgrade.
 pub fn generate_ws_ticket_jwt(
     identity: &AuthIdentity,
+    sandbox_id: Option<&str>,
     secret: &str,
 ) -> Result<String, jsonwebtoken::errors::Error> {
     let now = now_secs();
@@ -128,6 +134,7 @@ pub fn generate_ws_ticket_jwt(
         login: identity.login.clone(),
         role: identity.role.as_str().to_string(),
         provider: identity.provider.clone(),
+        sandbox_id: sandbox_id.map(str::to_string),
         iat: now,
         exp: now + WS_TICKET_TTL_SECS,
         iss: WS_TICKET_JWT_ISSUER.to_string(),
@@ -235,6 +242,7 @@ mod tests {
             login: "alice".to_string(),
             role: "user".to_string(),
             provider: "github".to_string(),
+            sandbox_id: None,
             iat: now - WS_TICKET_TTL_SECS - 30,
             exp: now - 30,
             iss: WS_TICKET_JWT_ISSUER.to_string(),
@@ -259,6 +267,7 @@ mod tests {
             login: "alice".to_string(),
             role: "user".to_string(),
             provider: "github".to_string(),
+            sandbox_id: None,
             iat: now - 7200,
             exp: now - 3600, // expired 1 hour ago (well past default 60s leeway)
             iss: SESSION_JWT_ISSUER.to_string(),
@@ -309,7 +318,7 @@ mod tests {
 
     #[test]
     fn a_ticket_carries_the_identity_that_asked_for_it() {
-        let token = generate_ws_ticket_jwt(&test_identity(), "test-secret").unwrap();
+        let token = generate_ws_ticket_jwt(&test_identity(), None, "test-secret").unwrap();
 
         let claims = verify_ws_ticket_jwt(&token, "test-secret").unwrap();
         assert_eq!(claims.sub, test_user_id());
@@ -319,11 +328,25 @@ mod tests {
         assert_eq!(claims.exp - claims.iat, WS_TICKET_TTL_SECS);
     }
 
+    #[test]
+    fn a_ticket_names_the_sandbox_it_was_minted_from() {
+        let sandbox_of = |sandbox_id| {
+            let token =
+                generate_ws_ticket_jwt(&test_identity(), sandbox_id, "test-secret").unwrap();
+            verify_ws_ticket_jwt(&token, "test-secret")
+                .unwrap()
+                .sandbox_id
+        };
+
+        assert_eq!(sandbox_of(Some("sb-1")).as_deref(), Some("sb-1"));
+        assert_eq!(sandbox_of(None), None);
+    }
+
     /// The whole point of the separate issuer: a ticket is not a session, and a
     /// session is not a ticket, even though both are signed with one secret.
     #[test]
     fn a_ticket_and_a_session_cookie_are_not_interchangeable() {
-        let ticket = generate_ws_ticket_jwt(&test_identity(), "test-secret").unwrap();
+        let ticket = generate_ws_ticket_jwt(&test_identity(), None, "test-secret").unwrap();
         assert!(verify_session_jwt(&ticket, "test-secret").is_err());
 
         let session = generate_session_jwt(
@@ -340,7 +363,7 @@ mod tests {
 
     #[test]
     fn a_ticket_signed_with_another_secret_fails() {
-        let token = generate_ws_ticket_jwt(&test_identity(), "test-secret").unwrap();
+        let token = generate_ws_ticket_jwt(&test_identity(), None, "test-secret").unwrap();
         assert!(verify_ws_ticket_jwt(&token, "wrong-secret").is_err());
     }
 }

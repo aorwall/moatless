@@ -9,6 +9,7 @@ use std::fmt;
 
 use uuid::Uuid;
 
+use crate::access_control::Clearance;
 use crate::auth::AllowedOrigin;
 
 /// A transport value, serialized to `"admin"`/`"user"` in a ticket claim.
@@ -37,6 +38,9 @@ pub struct UiRpcAuthIdentity {
     pub login: String,
     pub role: UserRole,
     pub provider: String,
+    /// A Sandbox's, on its token or a ticket minted from one. Read once: a
+    /// socket keeps the reach its Sandbox had when it opened.
+    pub clearance: Clearance,
 }
 
 /// How the caller proved who they are. The RPC layer reads it to decide whether

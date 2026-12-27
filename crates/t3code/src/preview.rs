@@ -835,7 +835,7 @@ mod tests {
             input(payload)
         };
 
-        let admin = ScopeContext::new("admin".to_string(), true);
+        let admin = ScopeContext::admin("admin".to_string());
         for viewer in [viewer(), admin] {
             let refusals = [
                 navigate(

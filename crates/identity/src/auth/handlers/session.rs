@@ -13,7 +13,7 @@ use axum::extract::State;
 use axum::http::{HeaderMap, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use moatless_api_schemas::error::ErrorBody;
-use moatless_types::access_control::ScopeContext;
+use moatless_types::access_control::{Clearance, ScopeContext};
 use moatless_types::auth::AuthIdentity;
 use moatless_types::user::UserRole;
 use tracing::warn;
@@ -190,6 +190,7 @@ pub(in crate::auth) async fn verify_handler(
     let scope_ctx = ScopeContext::new(
         identity.user_id.to_string(),
         identity.role == UserRole::Admin,
+        Clearance::Unnarrowed,
     );
     let forwarded_host = headers
         .get("x-forwarded-host")

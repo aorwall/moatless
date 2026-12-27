@@ -124,8 +124,23 @@ impl AuthUser {
         ScopeContext::new(
             self.user_id.to_string(),
             self.role.as_deref() == Some("admin"),
+            self.clearance.clone(),
         )
-        .with_clearance(self.clearance.clone())
+    }
+}
+
+/// The clearance of an authenticated request: the one the auth middleware
+/// read, else a person's.
+///
+/// A sandbox token's request that no middleware read a clearance for is an
+/// unread Sandbox's, deliberately rather than a person's.
+pub fn request_clearance(extensions: &axum::http::Extensions) -> Clearance {
+    if let Some(clearance) = extensions.get::<Clearance>() {
+        return clearance.clone();
+    }
+    match extensions.get::<moatless_types::auth::TokenSandbox>() {
+        Some(sandbox) => crate::clearance::unread(&sandbox.0),
+        None => Clearance::Unnarrowed,
     }
 }
 
@@ -175,11 +190,7 @@ where
                 task_id,
                 sandbox_id,
                 is_agent_context,
-                clearance: parts
-                    .extensions
-                    .get::<Clearance>()
-                    .cloned()
-                    .unwrap_or_default(),
+                clearance: request_clearance(&parts.extensions),
             });
         }
 
@@ -213,9 +224,9 @@ where
                 role: None,
                 provider: Some("user-token".to_string()),
                 task_id,
+                clearance: crate::clearance::unread(&verified.sandbox_id),
                 sandbox_id: Some(verified.sandbox_id),
                 is_agent_context: true,
-                clearance: Clearance::Unnarrowed,
             });
         }
 
@@ -259,12 +270,10 @@ impl<S: Send + Sync> FromRequestParts<S> for OptionalScope {
 
     async fn from_request_parts(parts: &mut Parts, _state: &S) -> Result<Self, Self::Rejection> {
         let ctx = parts.extensions.get::<AuthIdentity>().map(|id| {
-            ScopeContext::new(id.user_id.to_string(), id.role == UserRole::Admin).with_clearance(
-                parts
-                    .extensions
-                    .get::<Clearance>()
-                    .cloned()
-                    .unwrap_or_default(),
+            ScopeContext::new(
+                id.user_id.to_string(),
+                id.role == UserRole::Admin,
+                request_clearance(&parts.extensions),
             )
         });
         Ok(OptionalScope(ctx))
@@ -340,6 +349,32 @@ mod tests {
         assert_eq!(user.provider.as_deref(), Some("user-token"));
         assert_eq!(user.task_id.as_deref(), Some("task-42"));
         assert!(user.is_agent_context);
+        assert!(is_sandbox(&user.scope_context().clearance, "sandbox-1"));
+    }
+
+    fn is_sandbox(clearance: &Clearance, sandbox_id: &str) -> bool {
+        matches!(clearance, Clearance::Sandbox(s) if s.sandbox_id == sandbox_id)
+    }
+
+    /// Only a person's request states no Sandbox. One whose clearance was not
+    /// read is an unread Sandbox's, to every extractor.
+    #[tokio::test]
+    async fn a_sandbox_whose_clearance_was_not_read_is_no_person() {
+        let st = state(StubOutcome::NotConfigured);
+        let mut parts = parts_with_identity(AuthMethod::UserToken);
+        parts
+            .extensions
+            .insert(moatless_types::auth::TokenSandbox("sandbox-1".into()));
+
+        let user = AuthUser::from_request_parts(&mut parts, &st).await.unwrap();
+        let OptionalScope(scope) = OptionalScope::from_request_parts(&mut parts, &())
+            .await
+            .unwrap();
+
+        assert!(is_sandbox(&user.clearance, "sandbox-1"));
+        assert!(is_sandbox(&scope.unwrap().clearance, "sandbox-1"));
+        let person = parts_with_identity(AuthMethod::SessionCookie);
+        assert_eq!(request_clearance(&person.extensions), Clearance::Unnarrowed);
     }
 
     fn parts_with_identity(method: AuthMethod) -> Parts {

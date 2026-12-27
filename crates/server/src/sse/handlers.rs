@@ -15,6 +15,7 @@ use serde::Deserialize;
 use tokio::sync::broadcast;
 use tracing::{debug, warn};
 
+use moatless_core::http_auth::request_clearance;
 use moatless_types::access_control::ScopeContext;
 
 use moatless_types::auth::AuthIdentity;
@@ -34,7 +35,11 @@ impl<S: Send + Sync> FromRequestParts<S> for SseAuth {
 
     async fn from_request_parts(parts: &mut Parts, _state: &S) -> Result<Self, Self::Rejection> {
         let ctx = parts.extensions.get::<AuthIdentity>().map(|id| {
-            ScopeContext::new(id.user_id.clone().to_string(), id.role == UserRole::Admin)
+            ScopeContext::new(
+                id.user_id.to_string(),
+                id.role == UserRole::Admin,
+                request_clearance(&parts.extensions),
+            )
         });
         Ok(SseAuth(ctx))
     }
@@ -167,4 +172,28 @@ pub(crate) async fn sse_handler(
         .header("X-Accel-Buffering", "no")
         .body(body)
         .expect("valid SSE response with static header names")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use moatless_types::access_control::Clearance;
+
+    /// The stream reads Tasks for its caller, so it takes their clearance.
+    #[tokio::test]
+    async fn the_stream_takes_its_callers_clearance() {
+        let clearance = moatless_core::clearance::unread("sb-1");
+        let mut parts = axum::http::Request::new(()).into_parts().0;
+        parts.extensions.insert(AuthIdentity {
+            user_id: uuid::Uuid::nil(),
+            login: "driver".into(),
+            role: UserRole::User,
+            provider: "user-token".into(),
+        });
+        parts.extensions.insert::<Clearance>(clearance.clone());
+
+        let SseAuth(scope) = SseAuth::from_request_parts(&mut parts, &()).await.unwrap();
+
+        assert_eq!(scope.unwrap().clearance, clearance);
+    }
 }

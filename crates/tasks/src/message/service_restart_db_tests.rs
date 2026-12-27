@@ -127,7 +127,7 @@ impl Fixture {
             crate::inbox::InboxService::new(self.pool.clone()),
             spend_limit_usd,
         );
-        let scope = ScopeContext::new(user_id.to_string(), false);
+        let scope = ScopeContext::user(user_id.to_string());
         restart_with_message(
             &crate::compose::task_graph(self.pool.clone()).tasks(),
             &send,

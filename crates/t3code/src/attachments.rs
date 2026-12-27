@@ -14,7 +14,7 @@ use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use chrono::Utc;
 use futures::StreamExt;
-use moatless_types::access_control::ScopeContext;
+use moatless_types::access_control::{Clearance, ScopeContext};
 use moatless_types::ui_rpc::UiRpcAuthIdentity;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -326,7 +326,7 @@ pub(crate) async fn receive(
             .into_response();
     }
 
-    let viewer = ScopeContext::new(claims.sub, claims.adm);
+    let viewer = ScopeContext::new(claims.sub, claims.adm, Clearance::Unnarrowed);
     match state
         .attachments
         .store(
@@ -393,6 +393,7 @@ mod tests {
             login: "someone".to_string(),
             role: UserRole::User,
             provider: "password".to_string(),
+            clearance: moatless_types::access_control::Clearance::Unnarrowed,
         }
     }
 

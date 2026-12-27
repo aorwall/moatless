@@ -50,7 +50,7 @@ fn auth() -> AuthUser {
         task_id: None,
         sandbox_id: None,
         is_agent_context: false,
-        clearance: Default::default(),
+        clearance: moatless_types::access_control::Clearance::Unnarrowed,
     }
 }
 

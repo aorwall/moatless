@@ -18,7 +18,7 @@ use moatless_api_schemas::enums::Scope;
 use moatless_core::config::Config;
 use moatless_identity::secret::schemas::PutSecretRequest;
 use moatless_identity::secret::service::{SecretService, SecretWriter};
-use moatless_types::access_control::ScopeContext;
+use moatless_types::access_control::{Clearance, ScopeContext};
 use moatless_workspaces::repository::secret_migration::{
     MigrateOptions, run_migrate_repo_env_vars,
 };
@@ -170,6 +170,7 @@ fn scope_context(owner_user_id: Option<&str>) -> ScopeContext {
     ScopeContext::new(
         owner_user_id.unwrap_or(CLI_ACTOR).to_string(),
         owner_user_id.is_none(),
+        Clearance::Unnarrowed,
     )
 }
 
