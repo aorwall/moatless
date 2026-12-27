@@ -631,7 +631,7 @@ RUN set -eu \
     && rm -rf "$TMP" \
     && claude --version > /opt/moatless/.claude-cli-version
 
-ARG PI_CLI_VERSION=1.11.0
+ARG PI_CLI_VERSION=1.12.0
 RUN --mount=type=tmpfs,target=/root/.npm npm install -g "@earendil-works/pi-coding-agent@${PI_CLI_VERSION}" \
     && ln -sf "$(npm prefix -g)/bin/pi" /usr/local/bin/pi \
     && pi --version > /opt/moatless/.pi-cli-version

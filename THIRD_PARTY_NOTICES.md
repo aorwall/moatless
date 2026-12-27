@@ -47,7 +47,7 @@ Copyright (c) 2023-2025 The Ratatui Developers
 ### Pi coding agent
 
 <!-- renovate: datasource=npm depName=@earendil-works/pi-coding-agent -->
-`@earendil-works/pi-coding-agent` 1.11.0
+`@earendil-works/pi-coding-agent` 1.12.0
 
 MIT License, Copyright (c) 2026 Earendil Inc., https://github.com/earendil-works/pi.
 
