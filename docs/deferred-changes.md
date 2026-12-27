@@ -967,7 +967,7 @@ of its own.
 | Password login still accepts `username` for `email` | `crates/api-schemas/src/auth.rs::PasswordLoginRequest` keeps `#[serde(alias = "username")]` because the T3 client's `apps/web/src/environments/primary/auth.ts::submitMoatlessPasswordLogin` posts `{username, password}` | When the T3 image every deployment runs posts `email`. Then drop the alias |
 | `group_id` columns outlive the field | `api_keys.group_id`, `auth_sessions.group_id` and `device_pairing_codes.group_id` are still in the schema; no code reads or writes them | One release after the field's removal ships, so no rolling-deploy pod still binds them. Then drop them in a migration |
 | An unparseable Slack `adapter_config` opens the channel | `crates/adapter-slack/src/config.rs::SlackAdapterConfig::from_config` warns and falls back to the `Open` default | After a scan of stored Slack `loop_contexts.adapter_config` rows finds none that fail to parse. Then return a disabled policy on a parse error |
-| `AUTH_PROVIDER=""` still means `local` | `crates/types/src/auth.rs` maps `""`, `disabled` and `none` to `Local`; `docker-compose/docker-compose.yml` passes `AUTH_PROVIDER: ${AUTH_PROVIDER:-}` | When env parsing treats a blank value as unset. Then reject all three spellings |
+| `AUTH_PROVIDER=disabled` and `none` still mean `local` | `crates/types/src/auth.rs` maps both to `Local` with a warning | When a release may refuse a setting an existing install can hold. Then reject both spellings |
 
 ## Outbound Slack files
 

@@ -16,6 +16,7 @@ use super::zone::{
     EGRESS_ZONE_LABEL, validate_zone, zone_dns, zone_for, zone_host_aliases, zone_trust,
 };
 use super::*;
+use moatless_core::config::SandboxToleration;
 
 /// Build a complete Pod spec from config + plan (no template).
 ///
@@ -74,18 +75,7 @@ pub fn build_pod(
     }
 
     // The `moatless.io/*` keys inserted below win over a configured one.
-    let mut annotations = config
-        .sandbox
-        .pod_annotations_json
-        .as_deref()
-        .and_then(|json| {
-            serde_json::from_str::<BTreeMap<String, String>>(json)
-                .inspect_err(|e| {
-                    tracing::warn!(error = %e, "Ignoring malformed K8S_SANDBOX_POD_ANNOTATIONS");
-                })
-                .ok()
-        })
-        .unwrap_or_default();
+    let mut annotations = config.sandbox.pod_annotations.clone();
     // Redact any embedded credentials (userinfo) so a PAT/password in the clone
     // URL never lands in the pod spec / etcd. Authentication happens at runtime
     // via the credential channel + git credential helper, not the URL.
@@ -226,29 +216,25 @@ pub fn build_pod(
             ..Default::default()
         },
         spec: Some({
-            let tolerations = config
+            let tolerations: Vec<Toleration> = config
                 .sandbox
-                .tolerations_json
-                .as_deref()
-                .and_then(|json| serde_json::from_str::<Vec<Toleration>>(json).ok());
+                .tolerations
+                .iter()
+                .cloned()
+                .map(toleration)
+                .collect();
             // Key by key, not wholesale: a global key the row does not name
             // survives, and one it does name is replaced. Replacing `workload`
             // is what reserves a dedicated pool, since a sandbox that keeps the
             // global value still matches its nodes and tolerates its taint.
-            let mut node_selector = config
-                .sandbox
-                .node_selector_json
-                .as_deref()
-                .and_then(|json| serde_json::from_str::<BTreeMap<String, String>>(json).ok());
+            let mut node_selector = config.sandbox.node_selector.clone();
             if let Some(extra) = plan
                 .repo_config
                 .node_selector
                 .as_ref()
                 .filter(|s| !s.is_empty())
             {
-                node_selector
-                    .get_or_insert_with(BTreeMap::new)
-                    .extend(extra.iter().map(|(k, v)| (k.clone(), v.clone())));
+                node_selector.extend(extra.iter().map(|(k, v)| (k.clone(), v.clone())));
             }
             let dns_config = zone.and_then(|zone| zone_dns(config, zone));
             PodSpec {
@@ -263,8 +249,8 @@ pub fn build_pod(
                 termination_grace_period_seconds: Some(i64::from(
                     moatless_types::sandbox::SANDBOX_TERMINATION_GRACE_SECS,
                 )),
-                tolerations,
-                node_selector,
+                tolerations: (!tolerations.is_empty()).then_some(tolerations),
+                node_selector: (!node_selector.is_empty()).then_some(node_selector),
                 // Per-repo override (opt-in) wins over the global default SA.
                 // Enables shadow dev sandboxes to run under an SA bound to the
                 // backend's RBAC without elevating every other repo.
@@ -367,4 +353,14 @@ pub fn stamp_operation_generation(pod: &mut Pod, ctx: RuntimeOperationContext) {
             OPERATION_GENERATION_LABEL.to_string(),
             ctx.generation_label(),
         );
+}
+
+fn toleration(configured: SandboxToleration) -> Toleration {
+    Toleration {
+        key: configured.key,
+        operator: configured.operator,
+        value: configured.value,
+        effect: configured.effect,
+        toleration_seconds: configured.toleration_seconds,
+    }
 }

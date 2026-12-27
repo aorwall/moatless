@@ -4,18 +4,23 @@
 //! Config is grouped into logical sub-structs for readability and to enable
 //! passing only relevant config to subsystems.
 
-use moatless_workspace_types::instructions::{INSTRUCTIONS_MAX_BYTES_ENV, instructions_max_bytes};
+use moatless_workspace_types::instructions::{
+    INSTRUCTIONS_MAX_BYTES_ENV, clamp_instructions_max_bytes,
+};
+use std::collections::BTreeMap;
 use std::env;
-use std::str::FromStr;
 
+use crate::declared_connections::DeclaredConnections;
+use crate::env_reader::EnvReader;
 use crate::token_keys::TokenKeys;
 use moatless_types::adapter::{LinearConfig, MessageBufferConfig};
 use moatless_types::agent::CodexOAuthConfig;
-use moatless_types::auth::{AllowedOrigin, AuthConfig, AuthProvider, OidcConfig};
+use moatless_types::auth::{AllowedOrigin, AuthConfig, AuthProvider, GitHubAppConfig, OidcConfig};
 use moatless_types::model::CodexModel;
 use moatless_types::sandbox::{MAX_TOKEN_KEYS, SandboxProviderType};
 use moatless_types::secret::SecretsConfig;
 use moatless_types::ui_rpc::T3UiRpcConfig;
+use moatless_types::user::DeclaredUser;
 use moatless_workspace_types::workspace::ResourceCeiling;
 
 use crate::feature_flags::FeatureFlags;
@@ -27,7 +32,7 @@ pub use crate::github_pr_config::{GithubPrConfig, GithubSenderGate};
 pub use crate::http_config::HttpConfig;
 pub use crate::model_gateway_config::ModelGatewayConfig;
 pub use crate::s3_config::S3Config;
-pub use crate::sandbox_config::{KubernetesComputeMode, SandboxConfig};
+pub use crate::sandbox_config::{KubernetesComputeMode, SandboxConfig, SandboxToleration};
 pub use crate::slack_config::SlackConfig;
 
 pub use crate::decision_config::{
@@ -58,23 +63,7 @@ pub const MIN_SESSION_JWT_SECRET_LEN: usize = 32;
 /// sign an administrator's ticket with.
 const PUBLISHED_SESSION_JWT_SECRETS: &[&str] = &["your_random_32_character_secret_here"];
 
-/// Parse an environment variable with a default fallback. Logs a warning if the
-/// env var is set but cannot be parsed.
-fn env_or<T: FromStr>(key: &str, default: T) -> T {
-    match env::var(key) {
-        Ok(v) => {
-            if let Ok(parsed) = v.parse() {
-                parsed
-            } else {
-                tracing::warn!(key, value = %v, "Failed to parse env var, using default");
-                default
-            }
-        }
-        Err(_) => default,
-    }
-}
-
-fn oidc_config_from_env() -> Option<OidcConfig> {
+fn oidc_config_from_env(env: &EnvReader) -> Option<OidcConfig> {
     let issuer = env_opt("OIDC_ISSUER")?;
     Some(OidcConfig {
         provider_id: env_str("OIDC_PROVIDER_ID", "company"),
@@ -83,8 +72,8 @@ fn oidc_config_from_env() -> Option<OidcConfig> {
         client_id: env_opt("OIDC_CLIENT_ID").unwrap_or_default(),
         client_secret: env_opt("OIDC_CLIENT_SECRET").unwrap_or_default(),
         callback_url: env_opt("OIDC_CALLBACK_URL").unwrap_or_default(),
-        auto_provision: env_bool("OIDC_AUTO_PROVISION", true),
-        auto_link_verified_email: env_bool("OIDC_AUTO_LINK_VERIFIED_EMAIL", true),
+        auto_provision: env.flag("OIDC_AUTO_PROVISION", true),
+        auto_link_verified_email: env.flag("OIDC_AUTO_LINK_VERIFIED_EMAIL", true),
         allowed_domains: env_opt("OIDC_ALLOWED_DOMAINS").map_or_default(|value| {
             value
                 .split(',')
@@ -96,27 +85,11 @@ fn oidc_config_from_env() -> Option<OidcConfig> {
     })
 }
 
-/// Parse a JSON array of `{"name":"...", "value":"..."}` objects from an env
-/// var.
-fn parse_extra_env(key: &str) -> Vec<(String, String)> {
-    let raw = match env::var(key) {
-        Ok(v) if !v.is_empty() => v,
-        _ => return vec![],
-    };
-
-    #[derive(serde::Deserialize)]
-    struct Entry {
-        name: String,
-        value: String,
-    }
-
-    match serde_json::from_str::<Vec<Entry>>(&raw) {
-        Ok(entries) => entries.into_iter().map(|e| (e.name, e.value)).collect(),
-        Err(e) => {
-            tracing::warn!(key, error = %e, "Failed to parse extra env JSON");
-            vec![]
-        }
-    }
+/// One entry of `K8S_SANDBOX_EXTRA_ENV`.
+#[derive(serde::Deserialize)]
+struct ExtraEnv {
+    name: String,
+    value: String,
 }
 
 /// Read an environment variable as `Option<String>`.
@@ -257,7 +230,7 @@ fn parse_declared_loops(raw: Option<String>) -> Result<Option<Vec<DeclaredLoop>>
 pub struct DeclaredActions {
     /// Group name to the logins of its members.
     #[serde(default)]
-    pub groups: std::collections::BTreeMap<String, Vec<String>>,
+    pub groups: BTreeMap<String, Vec<String>>,
     /// Each Action's definition, kept as JSON here: `moatless-tasks` owns
     /// its shape (`action::spec::ActionSpec`) and checks it at startup.
     #[serde(default)]
@@ -288,7 +261,7 @@ fn parse_declared_actions(raw: Option<String>) -> Result<DeclaredActions, Config
 
 /// The first declared Slack entry, which a connection naming no `app_key`
 /// reads.
-fn slack_config(connections: &crate::declared_connections::DeclaredConnections) -> SlackConfig {
+fn slack_config(connections: &DeclaredConnections) -> SlackConfig {
     connections
         .slack()
         .next()
@@ -300,7 +273,7 @@ fn slack_config(connections: &crate::declared_connections::DeclaredConnections) 
 }
 
 /// The first declared Linear entry; see [`slack_config`].
-fn linear_config(connections: &crate::declared_connections::DeclaredConnections) -> LinearConfig {
+fn linear_config(connections: &DeclaredConnections) -> LinearConfig {
     connections
         .linear()
         .next()
@@ -347,20 +320,6 @@ fn parse_resource_ceiling(raw: Option<String>) -> Result<Option<ResourceCeiling>
         .map(|r| serde_json::from_str(r.trim()))
         .transpose()
         .map_err(|e| ConfigError::Invalid(format!("K8S_SANDBOX_RESOURCE_CEILING: {e}")))
-}
-
-/// Read an environment variable as a boolean (true if "true" or "1").
-fn env_bool(key: &str, default: bool) -> bool {
-    parse_bool(env::var(key).ok().as_deref(), default)
-}
-
-/// `true`/`1` turn a default-off flag on; `false`/`0` turn a default-on one off.
-fn parse_bool(value: Option<&str>, default: bool) -> bool {
-    match value {
-        Some(v) if default => v != "false" && v != "0",
-        Some(v) => v == "true" || v == "1",
-        None => default,
-    }
 }
 
 /// HTTP and gRPC server ports.
@@ -504,33 +463,42 @@ pub struct OtelConfig {
     pub service_name: String,
 }
 
+fn non_negative(raw: &str) -> Option<f64> {
+    raw.parse()
+        .ok()
+        .filter(|value: &f64| value.is_finite() && *value >= 0.0)
+}
+
 impl OtelConfig {
     const DEFAULT_SAMPLING_RATIO: f64 = 0.1;
     const DEFAULT_SERVICE_NAME: &'static str = "moatless-backend";
 
-    /// Reads directly from the environment without a `tracing::warn!` on bad
-    /// values — this runs before `startup::init_tracing` installs a subscriber,
-    /// so a warning has nowhere to land.
-    ///
-    /// [`Config::from_env`] reads the same variables into [`Config::otel`]
-    /// afterwards, once logging is live.
+    /// Keeps the default for a value it cannot read: this runs before
+    /// `startup::init_tracing` installs a subscriber, so an error has nowhere
+    /// to land. [`Config::from_env`] reads the same variables next and fails.
     pub fn from_env() -> Self {
+        Self::read(&EnvReader::new(env_opt))
+    }
+
+    fn read(env: &EnvReader) -> Self {
         Self {
             otlp_endpoint: env_opt("OTEL_EXPORTER_OTLP_ENDPOINT"),
-            sampling_ratio: env::var("OTEL_TRACES_SAMPLER_ARG")
-                .ok()
-                .and_then(|v| v.parse::<f64>().ok())
-                .filter(|ratio| ratio.is_finite() && *ratio >= 0.0)
+            sampling_ratio: env
+                .parsed(
+                    "OTEL_TRACES_SAMPLER_ARG",
+                    "a number, zero or more",
+                    non_negative,
+                )
                 .unwrap_or(Self::DEFAULT_SAMPLING_RATIO),
             service_name: env_str("OTEL_SERVICE_NAME", Self::DEFAULT_SERVICE_NAME),
         }
     }
 }
 
-/// The `T3_*` settings; a non-boolean `T3_UI_RPC_ENABLED` fails startup.
-fn t3_ui_rpc_from_env() -> Result<T3UiRpcConfig, ConfigError> {
-    Ok(T3UiRpcConfig {
-        enabled: parse_enabled("T3_UI_RPC_ENABLED", &env_str("T3_UI_RPC_ENABLED", ""))?,
+/// The `T3_*` settings.
+fn t3_ui_rpc_from_env(env: &EnvReader) -> T3UiRpcConfig {
+    T3UiRpcConfig {
+        enabled: env.flag("T3_UI_RPC_ENABLED", false),
         allowed_origins: moatless_types::auth::parse_allowed_origins(
             &env_opt("T3_UI_RPC_ALLOWED_ORIGINS").unwrap_or_default(),
         ),
@@ -544,14 +512,6 @@ fn t3_ui_rpc_from_env() -> Result<T3UiRpcConfig, ConfigError> {
         linear_default_team: env_opt("T3_UI_RPC_LINEAR_DEFAULT_TEAM")
             .map(|team| team.trim().to_ascii_uppercase())
             .filter(|team| !team.is_empty()),
-    })
-}
-
-fn parse_enabled(key: &str, value: &str) -> Result<bool, ConfigError> {
-    match value.trim().to_ascii_lowercase().as_str() {
-        "1" | "true" | "yes" | "on" => Ok(true),
-        "0" | "false" | "no" | "off" | "" => Ok(false),
-        _ => Err(ConfigError::Invalid(format!("{key} must be true or false"))),
     }
 }
 
@@ -606,7 +566,7 @@ pub struct Config {
     /// Helm's `actions` (`DECLARED_ACTIONS_JSON`).
     pub declared_actions: DeclaredActions,
     /// Helm's `connections` (`DECLARED_CONNECTIONS_JSON`), secrets read.
-    pub connections: crate::declared_connections::DeclaredConnections,
+    pub connections: DeclaredConnections,
     /// `DECLARED_WORKSPACES_JSON` and `WORKSPACE_DEFAULTS_JSON`: every
     /// Workspace there is.
     pub declared_workspaces: crate::declared_workspaces::DeclaredWorkspaces,
@@ -648,6 +608,27 @@ pub enum ConfigError {
     Invalid(String),
 }
 
+type DeclaredAccounts = (
+    Vec<DeclaredUser>,
+    BTreeMap<String, String>,
+    DeclaredConnections,
+    Vec<GitHubAppConfig>,
+);
+
+/// Helm's `auth.users`, their passwords, `connections` and its GitHub Apps.
+fn declared_accounts_from_env() -> Result<DeclaredAccounts, ConfigError> {
+    let users = crate::declared_users::parse(env_opt("DECLARED_USERS_JSON"))?;
+    let passwords = crate::declared_users::passwords(&users, env_opt)?;
+    let json = env_opt("DECLARED_CONNECTIONS_JSON");
+    let connections = crate::declared_connections::parse(json.as_deref(), &users, env_opt)?;
+    refuse_retired_adapter_env(env_opt)?;
+    let github_apps = crate::declared_github_apps::resolve(
+        crate::declared_connections::github_apps(json.as_deref())?,
+        env_opt,
+    )?;
+    Ok((users, passwords, connections, github_apps))
+}
+
 impl Config {
     /// `DATABASE_URL` alone, for `moatless-backend migrate`, which runs
     /// without the rest of the configuration [`Config::from_env`] validates.
@@ -655,7 +636,8 @@ impl Config {
         env_opt("DATABASE_URL")
     }
 
-    /// Load configuration from environment variables.
+    /// Load configuration from environment variables. A blank number or flag takes
+    /// its default; the error names every value that cannot be read.
     pub fn from_env() -> Result<Self, ConfigError> {
         // Load .env file if present (ignored in production)
         let _ = dotenvy::dotenv();
@@ -663,8 +645,11 @@ impl Config {
         let sandbox_namespace = env_str("SANDBOX_NAMESPACE", "workspaces");
         let database_url = Self::database_url_from_env();
 
-        let sandbox_provider = env_opt("SANDBOX_PROVIDER")
-            .and_then(|v| v.parse().ok())
+        let env = EnvReader::new(env_opt);
+        let sandbox_provider = env
+            .parsed("SANDBOX_PROVIDER", "kubernetes, docker or local", |raw| {
+                raw.parse().ok()
+            })
             .unwrap_or(SandboxProviderType::Kubernetes);
 
         // Namespaces running Traefik ingress pods that terminate preview
@@ -686,35 +671,19 @@ impl Config {
             namespaces
         };
 
-        let declared_users = crate::declared_users::parse(env_opt("DECLARED_USERS_JSON"))?;
-        let declared_passwords = crate::declared_users::passwords(&declared_users, env_opt)?;
-        let connections_json = env_opt("DECLARED_CONNECTIONS_JSON");
-        let connections = crate::declared_connections::parse(
-            connections_json.as_deref(),
-            &declared_users,
-            env_opt,
-        )?;
-        refuse_retired_adapter_env(env_opt)?;
+        // One unit, since each part is checked against the ones before it.
+        let (declared_users, declared_passwords, connections, declared_github_apps) =
+            env.accept(declared_accounts_from_env());
         let github_webhook_secret = connections
             .github()
             .find_map(|(_, github)| github.webhook_secret.clone());
-        let declared_github_apps = crate::declared_github_apps::resolve(
-            crate::declared_connections::github_apps(connections_json.as_deref())?,
-            env_opt,
-        )?;
 
         let mut config = Self {
             server: ServerConfig {
-                port: env_or("PORT", 8080),
-                metrics_port: env_or("METRICS_PORT", 9090),
-                grpc_port: env_or("GRPC_PORT", 50051),
-                sandbox_port: env_opt("SANDBOX_API_PORT").and_then(|v| {
-                    v.parse()
-                        .inspect_err(|_| {
-                            tracing::warn!(value = %v, "Failed to parse SANDBOX_API_PORT; binding no sandbox listener");
-                        })
-                        .ok()
-                }),
+                port: env.number_or("PORT", 8080),
+                metrics_port: env.number_or("METRICS_PORT", 9090),
+                grpc_port: env.number_or("GRPC_PORT", 50051),
+                sandbox_port: env.number("SANDBOX_API_PORT"),
                 worker_identity: env_opt("HOSTNAME")
                     .unwrap_or_else(|| format!("unknown-host-{}", uuid::Uuid::new_v4())),
             },
@@ -722,11 +691,11 @@ impl Config {
             sandbox_provider,
 
             sandbox: SandboxConfig {
-                compute_mode: compute_mode_from_env()?,
+                compute_mode: env.accept(compute_mode_from_env()),
                 namespace: sandbox_namespace.clone(),
                 image: env_str("SANDBOX_IMAGE", "aorwall/moatless-sandbox:latest"),
                 image_pull_policy: env_str("SANDBOX_IMAGE_PULL_POLICY", "Always"),
-                grpc_port: env_or("SANDBOX_GRPC_PORT", 50052),
+                grpc_port: env.number_or("SANDBOX_GRPC_PORT", 50052),
                 resources_cpu_limit: env_str("SERVER_RESOURCES_CPU_LIMIT", "1000m"),
                 resources_memory_limit: env_str("SERVER_RESOURCES_MEMORY_LIMIT", "1536Mi"),
                 resources_cpu_request: env_str("SERVER_RESOURCES_CPU_REQUEST", "200m"),
@@ -737,64 +706,76 @@ impl Config {
                 sandbox_resources_memory_limit: env_str("K8S_RESOURCE_LIMIT_MEMORY", "16Gi"),
                 ephemeral_storage: env_opt("K8S_SANDBOX_EPHEMERAL_STORAGE"),
                 ephemeral_storage_limit: env_opt("K8S_SANDBOX_EPHEMERAL_STORAGE_LIMIT"),
-                resource_ceiling: parse_resource_ceiling(env_opt("K8S_SANDBOX_RESOURCE_CEILING"))?,
-                run_as_non_root: env_bool("K8S_SANDBOX_RUN_AS_NON_ROOT", false),
-                user_namespace: env_bool("K8S_SANDBOX_USER_NAMESPACE", false),
-                read_only_root: env_bool("K8S_SANDBOX_READ_ONLY_ROOT", false),
+                resource_ceiling: env.accept(parse_resource_ceiling(env_opt(
+                    "K8S_SANDBOX_RESOURCE_CEILING",
+                ))),
+                run_as_non_root: env.flag("K8S_SANDBOX_RUN_AS_NON_ROOT", false),
+                user_namespace: env.flag("K8S_SANDBOX_USER_NAMESPACE", false),
+                read_only_root: env.flag("K8S_SANDBOX_READ_ONLY_ROOT", false),
                 shared_data_size: env_str("K8S_SANDBOX_SHARED_DATA_SIZE", "2Gi"),
-                persist_toolchain: env_bool("K8S_SANDBOX_PERSIST_TOOLCHAIN", false),
-                storage_enabled: env_bool("K8S_SANDBOX_STORAGE_ENABLED", true),
+                persist_toolchain: env.flag("K8S_SANDBOX_PERSIST_TOOLCHAIN", false),
+                storage_enabled: env.flag("K8S_SANDBOX_STORAGE_ENABLED", true),
                 storage_size: env_str("K8S_SANDBOX_STORAGE_SIZE", "3Gi"),
                 storage_class: env_opt("K8S_SANDBOX_STORAGE_CLASS"),
-                default_pvc_enabled: env_bool("K8S_SANDBOX_DEFAULT_PVC", true),
-                default_s3_enabled: env_bool("K8S_SANDBOX_DEFAULT_S3", true),
+                default_pvc_enabled: env.flag("K8S_SANDBOX_DEFAULT_PVC", true),
+                default_s3_enabled: env.flag("K8S_SANDBOX_DEFAULT_S3", true),
                 workspace_repository_secret: env_opt("SANDBOX_WORKSPACE_REPOSITORY_SECRET"),
                 workspace_repository_role_arn: env_opt("SANDBOX_WORKSPACE_REPOSITORY_ROLE_ARN"),
-                node_archive_enabled: env_bool("K8S_SANDBOX_NODE_ARCHIVE_ENABLED", false),
-                retain_storage_on_close: env_bool("SANDBOX_RETAIN_STORAGE_ON_CLOSE", true),
-                pod_startup_timeout_secs: env_or("K8S_POD_STARTUP_TIMEOUT_SECS", 120),
-                git_clone_stall_timeout_secs: env_opt("K8S_SANDBOX_GIT_CLONE_STALL_TIMEOUT_SECS")
-                    .and_then(|raw| raw.trim().parse::<u64>().ok())
+                node_archive_enabled: env.flag("K8S_SANDBOX_NODE_ARCHIVE_ENABLED", false),
+                retain_storage_on_close: env.flag("SANDBOX_RETAIN_STORAGE_ON_CLOSE", true),
+                pod_startup_timeout_secs: env.number_or("K8S_POD_STARTUP_TIMEOUT_SECS", 120),
+                git_clone_stall_timeout_secs: env
+                    .number::<u64>("K8S_SANDBOX_GIT_CLONE_STALL_TIMEOUT_SECS")
                     .filter(|secs| *secs > 0),
                 task_token_keys: env_opt("TASK_TOKEN_SECRET")
                     .filter(|key| !key.is_empty())
                     .map(|key| TokenKeys::new(key, env_csv("TASK_TOKEN_PREVIOUS_SECRETS"))),
-                user_token_ttl_secs: env_or("SANDBOX_USER_TOKEN_TTL_SECS", 2 * 3600),
-                bootstrap_token_ttl_secs: env_or("SANDBOX_BOOTSTRAP_TOKEN_TTL_SECS", 1800),
+                user_token_ttl_secs: env.number_or("SANDBOX_USER_TOKEN_TTL_SECS", 2 * 3600),
+                bootstrap_token_ttl_secs: env.number_or("SANDBOX_BOOTSTRAP_TOKEN_TTL_SECS", 1800),
                 file_mount_path: env_str(
                     "SANDBOX_FILE_MOUNT_PATH",
                     "/opt/moatless/workspace/uploads",
                 ),
-                idle_reaper_enabled: env_bool("SANDBOX_IDLE_REAPER_ENABLED", true),
-                cron_scheduler_enabled: env_bool("CRON_SCHEDULER_ENABLED", true),
-                liveness_enabled: env_bool("K8S_SANDBOX_LIVENESS_ENABLED", false),
-                liveness_period_secs: env_or("K8S_SANDBOX_LIVENESS_PERIOD_SECS", 15),
-                liveness_timeout_secs: env_or("K8S_SANDBOX_LIVENESS_TIMEOUT_SECS", 10),
-                liveness_failure_threshold: env_or("K8S_SANDBOX_LIVENESS_FAILURE_THRESHOLD", 20),
-                idle_timeout_minutes: env_or("SANDBOX_IDLE_TIMEOUT_MINUTES", 15),
-                idle_check_interval_secs: env_or("SANDBOX_IDLE_CHECK_INTERVAL_SECS", 300),
-                close_after_settled_days: env_or("TASK_CLOSE_AFTER_SETTLED_DAYS", 7),
-                task_retention_days: env_or("TASK_RETENTION_DAYS", 365),
-                settle_after_hours: env_or("TASK_SETTLE_AFTER_HOURS", 0),
-                cold_after_hours: env_or("SANDBOX_COLD_AFTER_HOURS", 24),
-                orphan_gc_enabled: env_bool("SANDBOX_ORPHAN_GC_ENABLED", true),
-                codex_refresher_interval_secs: env_or("CODEX_REFRESHER_INTERVAL_SECS", 3600),
-                max_crash_restart_count: env_or("SANDBOX_MAX_CRASH_RESTART_COUNT", 5),
-                turn_time_limit_minutes: env_or("SANDBOX_TURN_TIME_LIMIT_MINUTES", 0),
-                repo_instructions_max_bytes: instructions_max_bytes(
-                    env_opt(INSTRUCTIONS_MAX_BYTES_ENV).as_deref(),
+                idle_reaper_enabled: env.flag("SANDBOX_IDLE_REAPER_ENABLED", true),
+                cron_scheduler_enabled: env.flag("CRON_SCHEDULER_ENABLED", true),
+                liveness_enabled: env.flag("K8S_SANDBOX_LIVENESS_ENABLED", false),
+                liveness_period_secs: env.number_or("K8S_SANDBOX_LIVENESS_PERIOD_SECS", 15),
+                liveness_timeout_secs: env.number_or("K8S_SANDBOX_LIVENESS_TIMEOUT_SECS", 10),
+                liveness_failure_threshold: env
+                    .number_or("K8S_SANDBOX_LIVENESS_FAILURE_THRESHOLD", 20),
+                idle_timeout_minutes: env.number_or("SANDBOX_IDLE_TIMEOUT_MINUTES", 15),
+                idle_check_interval_secs: env.number_or("SANDBOX_IDLE_CHECK_INTERVAL_SECS", 300),
+                close_after_settled_days: env.number_or("TASK_CLOSE_AFTER_SETTLED_DAYS", 7),
+                task_retention_days: env.number_or("TASK_RETENTION_DAYS", 365),
+                settle_after_hours: env.number_or("TASK_SETTLE_AFTER_HOURS", 0),
+                cold_after_hours: env.number_or("SANDBOX_COLD_AFTER_HOURS", 24),
+                orphan_gc_enabled: env.flag("SANDBOX_ORPHAN_GC_ENABLED", true),
+                codex_refresher_interval_secs: env.number_or("CODEX_REFRESHER_INTERVAL_SECS", 3600),
+                max_crash_restart_count: env.number_or("SANDBOX_MAX_CRASH_RESTART_COUNT", 5),
+                turn_time_limit_minutes: env.number_or("SANDBOX_TURN_TIME_LIMIT_MINUTES", 0),
+                repo_instructions_max_bytes: clamp_instructions_max_bytes(
+                    env.number(INSTRUCTIONS_MAX_BYTES_ENV),
                 ),
-                task_spend_limit_usd: env_opt("TASK_SPEND_LIMIT_USD")
-                    .and_then(|usd| usd.trim().parse::<f64>().ok())
+                task_spend_limit_usd: env
+                    .parsed(
+                        "TASK_SPEND_LIMIT_USD",
+                        "a number, zero or more",
+                        non_negative,
+                    )
                     .filter(|usd| *usd > 0.0),
-                tolerations_json: env_opt("K8S_SANDBOX_TOLERATIONS"),
+                tolerations: env.json("K8S_SANDBOX_TOLERATIONS").unwrap_or_default(),
                 runtime_class_name: env_opt("K8S_SANDBOX_RUNTIME_CLASS"),
-                node_selector_json: env_opt("K8S_SANDBOX_NODE_SELECTOR"),
-                pod_annotations_json: env_opt("K8S_SANDBOX_POD_ANNOTATIONS"),
+                node_selector: env.json("K8S_SANDBOX_NODE_SELECTOR").unwrap_or_default(),
+                pod_annotations: env.json("K8S_SANDBOX_POD_ANNOTATIONS").unwrap_or_default(),
                 service_account_name: env_opt("K8S_SANDBOX_SERVICE_ACCOUNT"),
                 default_model: env_opt("DEFAULT_CLAUDE_CODE_MODEL"),
                 default_codex_model: env_str("DEFAULT_CODEX_MODEL", DEFAULT_CODEX_MODEL),
-                extra_env: parse_extra_env("K8S_SANDBOX_EXTRA_ENV"),
+                extra_env: env
+                    .json::<Vec<ExtraEnv>>("K8S_SANDBOX_EXTRA_ENV")
+                    .unwrap_or_default()
+                    .into_iter()
+                    .map(|entry| (entry.name, entry.value))
+                    .collect(),
                 claude_disallowed_tools: env_opt("K8S_SANDBOX_CLAUDE_DISALLOWED_TOOLS"),
                 cache_host_root: env_str("K8S_SANDBOX_CACHE_HOST_ROOT", "/mnt/cache"),
                 backend_service_host: env_str("K8S_BACKEND_SERVICE_HOST", "moatless-backend"),
@@ -810,8 +791,10 @@ impl Config {
                     "1Gi",
                 ),
                 docker_dind_memory_limit: env_str("K8S_SANDBOX_DOCKER_DIND_MEMORY_LIMIT", "4Gi"),
-                profiles: crate::sandbox_profiles::SandboxProfiles::from_env(env_opt)
-                    .map_err(ConfigError::Invalid)?,
+                profiles: env.accept(
+                    crate::sandbox_profiles::SandboxProfiles::from_env(env_opt)
+                        .map_err(ConfigError::Invalid),
+                ),
                 local_passthrough_env: LOCAL_PASSTHROUGH_ENV
                     .iter()
                     .filter_map(|key| Some(((*key).to_string(), env::var(key).ok()?)))
@@ -837,7 +820,7 @@ impl Config {
                 data_dir: env_str("DATA_DIR", "/data"),
                 container_data_dir: env_str("CONTAINER_DATA_DIR", "/data"),
                 backend_hostname: env_str("DOCKER_BACKEND_HOSTNAME", "moatless-backend"),
-                enable_socket_mount: env_bool("DOCKER_ENABLE_SOCKET_MOUNT", false),
+                enable_socket_mount: env.flag("DOCKER_ENABLE_SOCKET_MOUNT", false),
                 socket_path: env_str("DOCKER_SOCKET_PATH", "/var/run/docker.sock"),
                 extra_networks: env_opt("DOCKER_EXTRA_NETWORKS").map_or_default(|s| {
                     s.split(',')
@@ -845,7 +828,7 @@ impl Config {
                         .filter(|n| !n.is_empty())
                         .collect()
                 }),
-                run_as_non_root: env_bool("DOCKER_SANDBOX_RUN_AS_NON_ROOT", true),
+                run_as_non_root: env.flag("DOCKER_SANDBOX_RUN_AS_NON_ROOT", true),
             },
 
             local_sandbox: LocalSandboxConfig {
@@ -857,31 +840,31 @@ impl Config {
 
             database: DatabaseConfig {
                 url: database_url,
-                max_connections: env_or("DATABASE_MAX_CONNECTIONS", 5),
-                run_migrations: env_bool("RUN_MIGRATIONS", true),
+                max_connections: env.number_or("DATABASE_MAX_CONNECTIONS", 5),
+                run_migrations: env.flag("RUN_MIGRATIONS", true),
             },
 
-            event_handler_enabled: env_bool("EVENT_HANDLER_ENABLED", true),
+            event_handler_enabled: env.flag("EVENT_HANDLER_ENABLED", true),
 
             sse: SseConfig {
-                broadcast_capacity: env_or("SSE_BROADCAST_CAPACITY", 4096),
+                broadcast_capacity: env.number_or("SSE_BROADCAST_CAPACITY", 4096),
             },
 
             auth: AuthConfig {
-                provider: match env_opt("AUTH_PROVIDER") {
-                    Some(v) => v.parse().map_err(ConfigError::Invalid)?,
+                provider: match env.text("AUTH_PROVIDER") {
+                    Some(v) => env.accept(v.parse().map_err(ConfigError::Invalid)),
                     None => AuthProvider::default(),
                 },
                 github_required_org: env_opt("GITHUB_REQUIRED_ORG"),
-                github_pats_disabled: env_bool("GITHUB_PATS_DISABLED", false),
+                github_pats_disabled: env.flag("GITHUB_PATS_DISABLED", false),
                 auth0_domain: env_opt("AUTH0_DOMAIN"),
                 auth0_client_id: env_opt("AUTH0_CLIENT_ID"),
                 auth0_client_secret: env_opt("AUTH0_CLIENT_SECRET"),
                 auth0_callback_url: env_opt("AUTH0_CALLBACK_URL"),
                 auth0_audience: env_opt("AUTH0_AUDIENCE"),
-                oidc: oidc_config_from_env(),
-                session_max_age_secs: env_or("SESSION_MAX_AGE", 604_800),
-                session_absolute_age_secs: env_or("SESSION_ABSOLUTE_MAX_AGE", 2_592_000),
+                oidc: oidc_config_from_env(&env),
+                session_max_age_secs: env.number_or("SESSION_MAX_AGE", 604_800),
+                session_absolute_age_secs: env.number_or("SESSION_ABSOLUTE_MAX_AGE", 2_592_000),
                 frontend_url: env_str("FRONTEND_URL", "http://localhost:3000"),
                 csrf_trusted_origins: csrf_trusted_origins(env_opt),
                 cookie_domain: env_opt("COOKIE_DOMAIN"),
@@ -895,8 +878,8 @@ impl Config {
                 declared_users,
                 declared_passwords,
                 declared_github_apps,
-                break_glass_enabled: env_bool("AUTH_BREAK_GLASS_ENABLED", false),
-                cache_ttl_secs: env_or("AUTH_CACHE_TTL_SECS", 30),
+                break_glass_enabled: env.flag("AUTH_BREAK_GLASS_ENABLED", false),
+                cache_ttl_secs: env.number_or("AUTH_CACHE_TTL_SECS", 30),
                 session_jwt_secret: non_blank(env_opt("SESSION_JWT_SECRET")),
                 test_api_key: env_opt("TEST_API_KEY").map(|s| s.trim().to_string()),
 
@@ -916,43 +899,53 @@ impl Config {
 
             github_pr: GithubPrConfig {
                 webhook_secret: github_webhook_secret,
-                sender_gate: parse_github_sender_gate(env_opt("GITHUB_SENDER_GATE").as_deref())?,
+                sender_gate: env.accept(parse_github_sender_gate(
+                    env_opt("GITHUB_SENDER_GATE").as_deref(),
+                )),
                 allowed_senders: env_csv("GITHUB_ALLOWED_SENDERS"),
             },
             github_api_base: github_api_base_from_env(),
 
             linear: linear_config(&connections),
 
-            decision: DecisionConfig::from_env()?,
+            decision: env.accept(DecisionConfig::from_env()),
 
             skill: SkillConfig {
-                cache_ttl_secs: env_or("BACKEND_SKILL_CACHE_TTL_SECONDS", 3_600),
+                cache_ttl_secs: env.number_or("BACKEND_SKILL_CACHE_TTL_SECONDS", 3_600),
             },
 
-            declared_plugins: parse_declared_plugins(env_opt("PLUGIN_REPOSITORIES_JSON"))?,
-            declared_loops: parse_declared_loops(env_opt("DECLARED_LOOPS_JSON"))?,
-            declared_actions: parse_declared_actions(env_opt("DECLARED_ACTIONS_JSON"))?,
+            declared_plugins: env
+                .accept(parse_declared_plugins(env_opt("PLUGIN_REPOSITORIES_JSON"))),
+            declared_loops: env.accept(parse_declared_loops(env_opt("DECLARED_LOOPS_JSON"))),
+            declared_actions: env.accept(parse_declared_actions(env_opt("DECLARED_ACTIONS_JSON"))),
             connections,
-            declared_workspaces: crate::declared_workspaces::parse(
+            declared_workspaces: env.accept(crate::declared_workspaces::parse(
                 env_opt("DECLARED_WORKSPACES_JSON"),
                 env_opt("WORKSPACE_DEFAULTS_JSON"),
-            )?,
-            gitlab_token_to_pods: env_bool("GITLAB_TOKEN_TO_PODS", true),
-            trust_linked_senders: env_bool("AGENT_TRUST_LINKED_SENDERS", true),
-            adapter_task_visibility: parse_adapter_task_visibility(
-                env_opt("ADAPTER_TASK_VISIBILITY").as_deref(),
-            )?,
+            )),
+            gitlab_token_to_pods: env.flag("GITLAB_TOKEN_TO_PODS", true),
+            trust_linked_senders: env.flag("AGENT_TRUST_LINKED_SENDERS", true),
+            adapter_task_visibility: env
+                .accept(
+                    parse_adapter_task_visibility(env_opt("ADAPTER_TASK_VISIBILITY").as_deref())
+                        .map(Some),
+                )
+                .unwrap_or(moatless_types::task::Visibility::Private),
             github_proxy_policy_mode: match env_opt("GITHUB_PROXY_POLICY_MODE") {
-                Some(v) => v
-                    .parse()
-                    .map_err(|e| ConfigError::Invalid(format!("GITHUB_PROXY_POLICY_MODE: {e}")))?,
+                Some(v) => {
+                    env.accept(v.parse().map_err(|e| {
+                        ConfigError::Invalid(format!("GITHUB_PROXY_POLICY_MODE: {e}"))
+                    }))
+                }
                 None => crate::proxy_rules::ProxyPolicyMode::default(),
             },
-            github_proxy_policy_defaults: crate::workspace_sync::GitHubPolicyDefaults::parse(
-                env_opt("GITHUB_PROXY_POLICY_ORGS").as_deref(),
-                env_opt("GITHUB_PROXY_POLICY_RUN_AS").as_deref(),
-            )
-            .map_err(ConfigError::Invalid)?,
+            github_proxy_policy_defaults: env.accept(
+                crate::workspace_sync::GitHubPolicyDefaults::parse(
+                    env_opt("GITHUB_PROXY_POLICY_ORGS").as_deref(),
+                    env_opt("GITHUB_PROXY_POLICY_RUN_AS").as_deref(),
+                )
+                .map_err(ConfigError::Invalid),
+            ),
             secrets: SecretsConfig {
                 encryption_key: env_opt("SECRETS_ENCRYPTION_KEY"),
                 kms_key_id: env_opt("SECRETS_KMS_KEY_ID").or_else(|| env_opt("AWS_KMS_KEY_ID")),
@@ -964,18 +957,23 @@ impl Config {
                 refresh_url: codex_refresh_url_from_env(),
             },
 
-            otel: OtelConfig::from_env(),
-            t3_ui_rpc: t3_ui_rpc_from_env()?,
-            feature_flags: FeatureFlags::from_lookup(env_opt),
+            otel: OtelConfig::read(&env),
+            t3_ui_rpc: t3_ui_rpc_from_env(&env),
+            feature_flags: FeatureFlags::read(&env),
             // `vars_os`, not `vars`: `vars` panics on any non-Unicode entry, even
             // an unrelated one, and would stop the backend starting.
-            message_buffer: crate::message_buffer_config::parse(env::vars_os()),
-            http: HttpConfig::from_vars(|key| env::var(key).ok()),
-            workspace_sync: WorkspaceSyncConfig::parse(
-                env_csv("GITHUB_ORG_SYNC_ORGS"),
-                env_opt("GITHUB_ORG_SYNC_USER_ID"),
-            )
-            .map_err(ConfigError::Invalid)?,
+            message_buffer: crate::message_buffer_config::parse(
+                env::vars_os().filter_map(|(key, _)| key.into_string().ok()),
+                &env,
+            ),
+            http: HttpConfig::read(&env),
+            workspace_sync: env.accept(
+                WorkspaceSyncConfig::parse(
+                    env_csv("GITHUB_ORG_SYNC_ORGS"),
+                    env_opt("GITHUB_ORG_SYNC_USER_ID"),
+                )
+                .map_err(ConfigError::Invalid),
+            ),
             completion: CompletionConfig::parse(
                 &model_gateway_from_env(),
                 env_opt("OPENAI_API_KEY"),
@@ -983,14 +981,17 @@ impl Config {
                 env_opt("COMPLETION_MODEL"),
             ),
             model_gateway: model_gateway_from_env(),
-            agent_fallback_order: env_opt("AGENT_FALLBACK_ORDER")
-                .map_or_else(
-                    || Ok(AgentFallbackOrder::default()),
-                    |raw| AgentFallbackOrder::parse(&raw),
-                )
-                .map_err(ConfigError::Invalid)?,
+            agent_fallback_order: env.accept(
+                env_opt("AGENT_FALLBACK_ORDER")
+                    .map_or_else(
+                        || Ok(AgentFallbackOrder::default()),
+                        |raw| AgentFallbackOrder::parse(&raw),
+                    )
+                    .map_err(ConfigError::Invalid),
+            ),
             access_policies: crate::access_policies::AccessPolicies::default(),
         };
+        env.finish()?;
         config.access_policies = crate::access_policies::AccessPolicies::load(
             env_opt("ACCESS_POLICIES_JSON").as_deref(),
             env_opt("SERVICE_ACCOUNTS_JSON").as_deref(),
@@ -1341,13 +1342,13 @@ impl Config {
                 orphan_gc_enabled: false,
                 codex_refresher_interval_secs: 0,
                 max_crash_restart_count: 5,
-                node_selector_json: None,
-                pod_annotations_json: None,
+                node_selector: BTreeMap::new(),
+                pod_annotations: BTreeMap::new(),
                 turn_time_limit_minutes: 0,
                 repo_instructions_max_bytes:
                     moatless_workspace_types::instructions::DEFAULT_INSTRUCTIONS_MAX_BYTES,
                 task_spend_limit_usd: None,
-                tolerations_json: None,
+                tolerations: vec![],
                 runtime_class_name: None,
                 service_account_name: None,
                 default_model: None,

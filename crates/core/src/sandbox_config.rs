@@ -2,7 +2,20 @@
 
 use moatless_workspace_types::workspace::ResourceCeiling;
 
+use std::collections::BTreeMap;
+
 use crate::token_keys::TokenKeys;
+
+/// One Kubernetes toleration, in the pod spec's own field names.
+#[derive(Debug, Clone, Default, PartialEq, Eq, serde::Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct SandboxToleration {
+    pub key: Option<String>,
+    pub operator: Option<String>,
+    pub value: Option<String>,
+    pub effect: Option<String>,
+    pub toleration_seconds: Option<i64>,
+}
 
 /// Kubernetes compute substrate used for dynamically created sandbox pods.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -230,15 +243,15 @@ pub struct SandboxConfig {
     /// What one Task may spend over all its turns, in USD, env
     /// `TASK_SPEND_LIMIT_USD`; `None` when unset or `0`.
     pub task_spend_limit_usd: Option<f64>,
-    /// JSON tolerations array for sandbox pods, env `K8S_SANDBOX_TOLERATIONS`.
-    pub tolerations_json: Option<String>,
+    /// Sandbox pods' tolerations, env `K8S_SANDBOX_TOLERATIONS` (JSON array).
+    pub tolerations: Vec<SandboxToleration>,
     /// The `RuntimeClass` sandbox pods run under, such as gVisor's `runsc`,
     /// env `K8S_SANDBOX_RUNTIME_CLASS`. `None` takes the node's default.
     pub runtime_class_name: Option<String>,
-    /// JSON node selector for sandbox pods, env `K8S_SANDBOX_NODE_SELECTOR`.
-    pub node_selector_json: Option<String>,
-    /// JSON object of extra sandbox pod annotations, env `K8S_SANDBOX_POD_ANNOTATIONS`.
-    pub pod_annotations_json: Option<String>,
+    /// Sandbox pods' node selector, env `K8S_SANDBOX_NODE_SELECTOR` (JSON object).
+    pub node_selector: BTreeMap<String, String>,
+    /// Extra sandbox pod annotations, env `K8S_SANDBOX_POD_ANNOTATIONS` (JSON object).
+    pub pod_annotations: BTreeMap<String, String>,
     /// Sandbox pods' `ServiceAccount`, env `K8S_SANDBOX_SERVICE_ACCOUNT`.
     pub service_account_name: Option<String>,
     /// Default Claude model, forwarded to sandboxes as `DEFAULT_CLAUDE_CODE_MODEL`.

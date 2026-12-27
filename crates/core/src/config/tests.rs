@@ -1,4 +1,4 @@
-//! What the environment parses into: CSRF origins, `AuthProvider`, `parse_bool`,
+//! What the environment parses into: CSRF origins, `AuthProvider`,
 //! validation, and the `Debug` redaction that keeps secrets out of logs.
 
 use super::*;
@@ -65,27 +65,6 @@ fn auth_provider_display() {
 }
 
 // =========================================================================
-// env_bool logic
-// =========================================================================
-
-#[test]
-fn parse_bool_default_false_recognises_true_values() {
-    assert!(parse_bool(Some("true"), false));
-    assert!(parse_bool(Some("1"), false));
-    assert!(!parse_bool(Some("false"), false));
-    assert!(!parse_bool(Some("anything"), false));
-    assert!(!parse_bool(None, false));
-}
-
-#[test]
-fn parse_bool_default_true_recognises_false_values() {
-    assert!(!parse_bool(Some("false"), true));
-    assert!(!parse_bool(Some("0"), true));
-    assert!(parse_bool(Some("anything"), true));
-    assert!(parse_bool(None, true));
-}
-
-// =========================================================================
 // Config validation
 // =========================================================================
 
@@ -119,7 +98,7 @@ fn auth_provider_defaults_to_local() {
 
 #[test]
 fn auth_provider_parses_legacy_no_auth_spellings_as_local() {
-    for raw in ["", "disabled", "none", "local", "LOCAL"] {
+    for raw in ["disabled", "none", "local", "LOCAL"] {
         assert_eq!(raw.parse::<AuthProvider>().unwrap(), AuthProvider::Local);
     }
 }
@@ -559,30 +538,6 @@ fn jev_config_debug_redacts_the_key() {
     assert!(!debug.contains("tsk-real-key"), "{debug}");
     assert!(debug.contains("[REDACTED]"));
     assert!(debug.contains(DEFAULT_JEV_MODEL));
-}
-
-#[test]
-fn t3_gate_parser_accepts_enabled_values() {
-    for value in ["1", "true", "TRUE", "yes", "on", " on "] {
-        assert!(parse_enabled("T3_UI_RPC_ENABLED", value).unwrap());
-    }
-}
-
-#[test]
-fn t3_gate_parser_accepts_disabled_values() {
-    for value in ["0", "false", "FALSE", "no", "off", "", "  "] {
-        assert!(!parse_enabled("T3_UI_RPC_ENABLED", value).unwrap());
-    }
-}
-
-#[test]
-fn t3_gate_parser_rejects_invalid_values() {
-    let error = parse_enabled("T3_UI_RPC_ENABLED", "sometimes").unwrap_err();
-
-    assert!(matches!(
-        error,
-        ConfigError::Invalid(message) if message == "T3_UI_RPC_ENABLED must be true or false"
-    ));
 }
 
 // =========================================================================

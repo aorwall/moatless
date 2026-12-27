@@ -43,8 +43,8 @@ impl FromStr for AuthProvider {
     fn from_str(s: &str) -> Result<Self, Self::Err> {
         match s.to_lowercase().as_str() {
             "local" => Ok(Self::Local),
-            // Legacy spellings of the removed no-auth mode: `""`, `"disabled"`, `"none"`.
-            "" | "disabled" | "none" => {
+            // Legacy spellings of the removed no-auth mode.
+            "disabled" | "none" => {
                 tracing::warn!(
                     "AUTH_PROVIDER={s:?} is deprecated and now means local email/password \
                      auth. Set AUTH_PROVIDER=local (or leave it unset) instead."

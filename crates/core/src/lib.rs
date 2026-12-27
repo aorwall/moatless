@@ -26,6 +26,7 @@ pub mod declared_github_apps;
 pub mod declared_users;
 pub mod declared_workspaces;
 pub mod egress_zones;
+pub(crate) mod env_reader;
 pub mod error;
 pub mod events;
 pub mod feature_flags;

@@ -32,7 +32,12 @@ pub const MAX_INSTRUCTIONS_MAX_BYTES: usize = 1024 * 1024;
 /// The inline cap `raw` sets: a positive byte count up to
 /// [`MAX_INSTRUCTIONS_MAX_BYTES`], else the default.
 pub fn instructions_max_bytes(raw: Option<&str>) -> usize {
-    raw.and_then(|value| value.trim().parse::<usize>().ok())
+    clamp_instructions_max_bytes(raw.and_then(|value| value.trim().parse().ok()))
+}
+
+/// [`instructions_max_bytes`] of a value already read as a number.
+pub fn clamp_instructions_max_bytes(bytes: Option<usize>) -> usize {
+    bytes
         .filter(|bytes| *bytes > 0)
         .map_or(DEFAULT_INSTRUCTIONS_MAX_BYTES, |bytes| {
             bytes.min(MAX_INSTRUCTIONS_MAX_BYTES)

@@ -1,5 +1,7 @@
 //! Deployment feature-flag configuration.
 
+use crate::env_reader::EnvReader;
+
 /// Immutable snapshot of the deployment's reusable feature flags.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct FeatureFlags {
@@ -8,11 +10,12 @@ pub struct FeatureFlags {
 }
 
 impl FeatureFlags {
-    /// Read every feature flag once through `lookup`.
-    pub(crate) fn from_lookup(mut lookup: impl FnMut(&str) -> Option<String>) -> Self {
+    /// Read every feature flag once through `env`.
+    pub(crate) fn read(env: &EnvReader) -> Self {
+        let default = Self::default();
         Self {
-            gitlab_enabled: flag_value(lookup("FF_GITLAB_ENABLED").as_deref(), false),
-            workspace_settings: flag_value(lookup("FF_WORKSPACE_SETTINGS").as_deref(), true),
+            gitlab_enabled: env.flag("FF_GITLAB_ENABLED", default.gitlab_enabled),
+            workspace_settings: env.flag("FF_WORKSPACE_SETTINGS", default.workspace_settings),
         }
     }
 }
@@ -24,10 +27,6 @@ impl Default for FeatureFlags {
             workspace_settings: true,
         }
     }
-}
-
-fn flag_value(value: Option<&str>, default: bool) -> bool {
-    value.map_or(default, |value| value == "true" || value == "1")
 }
 
 #[cfg(test)]
@@ -50,16 +49,18 @@ mod tests {
     #[test]
     fn parses_configured_values_without_changing_the_process_environment() {
         let values = HashMap::from([
-            ("FF_GITLAB_ENABLED", "TRUE"),
+            ("FF_GITLAB_ENABLED", "true"),
             ("FF_WORKSPACE_SETTINGS", "false"),
         ]);
 
-        let flags = FeatureFlags::from_lookup(|name| values.get(name).map(ToString::to_string));
+        let flags = FeatureFlags::read(&EnvReader::new(move |name: &str| {
+            values.get(name).map(ToString::to_string)
+        }));
 
         assert_eq!(
             flags,
             FeatureFlags {
-                gitlab_enabled: false,
+                gitlab_enabled: true,
                 workspace_settings: false,
             }
         );

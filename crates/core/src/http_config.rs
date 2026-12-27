@@ -8,6 +8,8 @@ use std::time::Duration;
 
 use moatless_types::http::{HttpStreamTimeouts, HttpTimeouts};
 
+use crate::env_reader::EnvReader;
+
 /// HTTP client timeouts, one entry per integration whose bounds can differ.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct HttpConfig {
@@ -79,26 +81,25 @@ impl Default for HttpConfig {
 }
 
 impl HttpConfig {
-    /// The defaults, each overridden by the variable `var` looks up.
-    pub fn from_vars(var: impl Fn(&str) -> Option<String>) -> Self {
-        let var = &var;
+    /// The defaults, each overridden by its variable in `var`.
+    pub(crate) fn read(var: &EnvReader) -> Self {
         let d = Self::default();
         Self {
-            github: read(var, "GITHUB", d.github),
-            self_hosted_git: read(var, "SELF_HOSTED_GIT", d.self_hosted_git),
-            git_content: read(var, "GIT_CONTENT", d.git_content),
-            plugin_archive: read(var, "PLUGIN_ARCHIVE", d.plugin_archive),
-            git_proxy: read_stream(var, "GIT_PROXY", d.git_proxy),
-            github_proxy: read_stream(var, "GITHUB_PROXY", d.github_proxy),
-            model_gateway: read_stream(var, "MODEL_GATEWAY", d.model_gateway),
-            linear: read(var, "LINEAR", d.linear),
-            slack: read(var, "SLACK", d.slack),
-            identity_provider: read(var, "IDENTITY_PROVIDER", d.identity_provider),
-            decision: read(var, "DECISION", d.decision),
-            codex: read(var, "CODEX", d.codex),
-            client_traces: read(var, "CLIENT_TRACES", d.client_traces),
-            usage_limits: read(var, "USAGE_LIMITS", d.usage_limits),
-            completion: read(var, "COMPLETION", d.completion),
+            github: timeouts_of(var, "GITHUB", d.github),
+            self_hosted_git: timeouts_of(var, "SELF_HOSTED_GIT", d.self_hosted_git),
+            git_content: timeouts_of(var, "GIT_CONTENT", d.git_content),
+            plugin_archive: timeouts_of(var, "PLUGIN_ARCHIVE", d.plugin_archive),
+            git_proxy: stream_timeouts_of(var, "GIT_PROXY", d.git_proxy),
+            github_proxy: stream_timeouts_of(var, "GITHUB_PROXY", d.github_proxy),
+            model_gateway: stream_timeouts_of(var, "MODEL_GATEWAY", d.model_gateway),
+            linear: timeouts_of(var, "LINEAR", d.linear),
+            slack: timeouts_of(var, "SLACK", d.slack),
+            identity_provider: timeouts_of(var, "IDENTITY_PROVIDER", d.identity_provider),
+            decision: timeouts_of(var, "DECISION", d.decision),
+            codex: timeouts_of(var, "CODEX", d.codex),
+            client_traces: timeouts_of(var, "CLIENT_TRACES", d.client_traces),
+            usage_limits: timeouts_of(var, "USAGE_LIMITS", d.usage_limits),
+            completion: timeouts_of(var, "COMPLETION", d.completion),
         }
     }
 }
@@ -117,8 +118,8 @@ const fn stream_timeouts(connect: u64, idle: u64) -> HttpStreamTimeouts {
     }
 }
 
-fn read_stream(
-    var: &dyn Fn(&str) -> Option<String>,
+fn stream_timeouts_of(
+    var: &EnvReader,
     prefix: &str,
     default: HttpStreamTimeouts,
 ) -> HttpStreamTimeouts {
@@ -136,7 +137,7 @@ fn read_stream(
     }
 }
 
-fn read(var: &dyn Fn(&str) -> Option<String>, prefix: &str, default: HttpTimeouts) -> HttpTimeouts {
+fn timeouts_of(var: &EnvReader, prefix: &str, default: HttpTimeouts) -> HttpTimeouts {
     HttpTimeouts {
         connect: secs(
             var,
@@ -147,9 +148,9 @@ fn read(var: &dyn Fn(&str) -> Option<String>, prefix: &str, default: HttpTimeout
     }
 }
 
-/// `key` in whole seconds; zero or garbage keeps `default`.
-fn secs(var: &dyn Fn(&str) -> Option<String>, key: &str, default: Duration) -> Duration {
-    match var(key).and_then(|raw| raw.trim().parse::<u64>().ok()) {
+/// `key` in whole seconds; zero keeps `default`.
+fn secs(var: &EnvReader, key: &str, default: Duration) -> Duration {
+    match var.number::<u64>(key) {
         Some(secs) if secs > 0 => Duration::from_secs(secs),
         _ => default,
     }

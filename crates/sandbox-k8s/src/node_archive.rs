@@ -333,19 +333,15 @@ fn surviving_cleanup_nodes(records: NodeRecords, surviving: &BTreeSet<String>) -
         .collect()
 }
 
-fn node_selector(config: &Config) -> Result<Option<String>, RuntimeError> {
-    let Some(json) = config.sandbox.node_selector_json.as_deref() else {
-        return Ok(None);
-    };
-    let selector = serde_json::from_str::<BTreeMap<String, String>>(json)
-        .map_err(|error| runtime_error("parse sandbox node selector for legacy cleanup", error))?;
-    Ok((!selector.is_empty()).then(|| {
+fn node_selector(config: &Config) -> Option<String> {
+    let selector = &config.sandbox.node_selector;
+    (!selector.is_empty()).then(|| {
         selector
-            .into_iter()
+            .iter()
             .map(|(key, value)| format!("{key}={value}"))
             .collect::<Vec<_>>()
             .join(",")
-    }))
+    })
 }
 
 /// Capture the current location before teardown and resolve the nodes owed a
@@ -374,7 +370,7 @@ pub(crate) async fn prepare_remove(
         return Ok(RemovalPlan { nodes: Vec::new() });
     }
 
-    let selector = node_selector(config)?;
+    let selector = node_selector(config);
     let nodes = cluster_node_names(k8s, selector.as_deref())
         .await?
         .into_iter()

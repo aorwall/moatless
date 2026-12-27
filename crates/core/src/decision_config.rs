@@ -11,7 +11,7 @@ const DEFAULT_TYPESAFE_BASE_URL: &str = "https://api.typesafe.ai";
 
 /// The decision provider behind `POST /api/v1/decisions/pick`; `None` (env
 /// `DECISION_PROVIDER` unset or empty) disables the endpoint.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Default)]
 pub struct DecisionConfig {
     pub provider: Option<DecisionProviderConfig>,
 }
