@@ -1,5 +1,4 @@
-use crate::agent::types::StopSource;
-use moatless_types::agent::RuntimeMode;
+use crate::agent::types::{StopSource, TurnRequest};
 use tokio::sync::{mpsc, oneshot};
 use tracing::warn;
 
@@ -24,47 +23,17 @@ pub(crate) enum AgentCommand {
     /// Send a message. The ack sender is resolved with the session and run IDs
     /// once the agent confirms it processed the message.
     Send {
-        text: String,
-        model: Option<String>,
-        agent_mode: Option<String>,
-        /// Reasoning effort for the turn, in the agent's own vocabulary.
-        effort: Option<String>,
-        /// Session ID from the backend for resuming after pod restart.
-        resume_session_id: Option<String>,
-        /// The user asked for a fresh agent session: never inject into a
-        /// running one, and start the new run without `--resume`.
-        start_fresh: bool,
-        /// Where this Task's session branches from, on a fork's first turn.
-        fork: Option<crate::agent::types::ForkSource>,
-        /// The Task's Agent profile; a different one than the running
-        /// harness's rebuilds the harness before this turn.
-        agent_profile: Option<String>,
-        /// Open the Task's switch session into the profile's harness.
-        switch_harness: bool,
-        /// What the Task may still spend this turn, in USD.
-        max_budget_usd: Option<f64>,
-        /// Which tool calls wait for a person this turn.
-        runtime_mode: Option<RuntimeMode>,
-        /// The person driving this turn wants the next prompt predicted.
-        prompt_suggestions: bool,
-        /// Compact the context beside this turn.
-        background_compaction: bool,
+        request: TurnRequest,
         ack: oneshot::Sender<RunAck>,
     },
-    /// Replay an interrupted run on startup, behaving like `Send` but forcing
-    /// the resume session ID from the backend's recovery payload. Acks are
-    /// dropped: no caller waits on a `session_id`.
+    /// Replay an interrupted run on startup. Takes no ack: no caller waits on a
+    /// `session_id`.
     Recover {
-        text: String,
-        agent_mode: Option<String>,
-        effort: Option<String>,
-        model: Option<String>,
-        resume_session_id: String,
+        request: TurnRequest,
         /// The interrupted turn's original `run_id`. Reused so the recovery
         /// run's events map back to that turn instead of forking a new one.
         /// `None` for a legacy turn with no recorded `run_id`.
         run_id: Option<String>,
-        runtime_mode: Option<RuntimeMode>,
     },
     /// Stop the agent.
     ///
@@ -107,44 +76,9 @@ impl AgentHandle {
     ///
     /// The returned receiver resolves with the running run's id on injection
     /// or with `SessionInit`'s id on a new turn.
-    #[expect(
-        clippy::too_many_arguments,
-        clippy::fn_params_excessive_bools,
-        reason = "one parameter per per-Turn field the command carries"
-    )]
-    pub fn send(
-        &self,
-        text: String,
-        model: Option<String>,
-        agent_profile: Option<String>,
-        agent_mode: Option<String>,
-        effort: Option<String>,
-        resume_session_id: Option<String>,
-        start_fresh: bool,
-        fork: Option<crate::agent::types::ForkSource>,
-        switch_harness: bool,
-        max_budget_usd: Option<f64>,
-        runtime_mode: Option<RuntimeMode>,
-        prompt_suggestions: bool,
-        background_compaction: bool,
-    ) -> oneshot::Receiver<RunAck> {
-        let (ack_tx, ack_rx) = oneshot::channel();
-        self.submit(AgentCommand::Send {
-            text,
-            model,
-            agent_mode,
-            effort,
-            resume_session_id,
-            start_fresh,
-            fork,
-            agent_profile,
-            switch_harness,
-            max_budget_usd,
-            runtime_mode,
-            prompt_suggestions,
-            background_compaction,
-            ack: ack_tx,
-        });
+    pub fn send(&self, request: TurnRequest) -> oneshot::Receiver<RunAck> {
+        let (ack, ack_rx) = oneshot::channel();
+        self.submit(AgentCommand::Send { request, ack });
         ack_rx
     }
 
@@ -176,32 +110,10 @@ impl AgentHandle {
 
     /// Replay an interrupted agent run on sandbox startup.
     ///
-    /// `resume_session_id` is forced through as `--resume <id>` so the run
-    /// picks up the on-disk Claude session JSONL state from the PVC; recovery
-    /// is best-effort and takes no ack.
-    #[expect(
-        clippy::too_many_arguments,
-        reason = "one parameter per per-Turn field the command carries"
-    )]
-    pub fn recover(
-        &self,
-        text: String,
-        agent_mode: Option<String>,
-        effort: Option<String>,
-        model: Option<String>,
-        resume_session_id: String,
-        run_id: Option<String>,
-        runtime_mode: Option<RuntimeMode>,
-    ) {
-        self.submit(AgentCommand::Recover {
-            text,
-            agent_mode,
-            effort,
-            model,
-            resume_session_id,
-            run_id,
-            runtime_mode,
-        });
+    /// `request.resume_session_id` names the interrupted Session, so the run
+    /// picks up its on-disk state; recovery is best-effort and takes no ack.
+    pub fn recover(&self, request: TurnRequest, run_id: Option<String>) {
+        self.submit(AgentCommand::Recover { request, run_id });
     }
 }
 
@@ -225,7 +137,7 @@ mod tests {
     async fn stop_waits_for_room_in_a_full_queue() {
         let (handle, mut command_rx) = AgentHandle::channel();
         for _ in 0..COMMAND_CAPACITY {
-            handle.recover(String::new(), None, None, None, String::new(), None, None);
+            handle.recover(TurnRequest::default(), None);
         }
         let stopper = handle.clone();
         let stop = tokio::spawn(async move { stopper.stop(StopSource::User).await.await });

@@ -58,19 +58,7 @@ async fn coordinator_service_arms_and_fires_scheduled_wakeup() {
 
     let (ack_tx, _ack_rx) = oneshot::channel();
     tx.try_send(AgentCommand::Send {
-        text: "go".to_string(),
-        model: None,
-        agent_mode: None,
-        effort: None,
-        resume_session_id: None,
-        start_fresh: false,
-        fork: None,
-        agent_profile: None,
-        switch_harness: false,
-        max_budget_usd: None,
-        runtime_mode: None,
-        prompt_suggestions: false,
-        background_compaction: false,
+        request: TurnRequest::text("go"),
         ack: ack_tx,
     })
     .expect("channel open");

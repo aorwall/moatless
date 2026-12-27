@@ -26,7 +26,7 @@ use crate::agent::harness::{
 };
 use crate::agent::heartbeat::Heartbeat;
 use crate::agent::scheduled_job::{JobInjector, LateInjector, ScheduledJobRegistry};
-use crate::agent::types::{ResumeSession, StopSource};
+use crate::agent::types::{ResumeSession, StopSource, TurnRequest};
 use crate::backend_client::{BackendClient, DownloadedUpload};
 use crate::config::{Config, test_support::minimal_config};
 use crate::credentials::recovery::{CODEX_AUTH_JSON, CredentialFailureDetector};

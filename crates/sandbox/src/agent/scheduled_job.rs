@@ -14,6 +14,7 @@ use tokio_util::sync::CancellationToken;
 use tracing::{info, warn};
 
 use crate::agent::handle::AgentHandle;
+use crate::agent::types::TurnRequest;
 
 /// Lets the registry hand a synthetic user message back to the running agent.
 ///
@@ -39,9 +40,7 @@ impl JobInjector for AgentHandle {
     async fn inject(&self, _idempotency_key: &str, text: String) {
         // The job has nothing to ack; drop the receiver so the lifecycle task
         // doesn't wait. The coordinator's session-id resolution still works.
-        drop(self.send(
-            text, None, None, None, None, None, false, None, false, None, None, false, false,
-        ));
+        drop(self.send(TurnRequest::text(text)));
     }
 }
 

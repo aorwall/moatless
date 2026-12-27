@@ -28,7 +28,7 @@ use crate::agent::harness::{
 use crate::agent::heartbeat::{HEARTBEAT_TICK_INTERVAL, Heartbeat};
 use crate::agent::retry::{MAX_RETRIES, compute_backoff, is_retryable_harness_error};
 use crate::agent::scheduled_job::{JobKind, ScheduledJobRegistry};
-use crate::agent::types::{AgentStatus, ForkSource, ResumeSession, StopSource};
+use crate::agent::types::{AgentStatus, ResumeSession, StopSource, TurnRequest};
 use crate::agent::wakeup_job::WakeupJob;
 use crate::backend_client::BackendClient;
 use crate::commands::CommandRegistry;
@@ -70,7 +70,7 @@ pub(crate) struct CoordinatorService {
     retry: Option<PendingRetry>,
     /// Sends that arrived during that backoff, submitted right after the retry
     /// so they join its turn. A Send that ran first would take its place.
-    held_sends: VecDeque<SendCommand>,
+    held_sends: VecDeque<HeldSend>,
 
     // ── Circuit breaker ──────────────────────────────────────────────────────
     /// Consecutive terminal failures without a successful idle transition.
@@ -132,23 +132,12 @@ pub(crate) struct CoordinatorService {
 struct PendingRetry {
     at: tokio::time::Instant,
     run_id: String,
-    input: Input,
+    request: TurnRequest,
 }
 
-struct SendCommand {
-    text: String,
-    model: Option<String>,
-    agent_mode: Option<String>,
-    effort: Option<String>,
-    resume_session_id: Option<String>,
-    start_fresh: bool,
-    fork: Option<ForkSource>,
-    agent_profile: Option<String>,
-    switch_harness: bool,
-    max_budget_usd: Option<f64>,
-    runtime_mode: Option<RuntimeMode>,
-    prompt_suggestions: bool,
-    background_compaction: bool,
+/// A Send waiting for the retry ahead of it.
+struct HeldSend {
+    request: TurnRequest,
     ack: oneshot::Sender<RunAck>,
 }
 
@@ -545,64 +534,25 @@ impl CoordinatorService {
                     if let Some(retry) = self.retry.take() {
                         info!(attempt = self.retry_attempt, "Retry timer fired, re-driving turn");
                         self.resubmit(retry).await;
-                        for send in std::mem::take(&mut self.held_sends) {
-                            self.handle_send_command(&task_id, send).await;
+                        for HeldSend { request, ack } in std::mem::take(&mut self.held_sends) {
+                            self.handle_send_command(&task_id, request, ack).await;
                         }
                     }
                 }
 
                 cmd = command_rx.recv() => {
                     match cmd {
-                        Some(AgentCommand::Send {
-                            text,
-                            model,
-                            agent_mode,
-                            effort,
-                            resume_session_id,
-                            start_fresh,
-                            fork,
-                            agent_profile,
-                            switch_harness,
-                            max_budget_usd,
-                            runtime_mode,
-                            prompt_suggestions,
-                            background_compaction,
-                            ack,
-                        }) => {
-                            let send = SendCommand {
-                                text,
-                                model,
-                                agent_mode,
-                                effort,
-                                resume_session_id,
-                                start_fresh,
-                                fork,
-                                agent_profile,
-                                switch_harness,
-                                max_budget_usd,
-                                runtime_mode,
-                                prompt_suggestions,
-                                background_compaction,
-                                ack,
-                            };
+                        Some(AgentCommand::Send { request, ack }) => {
                             if self.retry.is_none() {
-                                self.handle_send_command(&task_id, send).await;
-                            } else if self.changes_profile(send.agent_profile.as_deref()) {
+                                self.handle_send_command(&task_id, request, ack).await;
+                            } else if self.changes_profile(request.agent_profile.as_deref()) {
                                 self.give_up_retry(&task_id).await;
-                                self.handle_send_command(&task_id, send).await;
+                                self.handle_send_command(&task_id, request, ack).await;
                             } else {
-                                self.held_sends.push_back(send);
+                                self.held_sends.push_back(HeldSend { request, ack });
                             }
                         }
-                        Some(AgentCommand::Recover {
-                            text,
-                            agent_mode,
-                            effort,
-                            model,
-                            resume_session_id,
-                            run_id,
-                            runtime_mode,
-                        }) => {
+                        Some(AgentCommand::Recover { request, run_id }) => {
                             // A replayed run also gets a fresh recovery budget.
                             self.credential_recovery_attempts = 0;
 
@@ -619,20 +569,8 @@ impl CoordinatorService {
                             // reached Ready, so the `--resume` this drives sees
                             // the interrupted run's history.
                             let (throwaway_tx, _throwaway_rx) = oneshot::channel();
-                            let input = match self.build_input(
-                                text,
-                                model,
-                                agent_mode,
-                                effort,
-                                Some(resume_session_id),
-                                false,
-                                // A recovery replays a run that already had a
-                                // Session of its own; the fork it may have
-                                // started from is long spent.
-                                None,
-                                false,
-                            ).await {
-                                Ok(input) => Input { runtime_mode, ..input },
+                            let input = match self.build_input(request).await {
+                                Ok(input) => input,
                                 Err(err) => {
                                     warn!(error = %err, "Failed to build recovery input; skipping");
                                     continue;
@@ -744,7 +682,7 @@ impl CoordinatorService {
         self.retry = self.coordinator.turn_input().map(|input| PendingRetry {
             at: tokio::time::Instant::now() + backoff,
             run_id: self.coordinator.current_run_id().to_string(),
-            input: input.clone(),
+            request: TurnRequest::from(input),
         });
     }
 
@@ -759,33 +697,9 @@ impl CoordinatorService {
     /// Submit a failed turn again, under its own Run and with this moment's
     /// credentials and session.
     async fn resubmit(&mut self, retry: PendingRetry) {
-        let PendingRetry { run_id, input, .. } = retry;
-        self.coordinator.resume_run(run_id);
-        let resume_session_id = match input.resume {
-            Some(ResumeSession::WithId(id)) => Some(id),
-            Some(ResumeSession::Last) | None => None,
-        };
-        match self
-            .build_input(
-                input.text,
-                input.model,
-                input.mode,
-                input.effort,
-                resume_session_id,
-                input.start_fresh,
-                input.fork,
-                input.switch_harness,
-            )
-            .await
-        {
-            Ok(built) => {
-                let input = Input {
-                    max_budget_usd: input.max_budget_usd,
-                    runtime_mode: input.runtime_mode,
-                    prompt_suggestions: input.prompt_suggestions,
-                    background_compaction: input.background_compaction,
-                    ..built
-                };
+        self.coordinator.resume_run(retry.run_id);
+        match self.build_input(retry.request).await {
+            Ok(input) => {
                 let (throwaway_tx, _throwaway_rx) = oneshot::channel();
                 if self.coordinator.submit(input, throwaway_tx).await.is_err() {
                     // HarnessClosed — signal loop will see None next.
@@ -880,7 +794,12 @@ impl CoordinatorService {
         }
     }
 
-    async fn handle_send_command(&mut self, task_id: &str, send: SendCommand) {
+    async fn handle_send_command(
+        &mut self,
+        task_id: &str,
+        mut request: TurnRequest,
+        ack: oneshot::Sender<RunAck>,
+    ) {
         // A fresh user Send gets a fresh credential-recovery budget: the
         // per-prompt cap is scoped to one prompt, and one that joins a turn in
         // flight leaves that turn's budget alone.
@@ -894,7 +813,7 @@ impl CoordinatorService {
                 consecutive_errors = self.consecutive_errors,
                 "Circuit breaker: rejecting send"
             );
-            drop(send.ack);
+            drop(ack);
             self.coordinator
                 .events
                 .publish_sandbox_event(
@@ -916,45 +835,29 @@ impl CoordinatorService {
 
         // A turn in flight keeps its harness: dropping the ack leaves the batch
         // unacked, so the dispatcher redelivers it once the turn ends.
-        if !self.ensure_profile(send.agent_profile.as_deref()).await {
-            drop(send.ack);
+        if !self.ensure_profile(request.agent_profile.as_deref()).await {
+            drop(ack);
             return;
         }
 
-        if send.model.is_some() {
-            self.last_model = send.model;
+        if request.model.is_some() {
+            self.last_model = request.model;
         }
+        request.model = self.last_model.clone();
         // `None` only on a send that bypassed the backend (`send_directly`),
         // which must not drop a supervised Task to full access.
-        self.last_runtime_mode = send.runtime_mode.or(self.last_runtime_mode);
+        self.last_runtime_mode = request.runtime_mode.or(self.last_runtime_mode);
+        request.runtime_mode = self.last_runtime_mode;
 
-        let input = match self
-            .build_input(
-                send.text,
-                self.last_model.clone(),
-                send.agent_mode,
-                send.effort,
-                send.resume_session_id,
-                send.start_fresh,
-                send.fork,
-                send.switch_harness,
-            )
-            .await
-        {
-            Ok(input) => Input {
-                max_budget_usd: send.max_budget_usd,
-                runtime_mode: self.last_runtime_mode,
-                prompt_suggestions: send.prompt_suggestions,
-                background_compaction: send.background_compaction,
-                ..input
-            },
+        let input = match self.build_input(request).await {
+            Ok(input) => input,
             Err(err) => {
                 warn!(error = %err, "Failed to build input; dropping ack");
-                drop(send.ack);
+                drop(ack);
                 return;
             }
         };
-        if self.coordinator.submit(input, send.ack).await.is_err() {
+        if self.coordinator.submit(input, ack).await.is_err() {
             // HarnessClosed — the signal loop will see None next.
         }
     }
@@ -1112,25 +1015,11 @@ impl CoordinatorService {
             .await;
     }
 
-    /// Build a harness [`Input`] for a single Turn, resolving credentials,
-    /// system prompt, and resume from per-Turn sources — mirroring
-    /// `session::spawn_session`.
-    #[allow(
-        clippy::too_many_arguments,
-        reason = "one Turn's inputs; grouping them into a struct only moves the argument list"
-    )]
-    async fn build_input(
-        &self,
-        text: String,
-        model: Option<String>,
-        agent_mode: Option<String>,
-        effort: Option<String>,
-        resume_session_id: Option<String>,
-        start_fresh: bool,
-        fork: Option<ForkSource>,
-        switch_harness: bool,
-    ) -> Result<Input, String> {
-        let continues_session = !start_fresh && fork.is_none() && !switch_harness;
+    /// Build the harness [`Input`] for `request`, resolving credentials, system
+    /// prompt, and resume from per-Turn sources.
+    async fn build_input(&self, request: TurnRequest) -> Result<Input, String> {
+        let continues_session =
+            !request.start_fresh && request.fork.is_none() && !request.switch_harness;
         let system_prompt = session_system_prompt(
             self.backend_client.as_ref(),
             &self.config.task_id,
@@ -1192,29 +1081,55 @@ impl CoordinatorService {
                 .await
                 .as_deref()
                 .unwrap_or(""),
-            resume_session_id.as_deref(),
+            request.resume_session_id.as_deref(),
             harness_family,
-            start_fresh,
+            request.start_fresh,
             self.config.continues_last_session,
         );
 
         Ok(Input {
             id: InputId(uuid::Uuid::new_v4().to_string()),
-            text,
-            model,
-            mode: agent_mode,
-            effort,
+            text: request.text,
+            model: request.model,
+            mode: request.agent_mode,
+            effort: request.effort,
             resume,
-            start_fresh,
-            fork,
-            switch_harness,
-            max_budget_usd: None,
-            runtime_mode: None,
-            prompt_suggestions: false,
-            background_compaction: false,
+            start_fresh: request.start_fresh,
+            fork: request.fork,
+            switch_harness: request.switch_harness,
+            max_budget_usd: request.max_budget_usd,
+            runtime_mode: request.runtime_mode,
+            prompt_suggestions: request.prompt_suggestions,
+            background_compaction: request.background_compaction,
             env,
             system_prompt,
         })
+    }
+}
+
+/// The request behind an [`Input`], for a retry to build again with that
+/// moment's credentials and session.
+impl From<&Input> for TurnRequest {
+    fn from(input: &Input) -> Self {
+        Self {
+            text: input.text.clone(),
+            model: input.model.clone(),
+            agent_mode: input.mode.clone(),
+            effort: input.effort.clone(),
+            resume_session_id: match &input.resume {
+                Some(ResumeSession::WithId(id)) => Some(id.clone()),
+                Some(ResumeSession::Last) | None => None,
+            },
+            start_fresh: input.start_fresh,
+            fork: input.fork.clone(),
+            // A retry runs on the harness its turn failed on.
+            agent_profile: None,
+            switch_harness: input.switch_harness,
+            max_budget_usd: input.max_budget_usd,
+            runtime_mode: input.runtime_mode,
+            prompt_suggestions: input.prompt_suggestions,
+            background_compaction: input.background_compaction,
+        }
     }
 }
 

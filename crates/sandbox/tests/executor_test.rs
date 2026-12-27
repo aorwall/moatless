@@ -19,7 +19,7 @@ use std::time::Duration;
 use moatless_sandbox::agent::agent_state::AgentState;
 use moatless_sandbox::agent::handle::spawn_agent;
 use moatless_sandbox::agent::prompt::{PendingPrompt, PromptResponse, PromptToolName};
-use moatless_sandbox::agent::types::{AgentStatus, StopSource};
+use moatless_sandbox::agent::types::{AgentStatus, StopSource, TurnRequest};
 use moatless_sandbox::backend_client::{BackendClient, DownloadedUpload};
 use moatless_sandbox::config::Config;
 use moatless_sandbox::credentials::Dispatcher;
@@ -633,21 +633,10 @@ async fn agent_handle_send_triggers_actor() {
     // Send directly to agent handle — coordinator will try to start a session.
     // It will fail (no real CLI) but the send itself should not panic.
     // Drop the ack receiver since we don't need it.
-    let _ack_rx = test_task_context(&state).await.agent_handle.send(
-        "test message".to_string(),
-        None,
-        None,
-        None,
-        None,
-        None,
-        false,
-        None,  // fork
-        false, // switch_harness
-        None,  // max_budget_usd
-        None,  // runtime_mode
-        false, // prompt_suggestions
-        false, // background_compaction
-    );
+    let _ack_rx = test_task_context(&state)
+        .await
+        .agent_handle
+        .send(TurnRequest::text("test message"));
 
     // Give the coordinator service time to process
     tokio::time::sleep(Duration::from_millis(500)).await;
@@ -688,21 +677,10 @@ async fn agent_handle_rapid_fire_send_no_panic() {
     // Send 10 messages rapidly — coordinator processes them without panic or deadlock.
     // Drop ack receivers since we only care about channel stability.
     for i in 0..10 {
-        let _ack_rx = test_task_context(&state).await.agent_handle.send(
-            format!("rapid message {i}"),
-            None,
-            None,
-            None,
-            None,
-            None,
-            false,
-            None,  // fork
-            false, // switch_harness
-            None,  // max_budget_usd
-            None,  // runtime_mode
-            false, // prompt_suggestions
-            false, // background_compaction
-        );
+        let _ack_rx = test_task_context(&state)
+            .await
+            .agent_handle
+            .send(TurnRequest::text(format!("rapid message {i}")));
     }
 
     // Give the coordinator service time to attempt processing
@@ -737,36 +715,14 @@ async fn agent_handle_send_after_stop_does_not_panic() {
     // A stop terminates the active turn, not the lifecycle service. A later send
     // can be accepted by the command channel; in this test environment it then
     // fails at CLI startup and drops the ack.
-    let ack1 = test_task_context(&state).await.agent_handle.send(
-        "should be ignored".to_string(),
-        None,
-        None,
-        None,
-        None,
-        None,
-        false,
-        None,  // fork
-        false, // switch_harness
-        None,  // max_budget_usd
-        None,  // runtime_mode
-        false, // prompt_suggestions
-        false, // background_compaction
-    );
-    let ack2 = test_task_context(&state).await.agent_handle.send(
-        "also ignored".to_string(),
-        None,
-        None,
-        None,
-        None,
-        None,
-        false,
-        None,  // fork
-        false, // switch_harness
-        None,  // max_budget_usd
-        None,  // runtime_mode
-        false, // prompt_suggestions
-        false, // background_compaction
-    );
+    let ack1 = test_task_context(&state)
+        .await
+        .agent_handle
+        .send(TurnRequest::text("should be ignored"));
+    let ack2 = test_task_context(&state)
+        .await
+        .agent_handle
+        .send(TurnRequest::text("also ignored"));
 
     // Ack receivers should resolve with error (sender dropped when startup fails).
     assert!(ack1.await.is_err(), "ack should fail after stop");
@@ -788,21 +744,7 @@ async fn agent_handle_concurrent_send_from_multiple_tasks() {
     for i in 0..5 {
         let handle = test_task_context(&state).await.agent_handle.clone();
         join_handles.push(tokio::spawn(async move {
-            let _ack_rx = handle.send(
-                format!("concurrent task {i}"),
-                None,
-                None,
-                None,
-                None,
-                None,
-                false,
-                None,  // fork
-                false, // switch_harness
-                None,  // max_budget_usd
-                None,  // runtime_mode
-                false, // prompt_suggestions
-                false, // background_compaction
-            );
+            let _ack_rx = handle.send(TurnRequest::text(format!("concurrent task {i}")));
         }));
     }
 

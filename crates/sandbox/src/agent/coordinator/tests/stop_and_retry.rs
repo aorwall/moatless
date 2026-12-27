@@ -67,19 +67,10 @@ fn send_on(
 ) -> oneshot::Receiver<RunAck> {
     let (ack, rx) = oneshot::channel();
     tx.try_send(AgentCommand::Send {
-        text: text.to_string(),
-        model: None,
-        agent_mode: None,
-        effort: None,
-        resume_session_id: None,
-        start_fresh: false,
-        fork: None,
-        agent_profile: agent_profile.map(str::to_string),
-        switch_harness: false,
-        max_budget_usd: None,
-        runtime_mode: None,
-        prompt_suggestions: false,
-        background_compaction: false,
+        request: TurnRequest {
+            agent_profile: agent_profile.map(str::to_string),
+            ..TurnRequest::text(text)
+        },
         ack,
     })
     .expect("channel open");
@@ -253,13 +244,12 @@ async fn a_recovered_turn_retries_its_own_text() {
         Arc::clone(&inputs),
     ));
     tx.try_send(AgentCommand::Recover {
-        text: "continue the work".to_string(),
-        agent_mode: None,
-        effort: None,
-        model: Some("m".to_string()),
-        resume_session_id: "s".to_string(),
+        request: TurnRequest {
+            model: Some("m".to_string()),
+            resume_session_id: Some("s".to_string()),
+            ..TurnRequest::text("continue the work")
+        },
         run_id: Some("run-0".to_string()),
-        runtime_mode: None,
     })
     .expect("channel open");
     tokio::time::sleep(PAST_EVERY_RETRY).await;

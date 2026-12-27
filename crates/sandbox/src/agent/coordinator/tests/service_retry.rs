@@ -29,19 +29,7 @@ async fn coordinator_service_failed_execution_sets_error_on_agent_state() {
 
     let (ack_tx, _ack_rx) = oneshot::channel();
     tx.try_send(AgentCommand::Send {
-        text: "do the thing".to_string(),
-        model: None,
-        agent_mode: None,
-        effort: None,
-        resume_session_id: None,
-        start_fresh: false,
-        fork: None,
-        agent_profile: None,
-        switch_harness: false,
-        max_budget_usd: None,
-        runtime_mode: None,
-        prompt_suggestions: false,
-        background_compaction: false,
+        request: TurnRequest::text("do the thing"),
         ack: ack_tx,
     })
     .expect("channel open");
@@ -110,19 +98,7 @@ async fn coordinator_service_retryable_failure_retries_then_completes() {
 
     let (ack_tx, _ack_rx) = oneshot::channel();
     tx.try_send(AgentCommand::Send {
-        text: "do the thing".to_string(),
-        model: None,
-        agent_mode: None,
-        effort: None,
-        resume_session_id: None,
-        start_fresh: false,
-        fork: None,
-        agent_profile: None,
-        switch_harness: false,
-        max_budget_usd: None,
-        runtime_mode: None,
-        prompt_suggestions: false,
-        background_compaction: false,
+        request: TurnRequest::text("do the thing"),
         ack: ack_tx,
     })
     .expect("channel open");
@@ -213,19 +189,7 @@ async fn coordinator_service_circuit_breaker_trips_after_consecutive_errors() {
     for _ in 0..3 {
         let (ack_tx, ack_rx) = oneshot::channel();
         tx.try_send(AgentCommand::Send {
-            text: "do the thing".to_string(),
-            model: None,
-            agent_mode: None,
-            effort: None,
-            resume_session_id: None,
-            start_fresh: false,
-            fork: None,
-            agent_profile: None,
-            switch_harness: false,
-            max_budget_usd: None,
-            runtime_mode: None,
-            prompt_suggestions: false,
-            background_compaction: false,
+            request: TurnRequest::text("do the thing"),
             ack: ack_tx,
         })
         .expect("channel open");
@@ -238,19 +202,7 @@ async fn coordinator_service_circuit_breaker_trips_after_consecutive_errors() {
     // The fourth Send trips the breaker: its ack is dropped without executing.
     let (ack_tx, ack_rx) = oneshot::channel();
     tx.try_send(AgentCommand::Send {
-        text: "one more".to_string(),
-        model: None,
-        agent_mode: None,
-        effort: None,
-        resume_session_id: None,
-        start_fresh: false,
-        fork: None,
-        agent_profile: None,
-        switch_harness: false,
-        max_budget_usd: None,
-        runtime_mode: None,
-        prompt_suggestions: false,
-        background_compaction: false,
+        request: TurnRequest::text("one more"),
         ack: ack_tx,
     })
     .expect("channel open");

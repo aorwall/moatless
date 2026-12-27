@@ -13,11 +13,12 @@ use crate::files::uploads::fetch_uploads_for_messages;
 use crate::state::{SandboxState, TaskContext};
 use crate::writer_admission::WriterPermit;
 use moatless_types::message::is_slash_command;
+use sandbox_proto::PendingAgentDelivery;
 
 use super::handle::resolve_agent_harness;
 use super::harness::trajectory::{WriteTarget, session_text};
 use super::prompt::{PromptResponse, PromptToolName};
-use super::types::{AgentStatus, runtime_mode_from_wire};
+use super::types::{AgentStatus, ForkSource, TurnRequest, runtime_mode_from_wire};
 
 /// Spawn a detached task whose panic is logged rather than swallowed by a bare
 /// `tokio::spawn`.
@@ -129,9 +130,7 @@ async fn send_directly(state: &SandboxState, task_id: &str, text: String) {
     // Nothing to ack here, but the permit still waits on acceptance: the
     // lifecycle task takes this command off an unbounded channel, so the turn
     // starts after the send returns.
-    let ack_rx = admitted.context.agent_handle.send(
-        text, None, None, None, None, None, false, None, false, None, None, false, false,
-    );
+    let ack_rx = admitted.context.agent_handle.send(TurnRequest::text(text));
     hold_until_accepted(state.clone(), admitted.permit, ack_rx);
 }
 
@@ -228,7 +227,7 @@ async fn dispatch_pending_messages_for_context(
     };
 
     let mut deliveries = deliveries.into_iter();
-    let Some(delivery) = deliveries.next() else {
+    let Some(mut delivery) = deliveries.next() else {
         return;
     };
     let deferred =
@@ -239,7 +238,7 @@ async fn dispatch_pending_messages_for_context(
     // reads them. A fetch that fails does not block dispatch — the rest of the
     // message is still worth delivering — but it does get named in the prompt
     // below, because the "Saved to:" line for that file is now a lie.
-    let file_ids = delivery.file_ids.clone();
+    let file_ids = std::mem::take(&mut delivery.file_ids);
     let failed_uploads = if file_ids.is_empty() {
         Vec::new()
     } else {
@@ -252,30 +251,14 @@ async fn dispatch_pending_messages_for_context(
         .await
     };
 
-    let uuids = delivery.message_uuids.clone();
-    let text = delivery.prompt_text;
-    let model = delivery.model;
-    let agent_profile = delivery.agent_profile;
-    let agent_mode = delivery.agent_mode;
-    let effort = delivery.effort;
-    let max_budget_usd = delivery.max_budget_usd;
-    let runtime_mode = runtime_mode_from_wire(delivery.runtime_mode.as_deref());
-    let prompt_suggestions = delivery.prompt_suggestions;
-    let background_compaction = delivery.background_compaction;
-    let resume_session_id = delivery.resume_session_id;
-    let start_fresh = delivery.start_fresh;
-    let switch_harness = delivery.switch_harness;
-    let fork = delivery.fork.map(|fork| crate::agent::types::ForkSource {
-        source_session_id: fork.source_session_id,
-        source_message_uuid: fork.source_message_uuid,
-        source_agent_turn_id: fork.source_agent_turn_id,
-    });
-    let skills = delivery.skills;
+    let uuids = std::mem::take(&mut delivery.message_uuids);
+    let skills = std::mem::take(&mut delivery.skills);
+    let mut request = turn_request(delivery);
 
     // A delivery with neither text nor skills has nothing to open a turn with.
     // Skills alone are enough: they frontload into the prompt below, so a start
     // request that carries only skills still runs.
-    if text.is_empty() && skills.is_empty() {
+    if request.text.is_empty() && skills.is_empty() {
         return;
     }
 
@@ -286,7 +269,7 @@ async fn dispatch_pending_messages_for_context(
     // A standing skill leads every fresh session. A resumed one gets only the
     // skills this delivery names, which the backend limits to the turn's own.
     // Applied after the gate above, so a standing skill cannot open a turn.
-    let skills = if is_slash_command(&text) {
+    let skills = if is_slash_command(&request.text) {
         // A preamble ahead of `/compact` turns the command into plain text.
         if !skills.is_empty() {
             info!(
@@ -295,20 +278,11 @@ async fn dispatch_pending_messages_for_context(
             );
         }
         Vec::new()
-    } else if resume_session_id.is_some() {
+    } else if request.resume_session_id.is_some() {
         skills
     } else {
         let skills = crate::agent::skills::with_always_frontloaded(&state.config, skills);
-        match continued_session_text(
-            &state,
-            &context,
-            agent_profile.as_deref(),
-            fork.is_some(),
-            switch_harness,
-            start_fresh,
-        )
-        .await
-        {
+        match continued_session_text(&state, &context, &request).await {
             Some(conversation) => {
                 crate::agent::skills::not_loaded_in(&state.config, skills, &conversation).await
             }
@@ -317,50 +291,51 @@ async fn dispatch_pending_messages_for_context(
     };
 
     // Frontloading turns the requested skills into the prompt's leading preamble.
-    let mut text = crate::agent::skills::frontload_skills(&state.config, &skills, &text).await;
+    request.text =
+        crate::agent::skills::frontload_skills(&state.config, &skills, &request.text).await;
 
     // Every requested skill may have failed to resolve, leaving a skills-only
     // delivery with an empty prompt: nothing to send, so don't open a turn.
-    if text.is_empty() {
+    if request.text.is_empty() {
         return;
     }
-    if !is_slash_command(&text)
+    if !is_slash_command(&request.text)
         && let Some(notice) =
-            crate::agent::skill_refs::unresolved_notice(&state.config, &text).await
+            crate::agent::skill_refs::unresolved_notice(&state.config, &request.text).await
     {
-        text.insert_str(0, &notice);
+        request.text.insert_str(0, &notice);
     }
     // A preamble ahead of `/compact` turns the command into plain text, so the
     // note waits for the next turn.
-    let system_notes = if is_slash_command(&text) {
+    let system_notes = if is_slash_command(&request.text) {
         None
     } else {
         context.take_system_notes()
     };
     if let Some(note) = &system_notes {
-        text.insert_str(0, note);
+        request.text.insert_str(0, note);
     }
 
     // After both emptiness gates, so a note about a file nobody will read cannot
     // be the whole turn; and last in the text, so it sits after the attachment
     // lines it contradicts.
     if let Some(note) = crate::files::uploads::failed_upload_note(&failed_uploads) {
-        text.push_str(&note);
+        request.text.push_str(&note);
     }
 
     info!(
         message_count = uuids.len(),
         deferred_count = deferred,
-        text_len = text.len(),
+        text_len = request.text.len(),
         skill_count = skills.len(),
-        model = ?model,
-        agent_profile = ?agent_profile,
-        agent_mode = ?agent_mode,
-        effort = ?effort,
-        resume_session_id = ?resume_session_id,
-        start_fresh,
-        switch_harness,
-        forked_from = ?fork.as_ref().map(|f| &f.source_session_id),
+        model = ?request.model,
+        agent_profile = ?request.agent_profile,
+        agent_mode = ?request.agent_mode,
+        effort = ?request.effort,
+        resume_session_id = ?request.resume_session_id,
+        start_fresh = request.start_fresh,
+        switch_harness = request.switch_harness,
+        forked_from = ?request.fork.as_ref().map(|f| &f.source_session_id),
         "Dispatching messages to agent"
     );
 
@@ -374,21 +349,7 @@ async fn dispatch_pending_messages_for_context(
 
     // Send to agent lifecycle task — it handles injection vs new session.
     // Ack is deferred until the agent confirms it processed the message.
-    let ack_rx = context.agent_handle.send(
-        text,
-        model,
-        agent_profile,
-        agent_mode,
-        effort,
-        resume_session_id,
-        start_fresh,
-        fork,
-        switch_harness,
-        max_budget_usd,
-        runtime_mode,
-        prompt_suggestions,
-        background_compaction,
-    );
+    let ack_rx = context.agent_handle.send(request);
 
     if uuids.is_empty() {
         // No rows to ack, but the same turn: the admission still has to outlive
@@ -456,6 +417,29 @@ async fn dispatch_pending_messages_for_context(
     }
 }
 
+/// The Turn `delivery` asks for, its skills, files and message ids aside.
+fn turn_request(delivery: PendingAgentDelivery) -> TurnRequest {
+    TurnRequest {
+        text: delivery.prompt_text,
+        model: delivery.model,
+        agent_mode: delivery.agent_mode,
+        effort: delivery.effort,
+        resume_session_id: delivery.resume_session_id,
+        start_fresh: delivery.start_fresh,
+        fork: delivery.fork.map(|fork| ForkSource {
+            source_session_id: fork.source_session_id,
+            source_message_uuid: fork.source_message_uuid,
+            source_agent_turn_id: fork.source_agent_turn_id,
+        }),
+        agent_profile: delivery.agent_profile,
+        switch_harness: delivery.switch_harness,
+        max_budget_usd: delivery.max_budget_usd,
+        runtime_mode: runtime_mode_from_wire(delivery.runtime_mode.as_deref()),
+        prompt_suggestions: delivery.prompt_suggestions,
+        background_compaction: delivery.background_compaction,
+    }
+}
+
 /// How long to wait before re-fetching pending messages after a dropped ack —
 /// enough for a follow-up agent start attempt to succeed (and ack) or fail
 /// definitively, without hammering `GetPendingMessages` in a tight loop.
@@ -468,19 +452,18 @@ const REDISPATCH_BACKOFF: Duration = Duration::from_secs(15);
 async fn continued_session_text(
     state: &SandboxState,
     context: &TaskContext,
-    agent_profile: Option<&str>,
-    fork: bool,
-    switch_harness: bool,
-    start_fresh: bool,
+    request: &TurnRequest,
 ) -> Option<String> {
-    let harness = agent_profile
+    let harness = request
+        .agent_profile
+        .as_deref()
         .or(state.config.agent_profile.as_deref())
         .and_then(|raw| resolve_agent_harness(raw).ok())?;
-    let target = if fork {
+    let target = if request.fork.is_some() {
         WriteTarget::Fork
-    } else if switch_harness {
+    } else if request.switch_harness {
         WriteTarget::Switch
-    } else if !start_fresh && harness.resumes_last_session() {
+    } else if !request.start_fresh && harness.resumes_last_session() {
         if !crate::task_context::continues_last_session(
             &state.config,
             &context.task_id,

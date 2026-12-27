@@ -29,6 +29,50 @@ pub struct ForkSource {
     pub source_agent_turn_id: Option<String>,
 }
 
+/// What one Turn was asked to run, as the backend delivered it.
+///
+/// A send, a recovery and a retry each list every field, so one added here does
+/// not compile until all three set it. The coordinator adds the per-Turn context
+/// (credentials, system prompt, session) when it builds the harness `Input`.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct TurnRequest {
+    pub text: String,
+    pub model: Option<String>,
+    pub agent_mode: Option<String>,
+    /// Reasoning effort, in the agent's own vocabulary.
+    pub effort: Option<String>,
+    /// The Session to resume when the pod knows none of its own.
+    pub resume_session_id: Option<String>,
+    /// The user asked for a fresh agent session: never inject into a running
+    /// one, and start the new run without `--resume`.
+    pub start_fresh: bool,
+    /// Where this Task's session branches from, on a fork's first turn.
+    pub fork: Option<ForkSource>,
+    /// The Task's Agent profile; a different one than the running harness's
+    /// rebuilds the harness before this turn.
+    pub agent_profile: Option<String>,
+    /// Open the Task's switch session into the profile's harness.
+    pub switch_harness: bool,
+    /// What the Task may still spend this turn, in USD.
+    pub max_budget_usd: Option<f64>,
+    /// Which tool calls wait for a person this turn.
+    pub runtime_mode: Option<RuntimeMode>,
+    /// The person driving this turn wants the next prompt predicted.
+    pub prompt_suggestions: bool,
+    /// Compact the context beside this turn.
+    pub background_compaction: bool,
+}
+
+impl TurnRequest {
+    /// A request that leaves every setting at its default.
+    pub fn text(text: impl Into<String>) -> Self {
+        Self {
+            text: text.into(),
+            ..Self::default()
+        }
+    }
+}
+
 impl Serialize for ResumeSession {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         match self {

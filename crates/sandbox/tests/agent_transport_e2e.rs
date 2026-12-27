@@ -26,7 +26,7 @@ use moatless_sandbox::agent::harness::{
     ClaudeConfig, ErrorClass, HarnessError, HarnessRuntime, Input, Outcome, Rejection,
     SessionImpact, Signal,
 };
-use moatless_sandbox::agent::types::{AgentStatus, ResumeSession, StopSource};
+use moatless_sandbox::agent::types::{AgentStatus, ResumeSession, StopSource, TurnRequest};
 use moatless_sandbox::backend_client::BackendClient;
 use moatless_sandbox::config::{AgentConfig, Config};
 use moatless_sandbox::credentials::Dispatcher;
@@ -387,21 +387,10 @@ async fn run_agent_roundtrip() {
     let (handle, agent_state, events, _tmp) = spawn_test_agent("claude-code");
 
     // `send` resolves on SessionInit (session started), not on completion.
-    let ack = handle.send(
-        TEST_PROMPT.to_string(),
-        Some(claude_test_model()),
-        None,  // agent_profile → claude-code
-        None,  // agent_mode
-        None,  // effort
-        None,  // resume_session_id
-        false, // start_fresh
-        None,  // fork
-        false, // switch_harness
-        None,  // max_budget_usd
-        None,  // runtime_mode
-        false, // prompt_suggestions
-        false, // background_compaction
-    );
+    let ack = handle.send(TurnRequest {
+        model: Some(claude_test_model()),
+        ..TurnRequest::text(TEST_PROMPT)
+    });
     let ack = tokio::time::timeout(Duration::from_secs(90), ack)
         .await
         .expect("timed out waiting for session start")
@@ -436,21 +425,11 @@ async fn run_codex_roundtrip() {
     init_tracing();
     let (handle, agent_state, _events, _tmp) = spawn_test_agent("codex");
 
-    let ack = handle.send(
-        TEST_PROMPT.to_string(),
-        Some(codex_test_model()),
-        Some("codex".to_string()),
-        None,  // agent_mode
-        None,  // effort
-        None,  // resume_session_id
-        false, // start_fresh
-        None,  // fork
-        false, // switch_harness
-        None,  // max_budget_usd
-        None,  // runtime_mode
-        false, // prompt_suggestions
-        false, // background_compaction
-    );
+    let ack = handle.send(TurnRequest {
+        model: Some(codex_test_model()),
+        agent_profile: Some("codex".to_string()),
+        ..TurnRequest::text(TEST_PROMPT)
+    });
     let session_id = tokio::time::timeout(Duration::from_secs(90), ack)
         .await
         .expect("timed out waiting for Codex session start")
@@ -481,21 +460,10 @@ async fn run_agent_resume() {
     let (handle, agent_state, _events, tmp) = spawn_test_agent("claude-code");
 
     // ── Turn 1: fresh session on actor A ────────────────────────────────────
-    let ack = handle.send(
-        TEST_PROMPT.to_string(),
-        Some(claude_test_model()),
-        None,  // agent_profile → claude-code
-        None,  // agent_mode
-        None,  // effort
-        None,  // resume_session_id → fresh
-        false, // start_fresh
-        None,  // fork
-        false, // switch_harness
-        None,  // max_budget_usd
-        None,  // runtime_mode
-        false, // prompt_suggestions
-        false, // background_compaction
-    );
+    let ack = handle.send(TurnRequest {
+        model: Some(claude_test_model()),
+        ..TurnRequest::text(TEST_PROMPT)
+    });
     let session_id = tokio::time::timeout(Duration::from_secs(90), ack)
         .await
         .expect("turn 1: timed out waiting for session start")
@@ -512,21 +480,11 @@ async fn run_agent_resume() {
     let (handle, agent_state, _events2) = spawn_test_agent_in(&tmp, "claude-code");
 
     // ── Turn 2: resume the turn-1 session by id on actor B ───────────────────
-    let ack = handle.send(
-        "What is 3+3? Reply with only the number.".to_string(),
-        Some(claude_test_model()),
-        None,                     // agent_profile → claude-code
-        None,                     // agent_mode
-        None,                     // effort
-        Some(session_id.clone()), // resume_session_id → resume turn 1
-        false,                    // start_fresh
-        None,                     // fork
-        false,                    // switch_harness
-        None,                     // max_budget_usd
-        None,                     // runtime_mode
-        false,                    // prompt_suggestions
-        false,                    // background_compaction
-    );
+    let ack = handle.send(TurnRequest {
+        model: Some(claude_test_model()),
+        resume_session_id: Some(session_id.clone()),
+        ..TurnRequest::text("What is 3+3? Reply with only the number.")
+    });
     let resumed_id = tokio::time::timeout(Duration::from_secs(90), ack)
         .await
         .expect("turn 2: timed out waiting for session start")

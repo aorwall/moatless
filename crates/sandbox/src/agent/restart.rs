@@ -1,6 +1,6 @@
 use std::collections::BTreeMap;
 
-use crate::agent::types::runtime_mode_from_wire;
+use crate::agent::types::{TurnRequest, runtime_mode_from_wire};
 use crate::agent::wake_note::{self, WakeNote};
 use crate::init::InitPhase;
 use crate::state::{SandboxState, TaskContext};
@@ -570,15 +570,25 @@ async fn recover_interrupted_run(
             let stop_cause = state.stop_cause.read().await.clone();
             let note = origin.restart_note(&context.checkout_dir, stop_cause.as_deref());
             let prompt_text = format!("{note}{}", turn.prompt_text);
-            context.agent_handle.recover(
-                prompt_text,
-                turn.agent_mode,
-                turn.effort,
-                turn.model,
-                turn.session_id,
-                turn.run_id,
-                runtime_mode_from_wire(turn.runtime_mode.as_deref()),
-            );
+            let request = TurnRequest {
+                text: prompt_text,
+                model: turn.model,
+                agent_mode: turn.agent_mode,
+                effort: turn.effort,
+                resume_session_id: Some(turn.session_id),
+                start_fresh: false,
+                // The turn opened its own Session, so its fork is spent.
+                fork: None,
+                // A recovery runs on the harness the pod started with.
+                agent_profile: None,
+                switch_harness: false,
+                runtime_mode: runtime_mode_from_wire(turn.runtime_mode.as_deref()),
+                // The recovery payload carries none of these.
+                max_budget_usd: None,
+                prompt_suggestions: false,
+                background_compaction: false,
+            };
+            context.agent_handle.recover(request, turn.run_id);
         }
         Ok(None) => {
             tracing::debug!(task_id = %task_id, "No interrupted run to recover");

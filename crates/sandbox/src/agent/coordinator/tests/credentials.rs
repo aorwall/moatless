@@ -124,19 +124,7 @@ fn service_with_credentials(
 fn send_text(tx: &mpsc::Sender<AgentCommand>, text: &str) {
     let (ack_tx, _ack_rx) = oneshot::channel();
     tx.try_send(AgentCommand::Send {
-        text: text.to_string(),
-        model: None,
-        agent_mode: None,
-        effort: None,
-        resume_session_id: None,
-        start_fresh: false,
-        fork: None,
-        agent_profile: None,
-        switch_harness: false,
-        max_budget_usd: None,
-        runtime_mode: None,
-        prompt_suggestions: false,
-        background_compaction: false,
+        request: TurnRequest::text(text),
         ack: ack_tx,
     })
     .expect("channel open");

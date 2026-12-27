@@ -289,19 +289,11 @@ fn send_on(
     ack: oneshot::Sender<RunAck>,
 ) -> AgentCommand {
     AgentCommand::Send {
-        text: text.to_string(),
-        model: model.map(str::to_string),
-        agent_mode: None,
-        effort: None,
-        resume_session_id: None,
-        start_fresh: false,
-        fork: None,
-        agent_profile: agent_profile.map(str::to_string),
-        switch_harness: false,
-        max_budget_usd: None,
-        runtime_mode: None,
-        prompt_suggestions: false,
-        background_compaction: false,
+        request: TurnRequest {
+            model: model.map(str::to_string),
+            agent_profile: agent_profile.map(str::to_string),
+            ..TurnRequest::text(text)
+        },
         ack,
     }
 }
