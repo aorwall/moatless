@@ -211,17 +211,10 @@ pub const CONCERNS: &[Concern] = &[
         slice: 7,
     },
     Concern {
-        name: "workspace credentials",
-        owner: "moatless-workspaces",
-        roots: &[],
-        tables: &["workspace_credentials"],
-        slice: 8,
-    },
-    Concern {
         name: "plugins",
         owner: "moatless-workspaces",
         roots: &["crates/workspaces/src/plugin/dao"],
-        tables: &["plugin_activations", "plugin_skills", "plugins"],
+        tables: &["plugin_skills", "plugins"],
         slice: 8,
     },
     Concern {
