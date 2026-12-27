@@ -1346,7 +1346,8 @@ message SearchFileContentsRequest {
 
 message SearchFileContentsResponse {
   repeated FileContentMatch matches = 1;
-  // More matched than `matches` carries, or the search stopped at its deadline.
+  // More matched than `matches` carries, in all or in one file, or the search
+  // stopped at its deadline.
   bool truncated = 2;
   // Why `query` is not a valid pattern; set only when `use_regex` was asked for,
   // and the search then ran it as a literal.

@@ -4,6 +4,8 @@ use std::path::PathBuf;
 
 use ignore::WalkBuilder;
 
+use super::links::linked_file;
+
 /// A file name match result. `matches` carries the ranking score so the
 /// frontend can order/highlight results.
 #[derive(Debug, Clone)]
@@ -18,7 +20,7 @@ const HARD_MAX_RESULTS: usize = 500;
 /// Search for files by substring match on the file name or path.
 ///
 /// Walks with the `ignore` crate (respects `.gitignore`, skips hidden dirs) on
-/// a blocking thread pool, ranks hits (exact > prefix > contains >
+/// a blocking thread pool, lists a link to a file in the workspace, ranks hits (exact > prefix > contains >
 /// path-contains), and caps at `max_results`.
 pub async fn search_files_by_name(
     workspace_dir: &str,
@@ -65,8 +67,16 @@ fn walk_and_rank(
 
     let mut scored: Vec<(i32, usize, String)> = Vec::new();
 
+    let canonical = workspace.canonicalize().ok();
     for entry in walker.flatten() {
-        if !entry.file_type().is_some_and(|ft| ft.is_file()) {
+        let listed = entry.file_type().is_some_and(|kind| {
+            kind.is_file()
+                || (kind.is_symlink()
+                    && canonical
+                        .as_deref()
+                        .is_some_and(|root| linked_file(root, entry.path()).is_some()))
+        });
+        if !listed {
             continue;
         }
 
@@ -204,6 +214,32 @@ mod tests {
         // Only src/main.rs matches via path-contains; the directory itself is skipped.
         assert_eq!(results.len(), 1);
         assert_eq!(results[0].path, "src/main.rs");
+    }
+
+    #[tokio::test]
+    async fn search_lists_links_to_workspace_files_only() {
+        let outside = TempDir::new().unwrap();
+        std::fs::write(outside.path().join("secret.md"), "").unwrap();
+        let tmp = TempDir::new().unwrap();
+        std::fs::create_dir_all(tmp.path().join("docs/.git")).unwrap();
+        std::fs::write(tmp.path().join("docs/AGENTS.md"), "").unwrap();
+        std::fs::write(tmp.path().join("docs/.git/config"), "").unwrap();
+        let link = |target: &std::path::Path, name: &str| {
+            std::os::unix::fs::symlink(target, tmp.path().join(name)).unwrap();
+        };
+        link("docs/AGENTS.md".as_ref(), "link-file.md");
+        link(&outside.path().join("secret.md"), "link-outside.md");
+        link(outside.path(), "link-outside-dir");
+        link(".".as_ref(), "link-loop");
+        link("link-self".as_ref(), "link-self");
+        link("docs/.git/config".as_ref(), "link-config");
+        link("missing".as_ref(), "link-missing");
+
+        let results = search_files_by_name(tmp.path().to_str().unwrap(), "link-", false, 0)
+            .await
+            .unwrap();
+        let paths: Vec<&str> = results.iter().map(|r| r.path.as_str()).collect();
+        assert_eq!(paths, ["link-file.md"]);
     }
 
     #[tokio::test]

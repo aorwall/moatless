@@ -3,6 +3,7 @@
 mod binary;
 pub mod content_search;
 pub mod git;
+mod links;
 pub mod read_write;
 pub mod review;
 pub mod search;

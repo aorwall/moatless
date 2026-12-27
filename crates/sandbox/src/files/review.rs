@@ -369,6 +369,7 @@ async fn large_untracked(
     let sniffed = on_disk.to_path_buf();
     let binary = tokio::task::spawn_blocking(move || super::binary::starts_binary(&sniffed))
         .await
+        // reason: a failed sniff reports the file as omitted, which hides nothing.
         .unwrap_or_default();
     if binary {
         let _ = write!(diff, "\nBinary files /dev/null and {new} differ");
