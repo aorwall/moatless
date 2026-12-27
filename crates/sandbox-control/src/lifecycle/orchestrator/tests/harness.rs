@@ -271,6 +271,7 @@ impl AgentStopPort for RecordingAgentStop {
         &self,
         _task_id: &str,
         _reason: SandboxStopReason,
+        _run_id: Option<&str>,
     ) -> moatless_ports::sandbox::AgentStopOutcome {
         self.log.lock().expect("lock").push("stop_agent".into());
         moatless_ports::sandbox::AgentStopOutcome::Stopped

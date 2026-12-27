@@ -18,11 +18,11 @@ use crate::{
     GetGitStatusResponse, GetTaskScriptsRequest, JoinTaskRequest, ListFilesRequest,
     ListGitRefsRequest, ListGitRefsResponse, NotifyMessagesRequest, ReadFileRequest,
     ReadFileResponse, RefreshCredentialRequest, ResolveApprovalRequest, ResolveApprovalResponse,
-    SearchFilesByNameRequest, SearchFilesByNameResponse, StopAgentRequest, SyncWorkspaceRequest,
-    SyncWorkspaceResponse, TaskScript, TerminalAttachRequest, TerminalAttachStreamEvent,
-    TerminalClearRequest, TerminalCloseRequest, TerminalOpenRequest, TerminalResizeRequest,
-    TerminalRestartRequest, TerminalSessionSnapshot, TerminalWriteRequest, WatchBrowserTabsRequest,
-    WriteFileIfUnchangedRequest, WriteFileRequest,
+    SearchFilesByNameRequest, SearchFilesByNameResponse, StopAgentRequest, StopAgentResponse,
+    SyncWorkspaceRequest, SyncWorkspaceResponse, TaskScript, TerminalAttachRequest,
+    TerminalAttachStreamEvent, TerminalClearRequest, TerminalCloseRequest, TerminalOpenRequest,
+    TerminalResizeRequest, TerminalRestartRequest, TerminalSessionSnapshot, TerminalWriteRequest,
+    WatchBrowserTabsRequest, WriteFileIfUnchangedRequest, WriteFileRequest,
 };
 use tonic::Streaming;
 use tonic::service::interceptor::InterceptedService;
@@ -136,27 +136,31 @@ impl SandboxClient {
     /// Stop the running agent. `source` is echoed on the terminal
     /// `agent.stopped` event so the stop is attributed to its initiator.
     pub async fn stop_agent(&self, source: crate::AgentStopSource) -> Result<(), tonic::Status> {
-        self.stop_agent_for_task(None, source).await
+        self.stop_agent_for_task(None, source, None).await.map(drop)
     }
 
+    /// [`Self::stop_agent`] for one Task of a shared sandbox, and only while its
+    /// agent is still on `run_id` when one is named.
     pub async fn stop_agent_for_task(
         &self,
         task_id: Option<&str>,
         source: crate::AgentStopSource,
-    ) -> Result<(), tonic::Status> {
+        run_id: Option<&str>,
+    ) -> Result<StopAgentResponse, tonic::Status> {
         let mut client = self.client.clone();
         let result = tokio::time::timeout(SHORT_RPC_TIMEOUT, async {
             client
                 .stop_agent(StopAgentRequest {
                     source: source.into(),
                     task_id: task_id.map(str::to_string),
+                    run_id: run_id.map(str::to_string),
                 })
                 .await
         })
         .await;
 
         match result {
-            Ok(Ok(_)) => Ok(()),
+            Ok(Ok(response)) => Ok(response.into_inner()),
             Ok(Err(e)) => Err(e),
             Err(_) => Err(tonic::Status::deadline_exceeded(
                 "StopAgent gRPC request timed out",

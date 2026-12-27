@@ -156,9 +156,20 @@ pub struct ThreadTurn {
     /// Start a new agent session for this turn: T3's `freshContext`, which
     /// `/clear` arms. Earlier Messages stay in the transcript.
     pub start_fresh: bool,
+    /// Stop the active turn first, so this one runs next: T3's "Stop and send".
+    /// One step with the send, which stops nothing when it is refused or
+    /// replayed.
+    pub restart: Option<RestartTurn>,
     /// The JSON Schema of the result this turn is asked to submit: T3's
     /// `outputSchema`.
     pub output_schema: Option<serde_json::Value>,
+}
+
+/// What a [`ThreadTurn::restart`] stops.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct RestartTurn {
+    /// The Turn the person saw running, as in [`ThreadCommandSink::interrupt`].
+    pub turn_number: Option<i32>,
 }
 
 /// A new Thread, as this surface understood it.
@@ -932,7 +943,15 @@ pub trait ThreadCommandSink: Send + Sync {
 
     /// Stop the turn in flight, leaving the session up: the Sandbox keeps
     /// running, so the next turn starts in the same working copy.
-    async fn interrupt(&self, viewer: &ScopeContext, task_id: &str) -> Result<(), CommandRefusal>;
+    ///
+    /// `turn_number` is the Turn the person saw running; once it has ended this
+    /// stops nothing and succeeds. `None` stops whatever is running.
+    async fn interrupt(
+        &self,
+        viewer: &ScopeContext,
+        task_id: &str,
+        turn_number: Option<i32>,
+    ) -> Result<(), CommandRefusal>;
 
     /// Stop the session, which in Moatless is stopping the Sandbox. Compute is
     /// released and the working copy is left for the next start; the client
@@ -940,14 +959,14 @@ pub trait ThreadCommandSink: Send + Sync {
     async fn stop(&self, viewer: &ScopeContext, task_id: &str) -> Result<(), CommandRefusal>;
 
     /// End an agent that ignored [`Self::interrupt`], as
-    /// [`force_stop_agent`](moatless_tasks::task::service::force_stop_agent)
+    /// [`force_stop_agent`](moatless_tasks::task::stop::force_stop_agent)
     /// describes. `turn_number` is the Turn the viewer saw ignore it.
     async fn force_stop(
         &self,
         viewer: &ScopeContext,
         task_id: &str,
         turn_number: Option<i32>,
-    ) -> Result<moatless_tasks::task::service::ForceStop, CommandRefusal>;
+    ) -> Result<moatless_tasks::task::stop::ForceStop, CommandRefusal>;
 
     /// Set how long this thread's Sandbox may sit idle before Moatless stops
     /// it. `0` disables the idle stop; the value lives on the Task, which is

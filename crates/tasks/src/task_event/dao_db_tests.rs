@@ -22,6 +22,16 @@ async fn seed_task(pool: &PgPool, task_id: &str) {
 /// Append an `agent` event, in call order — `id` is a bigserial, so call order
 /// is log order, which is exactly what the dedupe compares on.
 async fn log_agent_event(repo: &PgTaskEventDao, task_id: &str, event_id: &str, sub: &str) {
+    log_turn_event(repo, task_id, event_id, sub, Some(1)).await;
+}
+
+async fn log_turn_event(
+    repo: &PgTaskEventDao,
+    task_id: &str,
+    event_id: &str,
+    sub: &str,
+    turn_number: Option<i32>,
+) {
     repo.insert_event(&InsertTaskEvent {
         event_id: event_id.to_string(),
         task_id: task_id.to_string(),
@@ -29,7 +39,7 @@ async fn log_agent_event(repo: &PgTaskEventDao, task_id: &str, event_id: &str, s
         sub_type: sub.to_string(),
         is_error: sub == "error",
         agent_profile: Some("claude-code".to_string()),
-        turn_number: Some(1),
+        turn_number,
         payload: serde_json::json!({}),
         timestamp: "2026-07-12T00:00:00.000Z".to_string(),
     })
@@ -96,6 +106,27 @@ async fn a_stop_after_the_run_completed_is_dropped(pool: PgPool) {
             .await
             .unwrap(),
         "a stop racing the agent's own completion has nothing to add"
+    );
+}
+
+/// A Stop pressed as a turn ends is logged after the queued message's turn
+/// started, and must not be handled as a stop of that one.
+#[sqlx::test]
+async fn a_late_stop_of_an_ended_turn_is_dropped_though_the_next_one_started(pool: PgPool) {
+    seed_task(&pool, "task-a").await;
+    let repo = PgTaskEventDao(pool.clone());
+
+    log_turn_event(&repo, "task-a", "started-1", "started", Some(1)).await;
+    log_turn_event(&repo, "task-a", "completed-1", "completed", Some(1)).await;
+    log_turn_event(&repo, "task-a", "started-2", "started", Some(2)).await;
+    log_turn_event(&repo, "task-a", "stopped-1", "stopped", Some(1)).await;
+    log_turn_event(&repo, "task-a", "stopped-any", "stopped", None).await;
+
+    let terminal = |event| repo.agent_run_already_terminal("task-a", event);
+    assert!(terminal("stopped-1").await.unwrap());
+    assert!(
+        terminal("stopped-any").await.unwrap(),
+        "without a turn, the newest run-state event decides"
     );
 }
 

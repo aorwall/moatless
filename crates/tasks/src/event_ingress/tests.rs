@@ -97,6 +97,14 @@ impl TaskTurnDao for RecordingTurns {
         unreachable!("latest_running_signals is the live-status path, not ingress")
     }
 
+    async fn run_of_turn(
+        &self,
+        _task_id: &str,
+        _turn_number: i32,
+    ) -> Result<Option<String>, sqlx::Error> {
+        unreachable!("run_of_turn is a stop's, not the ingress path")
+    }
+
     async fn latest_turn_number(&self, _task_id: &str) -> Result<Option<i32>, sqlx::Error> {
         Ok(Some(1))
     }

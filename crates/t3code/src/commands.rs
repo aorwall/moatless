@@ -26,12 +26,14 @@ use base64::Engine;
 use super::dao::{Conversation, ConversationDao};
 use super::ports::{
     AgentCatalogSource, AttachmentKind, CommandRefusal, ForkThread, NewThread, QuestionAnswer,
-    QueueChange, SettleScripts, SkillCatalog, ThreadCommandSink, ThreadIssueRef, ThreadMeta,
-    ThreadPullRequestRef, ThreadTurn, TurnAttachment,
+    QueueChange, RestartTurn, SettleScripts, SkillCatalog, ThreadCommandSink, ThreadIssueRef,
+    ThreadMeta, ThreadPullRequestRef, ThreadTurn, TurnAttachment,
 };
 use super::providers;
 use crate::message_context::inline_message_text;
-use crate::projection::{ACTION_REQUEST_PREFIX, HELD_ANSWER_PREFIX, TASK_REQUEST_PREFIX};
+use crate::projection::{
+    ACTION_REQUEST_PREFIX, HELD_ANSWER_PREFIX, TASK_REQUEST_PREFIX, turn_number_of_thread_run,
+};
 use crate::skills;
 use moatless_tasks::task::group::{GroupExpectation, TaskGroup};
 use moatless_tasks::task_request::service::Release;
@@ -90,7 +92,9 @@ pub async fn dispatch(
         }
         "thread.meta.update" => meta_update(ctx, viewer, command).await?,
         "thread.turn.interrupt" => {
-            ctx.sink.interrupt(viewer, thread_id(command)?).await?;
+            let thread = thread_id(command)?;
+            let turn_number = turn_of_run_field(command, thread, "runId");
+            ctx.sink.interrupt(viewer, thread, turn_number).await?;
         }
         "thread.session.stop" => {
             ctx.sink.stop(viewer, thread_id(command)?).await?;
@@ -309,6 +313,13 @@ pub(crate) async fn dispatch_result(ctx: &CommandContext<'_>) -> Result<Value, C
     Ok(json!({ "sequence": sequence.max(0) }))
 }
 
+/// The Turn the run id in `field` names. `None` for a run without one, such as
+/// one still starting, and for a client that names no run: that stop then ends
+/// whatever is running.
+fn turn_of_run_field(command: &Value, thread: &str, field: &str) -> Option<i32> {
+    turn_number_of_thread_run(thread, command.get(field)?.as_str()?)
+}
+
 /// A turn, with or without the create that T3 folds into the same frame.
 async fn turn_start(
     ctx: &CommandContext<'_>,
@@ -334,6 +345,10 @@ async fn turn_start(
     let effort = selected_effort(command);
     let attachments = attachments(message)?;
     let queue = command.get("dispatchMode").and_then(Value::as_str) == Some("queue");
+    let restart =
+        (command.get("restart").and_then(Value::as_bool) == Some(true)).then(|| RestartTurn {
+            turn_number: turn_of_run_field(command, &task_id, "targetRunId"),
+        });
     let start_fresh = command.get("freshContext").and_then(Value::as_bool) == Some(true);
     let output_schema = command
         .get("outputSchema")
@@ -383,6 +398,7 @@ async fn turn_start(
                         queue,
                         // A new Task's first turn has no session to leave.
                         start_fresh: false,
+                        restart: None,
                         output_schema,
                     }),
                     provision: false,
@@ -423,6 +439,7 @@ async fn turn_start(
                 skills,
                 queue,
                 start_fresh,
+                restart,
                 output_schema,
             },
         )
@@ -840,6 +857,7 @@ async fn regenerate_title(
                 skills: Vec::new(),
                 queue: true,
                 start_fresh: false,
+                restart: None,
                 output_schema: None,
             },
         )

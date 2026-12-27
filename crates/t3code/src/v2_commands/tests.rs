@@ -13,8 +13,14 @@ fn refusal(command: Value) -> CommandRefusal {
 
 #[test]
 fn renamed_commands_keep_their_fields_under_the_v1_type() {
-    let command = v1(json!({ "type": "run.interrupt", "threadId": "task-1", "commandId": "c1" }));
+    let command = v1(json!({
+        "type": "run.interrupt",
+        "threadId": "task-1",
+        "commandId": "c1",
+        "runId": "task-1:3"
+    }));
     assert_eq!(command["type"], json!("thread.turn.interrupt"));
+    assert_eq!(command["runId"], json!("task-1:3"));
     assert_eq!(command["threadId"], json!("task-1"));
     let stop = v1(json!({
         "type": "thread.stop",
@@ -110,31 +116,34 @@ fn message_dispatch_refuses_a_deferred_start() {
 }
 
 #[test]
-fn a_restart_interrupts_the_turn_then_queues_the_message() {
-    for command in [
-        json!({
-            "type": "message.dispatch",
-            "threadId": "task-1",
-            "messageId": "m1",
-            "dispatchMode": { "type": "restart_active", "targetRunId": "task-1:3" }
-        }),
-        json!({
-            "type": "message.dispatch",
-            "threadId": "task-1",
-            "messageId": "m1",
-            "deliveryIntent": "restart",
-            "dispatchMode": { "type": "start_immediately" }
-        }),
+fn a_restart_is_one_queued_send_naming_the_run_it_stops() {
+    for (target, command) in [
+        (
+            json!("task-1:3"),
+            json!({
+                "type": "message.dispatch",
+                "threadId": "task-1",
+                "messageId": "m1",
+                "dispatchMode": { "type": "restart_active", "targetRunId": "task-1:3" }
+            }),
+        ),
+        (
+            json!(null),
+            json!({
+                "type": "message.dispatch",
+                "threadId": "task-1",
+                "messageId": "m1",
+                "deliveryIntent": "restart",
+                "dispatchMode": { "type": "start_immediately" }
+            }),
+        ),
     ] {
-        let Ok(Translated::Sequence(steps)) = translate(&command) else {
-            panic!("expected a sequence for {command}");
-        };
-        assert_eq!(steps.len(), 2);
-        assert_eq!(steps[0]["type"], json!("thread.turn.interrupt"));
-        assert_eq!(steps[0]["threadId"], json!("task-1"));
-        assert_eq!(steps[1]["type"], json!("thread.turn.start"));
-        assert_eq!(steps[1]["dispatchMode"], json!("queue"));
-        assert_eq!(steps[1]["message"]["messageId"], json!("m1"));
+        let sent = v1(command);
+        assert_eq!(sent["type"], json!("thread.turn.start"));
+        assert_eq!(sent["restart"], json!(true));
+        assert_eq!(sent["targetRunId"], target);
+        assert_eq!(sent["dispatchMode"], json!("queue"));
+        assert_eq!(sent["message"]["messageId"], json!("m1"));
     }
 }
 

@@ -38,12 +38,22 @@ pub(crate) enum AgentCommand {
     /// Stop the agent.
     ///
     /// `source` is echoed on the terminal `Stopped` event for attribution
-    /// (user vs. idle reaper vs. cleanup). See [`AgentHandle::stop`] for what
-    /// `ack` resolves.
+    /// (user vs. idle reaper vs. cleanup). See [`AgentHandle::stop_run`] for
+    /// `run_id` and for what `ack` resolves.
     Stop {
         source: StopSource,
-        ack: Option<oneshot::Sender<()>>,
+        run_id: Option<String>,
+        ack: Option<oneshot::Sender<StopOutcome>>,
     },
+}
+
+/// What a processed stop did.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StopOutcome {
+    /// The agent is stopped.
+    Stopped,
+    /// The run it named was over; no turn was ended.
+    Superseded,
 }
 
 /// Handle to the agent lifecycle owner — the only interface the outside world
@@ -82,16 +92,25 @@ impl AgentHandle {
         ack_rx
     }
 
+    /// [`Self::stop_run`] for whatever is running.
+    pub async fn stop(&self, source: StopSource) -> oneshot::Receiver<StopOutcome> {
+        self.stop_run(source, None).await
+    }
+
     /// Stop the agent, waiting for room in the queue rather than refusing.
     ///
-    /// The returned receiver resolves only after the terminal `Stopped` event
-    /// and Turn close, so a caller (e.g. gRPC `stop_agent`) can wait for the
-    /// stop to be processed, not merely queued. It closes unresolved only when
-    /// the lifecycle owner has exited.
-    pub async fn stop(&self, source: StopSource) -> oneshot::Receiver<()> {
+    /// A `run_id` already over ends no turn; it only cancels the wakeups that
+    /// run left armed. The receiver resolves once any terminal `Stopped` event
+    /// is enqueued, and closes unresolved only when the service has exited.
+    pub async fn stop_run(
+        &self,
+        source: StopSource,
+        run_id: Option<String>,
+    ) -> oneshot::Receiver<StopOutcome> {
         let (ack_tx, ack_rx) = oneshot::channel();
         let command = AgentCommand::Stop {
             source,
+            run_id,
             ack: Some(ack_tx),
         };
         // A closed channel drops the command and its ack: the owner is gone.
@@ -147,11 +166,11 @@ mod tests {
         let mut acked = None;
         while let Some(command) = command_rx.recv().await {
             if let AgentCommand::Stop { ack, .. } = command {
-                acked = ack.map(|ack| ack.send(()));
+                acked = ack.map(|ack| ack.send(StopOutcome::Stopped));
                 break;
             }
         }
         assert_eq!(acked, Some(Ok(())));
-        assert_eq!(stop.await.unwrap(), Ok(()));
+        assert_eq!(stop.await.unwrap(), Ok(StopOutcome::Stopped));
     }
 }

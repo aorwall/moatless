@@ -61,6 +61,7 @@ use super::v2_provider::provider_thread_id;
 use super::v2_provider::provider_turns;
 use super::v2_provider::root_node_id;
 use super::v2_provider::root_nodes;
+use super::v2_run_id::{is_starting_run_of, queued_run_id, starting_run_id};
 use super::v2_subagents::link_delegating_commands;
 use super::v2_subagents::subagents;
 use super::v2_subagents::thread_created_items;
@@ -523,20 +524,6 @@ pub(crate) fn listed_threads_v2(
         .collect()
 }
 
-/// A queued message's run id. Deliberately not `{taskId}:{n}`: the client's
-/// settled-run rule parses that form as a turn that already ran.
-pub(crate) fn queued_run_id(task_id: &str, message_uuid: &str) -> String {
-    format!("{task_id}:queued:{message_uuid}")
-}
-
-/// The message a [`queued_run_id`] names.
-pub(crate) fn queued_message_uuid(run_id: &str) -> Option<&str> {
-    run_id
-        .split_once(":queued:")
-        .map(|(_, uuid)| uuid)
-        .filter(|uuid| !uuid.is_empty())
-}
-
 fn checkpoint_id(task_id: &str, ordinal: i64) -> String {
     format!("{task_id}:checkpoint:{ordinal}")
 }
@@ -605,32 +592,6 @@ fn checkpoints(conversation: &Conversation, runs: &[Value]) -> Vec<Value> {
         }));
     }
     checkpoints
-}
-
-/// The Moatless turn number a run id names; `None` for a queued run or an id
-/// this server did not mint.
-pub(crate) fn turn_number_of_run(run_id: &str) -> Option<i32> {
-    if queued_message_uuid(run_id).is_some() {
-        return None;
-    }
-    run_id
-        .rsplit_once(':')?
-        .1
-        .parse()
-        .ok()
-        .filter(|turn| *turn > 0)
-}
-
-/// The run a send waits in while its turn is still owed. Like
-/// [`queued_run_id`], never `{taskId}:{n}`.
-fn starting_run_id(task_id: &str, message_uuid: &str) -> String {
-    format!("{task_id}:starting:{message_uuid}")
-}
-
-fn is_starting_run_of(run_id: &str, message_uuid: &str) -> bool {
-    run_id
-        .strip_suffix(message_uuid)
-        .is_some_and(|prefix| prefix.ends_with(":starting:"))
 }
 
 /// A message the person sent that no turn has taken yet. A child-outcome

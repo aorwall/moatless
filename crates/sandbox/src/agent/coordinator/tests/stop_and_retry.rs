@@ -5,7 +5,7 @@ use super::fixtures::*;
 use super::service_fixtures::*;
 use super::*;
 use crate::agent::coordinator::service::HarnessFactory;
-use crate::agent::handle::RunAck;
+use crate::agent::handle::{RunAck, StopOutcome};
 use futures::FutureExt as _;
 
 type Received = Arc<Mutex<Vec<PublishEventRequest>>>;
@@ -81,10 +81,18 @@ fn send(tx: &mpsc::Sender<AgentCommand>, text: &str) -> oneshot::Receiver<RunAck
     send_on(tx, text, None)
 }
 
-fn stop(tx: &mpsc::Sender<AgentCommand>) -> oneshot::Receiver<()> {
+fn stop(tx: &mpsc::Sender<AgentCommand>) -> oneshot::Receiver<StopOutcome> {
+    stop_run(tx, None)
+}
+
+fn stop_run(
+    tx: &mpsc::Sender<AgentCommand>,
+    run_id: Option<&str>,
+) -> oneshot::Receiver<StopOutcome> {
     let (ack, rx) = oneshot::channel();
     tx.try_send(AgentCommand::Stop {
         source: StopSource::User,
+        run_id: run_id.map(str::to_string),
         ack: Some(ack),
     })
     .expect("channel open");
@@ -354,4 +362,100 @@ async fn a_turn_that_fails_before_it_accepts_its_input_retries() {
 
     assert_eq!(texts(&inputs).await, ["A", "A"]);
     assert_eq!(runs(&received, "completed"), runs(&received, "retrying"));
+}
+
+/// Run "A" to its end, answering the id of its Run.
+async fn finish_a_run(
+    tx: &mpsc::Sender<AgentCommand>,
+    received: &Received,
+    events: &GrpcEventPublisher,
+) -> String {
+    let run_id = send(tx, "A").await.expect("accepted").run_id;
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    flush(events).await;
+    assert_eq!(runs(received, "completed"), [run_id.as_str()]);
+    run_id
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_stop_for_a_finished_run_spares_the_next_one() {
+    let (tx, received, events) = start(HarnessRuntime::scripted_sequence(vec![
+        turn(Step::Completed),
+        turn(Step::WaitForCancel),
+    ]));
+    let finished = finish_a_run(&tx, &received, &events).await;
+    let next = send(&tx, "B").await.expect("accepted").run_id;
+
+    let late = stop_run(&tx, Some(&finished)).await;
+    assert_eq!(late, Ok(StopOutcome::Superseded));
+    flush(&events).await;
+    assert_eq!(count_sub_type(&received, "stopped"), 0);
+
+    let named = stop_run(&tx, Some(&next)).await;
+    assert_eq!(named, Ok(StopOutcome::Stopped));
+    flush(&events).await;
+    assert_eq!(runs(&received, "stopped"), [next]);
+}
+
+/// The coordinator still holds the finished Run's id here, so comparing ids
+/// alone would cancel the opening.
+#[tokio::test(start_paused = true)]
+async fn a_stop_for_a_finished_run_spares_the_one_opening() {
+    let (tx, received, events) = start(HarnessRuntime::scripted_sequence(vec![
+        turn(Step::Completed),
+        Script::blocking_open(),
+    ]));
+    let finished = finish_a_run(&tx, &received, &events).await;
+    let opening = send(&tx, "B");
+    tokio::time::sleep(Duration::from_secs(1)).await;
+
+    let late = stop_run(&tx, Some(&finished)).await;
+    assert_eq!(late, Ok(StopOutcome::Superseded));
+    tokio::time::sleep(Duration::from_mins(1)).await;
+    assert!(
+        opening.now_or_never().is_none(),
+        "the opening was cancelled"
+    );
+}
+
+/// Marked stopped, the agent would hold the message queued behind its Run.
+#[tokio::test(start_paused = true)]
+async fn a_stop_for_a_finished_run_does_not_mark_an_idle_agent_stopped() {
+    let agent_state = Arc::new(AgentState::new());
+    let (tx, received, events) = service_with_harness(
+        HarnessRuntime::scripted(turn(Step::Completed)),
+        claude_config(),
+        Arc::clone(&agent_state),
+        CancellationToken::new(),
+    );
+    let finished = finish_a_run(&tx, &received, &events).await;
+
+    let late = stop_run(&tx, Some(&finished)).await;
+    assert_eq!(late, Ok(StopOutcome::Superseded));
+    assert_eq!(
+        agent_state.status().await,
+        crate::agent::types::AgentStatus::Idle
+    );
+    flush(&events).await;
+    assert_eq!(
+        runs(&received, "stopped"),
+        [finished],
+        "a turn whose end was lost would stay open"
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_stop_naming_a_run_in_backoff_drops_its_retry() {
+    let inputs = Inputs::default();
+    let (tx, received, events) = start(HarnessRuntime::scripted_recording(
+        failing(),
+        Arc::clone(&inputs),
+    ));
+    let run_id = send(&tx, "A").await.expect("accepted").run_id;
+    enter_backoff(&events, &received).await;
+
+    let stopped = stop_run(&tx, Some(&run_id)).await;
+    assert_eq!(stopped, Ok(StopOutcome::Stopped));
+    tokio::time::sleep(PAST_EVERY_RETRY).await;
+    assert_eq!(texts(&inputs).await, ["A"], "a stopped agent ran again");
 }

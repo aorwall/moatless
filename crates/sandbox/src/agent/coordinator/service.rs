@@ -21,7 +21,7 @@ use tracing::{info, warn};
 use super::seam::{Coordinator, extract_wakeup_from_block, interrupted_turn_payload};
 use crate::agent::agent_state::AgentState;
 use crate::agent::background_watch_job::BackgroundWatchJob;
-use crate::agent::handle::{AgentCommand, RunAck, resolve_agent_harness};
+use crate::agent::handle::{AgentCommand, RunAck, StopOutcome, resolve_agent_harness};
 use crate::agent::harness::{
     HarnessError, HarnessRuntime, Input, InputId, Outcome, Rejection, Signal,
 };
@@ -107,7 +107,7 @@ pub(crate) struct CoordinatorService {
     stopping: bool,
     /// The gRPC ack to resolve once the in-flight stop has published its single
     /// terminal event. `None` when the stop carried no ack (shutdown path).
-    pending_stop_ack: Option<oneshot::Sender<()>>,
+    pending_stop_ack: Option<oneshot::Sender<StopOutcome>>,
     /// Who initiated the in-flight stop, echoed on the terminal `Stopped`
     /// event.
     ///
@@ -580,12 +580,20 @@ impl CoordinatorService {
                                 // HarnessClosed.
                             }
                         }
-                        Some(AgentCommand::Stop { source, ack }) => {
+                        Some(AgentCommand::Stop { source, run_id, ack }) => {
                             if self.stopping {
                                 // A Stop is already in flight; the terminal
                                 // `Cancelled` will publish the single `Stopped`.
                                 // Drop this ack rather than double-publish.
                                 drop(ack);
+                                continue;
+                            }
+                            if let Some(run_id) = run_id.filter(|run_id| !self.is_on_run(run_id)) {
+                                self.ignore_stop(&task_id, &run_id, source).await;
+                                if let Some(ack) = ack {
+                                    // reason: a caller that gave up waiting has nothing to undo
+                                    let _ = ack.send(StopOutcome::Superseded);
+                                }
                                 continue;
                             }
                             self.stopping = true;
@@ -625,6 +633,45 @@ impl CoordinatorService {
         info!(task_id = %task_id, "CoordinatorService exited");
     }
 
+    /// Whether `run_id` is still to end: its turn is open, is being re-driven,
+    /// or waits out a retry. [`Coordinator::current_run_id`] alone cannot say,
+    /// since it keeps a finished Run's id until the next turn starts.
+    fn is_on_run(&self, run_id: &str) -> bool {
+        let unfinished = self.coordinator.turn_active() || self.coordinator.is_recovering();
+        (unfinished && self.coordinator.current_run_id() == run_id)
+            || self
+                .retry
+                .as_ref()
+                .is_some_and(|retry| retry.run_id == run_id)
+    }
+
+    /// Answer a Stop whose Run is over, leaving the agent as it is: an agent
+    /// marked stopped would hold the messages queued behind that Run.
+    ///
+    /// An idle agent still publishes the Run's `stopped`. The backend drops it
+    /// as a duplicate, unless the Run's own end never arrived and its turn
+    /// would otherwise read as running for good.
+    async fn ignore_stop(&mut self, task_id: &str, run_id: &str, source: StopSource) {
+        info!(task_id = %task_id, run_id, "CoordinatorService: stop for a run that is over");
+        if self.coordinator.in_flight() {
+            return;
+        }
+        // The jobs the last Run armed are what is left of it to stop.
+        if self.coordinator.current_run_id() == run_id {
+            self.pending_wakeup = None;
+            self.scheduled_jobs.cancel_all().await;
+        }
+        self.coordinator
+            .events
+            .for_run(run_id)
+            .publish_agent_event(
+                task_id,
+                AgentSubType::Stopped,
+                json!({"source": source.as_str()}),
+            )
+            .await;
+    }
+
     /// Close the Stop in progress with one `stopped` under the current Run, then
     /// resolve its ack.
     async fn settle_stop(&mut self, task_id: &str) {
@@ -647,7 +694,7 @@ impl CoordinatorService {
             .await;
         // Resolve a waiting gRPC stop only after the terminal event is enqueued.
         if let Some(ack) = self.pending_stop_ack.take() {
-            let _ = ack.send(());
+            let _ = ack.send(StopOutcome::Stopped);
         }
         self.stopping = false;
         // Their dropped acks leave the rows pending for the next send.

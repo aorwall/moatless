@@ -85,6 +85,29 @@ impl TaskTurns {
         self.store.latest_turn_number(task_id).await
     }
 
+    /// The run a stop aimed at `turn_number` may stop. `None` leaves the stop
+    /// unguarded, also when the read fails: a person must be able to stop.
+    pub(crate) async fn run_to_stop(&self, task_id: &str, turn_number: i32) -> Option<String> {
+        self.store
+            .run_of_turn(task_id, turn_number)
+            .await
+            .unwrap_or_else(|error| {
+                tracing::warn!(task_id, turn_number, %error, "Could not read which run to stop");
+                None
+            })
+    }
+
+    /// [`Self::latest_turn_number`] for naming the Turn a stop closes; `None`,
+    /// logged, when it cannot be read.
+    pub(crate) async fn turn_to_close(&self, task_id: &str) -> Option<i32> {
+        self.latest_turn_number(task_id)
+            .await
+            .unwrap_or_else(|error| {
+                tracing::warn!(task_id, %error, "Could not read which turn a stop closes");
+                None
+            })
+    }
+
     /// See [`TaskTurnDao::triggered_by_task_id`].
     pub async fn triggered_by_task_id(
         &self,

@@ -202,6 +202,7 @@ impl AgentStopPort for NoopAgentStop {
         &self,
         _task_id: &str,
         _reason: SandboxStopReason,
+        _run_id: Option<&str>,
     ) -> moatless_ports::sandbox::AgentStopOutcome {
         moatless_ports::sandbox::AgentStopOutcome::Stopped
     }

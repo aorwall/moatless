@@ -26,6 +26,7 @@ use moatless_types::agent::AgentMode;
 use super::contexts::message_context_input_to_row;
 use super::error::MessageError;
 use super::replay::{TurnReplay, fallback_replay};
+use super::service::UserMessage;
 use moatless_types::task::ExternalOrigin;
 
 /// The message domain's one question of the adapter registry.
@@ -502,6 +503,74 @@ impl MessageSendService {
         self.inbox.dispose_pending(task_ids).await
     }
 
+    /// Whether the caller-owned id `uuid` is one this Task already took, which
+    /// is a replayed frame. An id any other Message holds is refused: ids are
+    /// table-wide, and the insert would write through onto a stranger's
+    /// conversation.
+    async fn already_sent(&self, task_id: &str, uuid: &str) -> Result<bool, MessageError> {
+        let id = parse_message_id(uuid)?;
+        let queued = self
+            .inbox
+            .find(id)
+            .await
+            .map_err(MessageError::DedupCheck)?
+            .map(|item| item.task_id);
+        let addressed = match queued {
+            Some(task) => Some(task),
+            // A Message sent before the inbox, or any other Message: an
+            // agent's reply shares this id space.
+            None => self
+                .messages
+                .find_by_uuid(uuid)
+                .await
+                .map_err(MessageError::DedupCheck)?
+                .map(|existing| {
+                    if existing.message_type == MessageType::User {
+                        existing.task_id
+                    } else {
+                        String::new()
+                    }
+                }),
+        };
+        match addressed {
+            None => Ok(false),
+            Some(addressed) if addressed == task_id => Ok(true),
+            Some(addressed) => {
+                tracing::warn!(
+                    task_id = %task_id,
+                    uuid = %uuid,
+                    addressed = %addressed,
+                    "Refusing a send whose message id is already in use"
+                );
+                Err(MessageError::BadRequest(
+                    "That message id is already in use.".to_string(),
+                ))
+            }
+        }
+    }
+
+    /// Refuse what [`Self::send_message_flow`] would refuse of a person's
+    /// `message`, writing nothing. `false` when it is a replay, already sent.
+    pub(crate) async fn check_user_message(
+        &self,
+        task_id: &str,
+        message: &UserMessage,
+    ) -> Result<bool, MessageError> {
+        if let Some(uuid) = message.message_uuid.as_deref()
+            && self.already_sent(task_id, uuid).await?
+        {
+            return Ok(false);
+        }
+        if let Some(schema) = &message.output_schema {
+            check_ask(schema, &message.text)
+                .map_err(|e| MessageError::BadRequest(e.to_string()))?;
+        }
+        self.check_spend(task_id, &ExternalOrigin::none()).await?;
+        self.attachment_metadata(&message.file_ids, &message.contexts)
+            .await?;
+        Ok(true)
+    }
+
     /// The main message flow — called by message handlers, task creation, and
     /// external inbound.
     #[expect(
@@ -598,51 +667,11 @@ impl MessageSendService {
             }
         }
 
-        // A caller-owned id addresses a Message table-wide; the insert
-        // upserts on it, the merge path for one agent Message's parts.
-        // Reused in this Task's own row reads as a replayed frame (sent).
-        // Reused on any other Message, the sender has no claim on it —
-        // writing through would corrupt a stranger's conversation.
-        if let Some(uuid) = message_uuid.as_deref() {
-            let id = parse_message_id(uuid)?;
-            let queued = self
-                .inbox
-                .find(id)
-                .await
-                .map_err(MessageError::DedupCheck)?
-                .map(|item| item.task_id);
-            let addressed = match queued {
-                Some(task) => Some(task),
-                // A Message sent before the inbox, or any other Message: an
-                // agent's reply shares this id space.
-                None => self
-                    .messages
-                    .find_by_uuid(uuid)
-                    .await
-                    .map_err(MessageError::DedupCheck)?
-                    .map(|existing| {
-                        if existing.message_type == MessageType::User {
-                            existing.task_id
-                        } else {
-                            String::new()
-                        }
-                    }),
-            };
-            if let Some(addressed) = addressed {
-                if addressed == task_id {
-                    tracing::debug!(task_id = %task_id, uuid = %uuid, "Message already persisted; treating as sent");
-                    return Ok(None);
-                }
-                tracing::warn!(
-                    task_id = %task_id,
-                    uuid = %uuid,
-                    addressed = %addressed,
-                    "Refusing a send whose message id is already in use"
-                );
-                return Err(MessageError::BadRequest(
-                    "That message id is already in use.".to_string(),
-                ));
-            }
+        if let Some(uuid) = message_uuid.as_deref()
+            && self.already_sent(task_id, uuid).await?
+        {
+            tracing::debug!(task_id = %task_id, uuid = %uuid, "Message already persisted; treating as sent");
+            return Ok(None);
         }
 
         let now = chrono::Utc::now();

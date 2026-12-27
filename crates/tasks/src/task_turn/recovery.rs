@@ -88,6 +88,7 @@ pub async fn recover_interrupted_turn(
                     task_id,
                     AgentSubType::RecoveryExhausted,
                     None,
+                    Some(interrupted.turn_number),
                     serde_json::json!({
                         "turn_number": interrupted.turn_number,
                         "session_id": interrupted.session_id,
@@ -133,6 +134,7 @@ pub async fn recover_interrupted_turn(
                 task_id,
                 AgentSubType::RecoveryStarted,
                 task_agent_profile.as_deref(),
+                Some(interrupted.turn_number),
                 serde_json::json!({
                     "turn_number": interrupted.turn_number,
                     "session_id": interrupted.session_id,

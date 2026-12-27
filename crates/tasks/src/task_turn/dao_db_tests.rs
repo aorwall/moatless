@@ -677,6 +677,27 @@ async fn latest_turn_number_is_none_for_a_task_with_no_turns(pool: PgPool) {
 }
 
 #[sqlx::test]
+async fn a_turn_names_the_run_it_was_allocated_to(pool: PgPool) {
+    seed_task(&pool, "task-a").await;
+    let repo = PgTaskTurnDao(pool.clone());
+    repo.resolve_turn_for_run("task-a", "run-1").await.unwrap();
+    // A turn from before runs were recorded.
+    sqlx::query(
+        "INSERT INTO task_turns (task_id, turn_number, status) VALUES ('task-a', 2, 'completed')",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+
+    let runs = [
+        repo.run_of_turn("task-a", 1).await.unwrap(),
+        repo.run_of_turn("task-a", 2).await.unwrap(),
+        repo.run_of_turn("task-a", 3).await.unwrap(),
+    ];
+    assert_eq!(runs, [Some("run-1".to_string()), None, None]);
+}
+
+#[sqlx::test]
 async fn increment_recovery_attempts_counts_per_turn(pool: PgPool) {
     seed_task(&pool, "task-a").await;
     let repo = PgTaskTurnDao(pool.clone());

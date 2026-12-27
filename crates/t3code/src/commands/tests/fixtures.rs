@@ -39,6 +39,7 @@ pub(super) enum Call {
         skills: Vec<String>,
         queue: bool,
         start_fresh: bool,
+        restart: Option<RestartTurn>,
         output_schema: Option<Value>,
     },
     CreateThread {
@@ -88,6 +89,7 @@ pub(super) enum Call {
     },
     Interrupt {
         task_id: String,
+        turn_number: Option<i32>,
     },
     Stop {
         task_id: String,
@@ -252,6 +254,7 @@ impl ThreadCommandSink for RecordingSink {
             skills: turn.skills,
             queue: turn.queue,
             start_fresh: turn.start_fresh,
+            restart: turn.restart,
             output_schema: turn.output_schema,
         });
         Ok(())
@@ -353,9 +356,15 @@ impl ThreadCommandSink for RecordingSink {
         });
         Ok(true)
     }
-    async fn interrupt(&self, _viewer: &ScopeContext, task_id: &str) -> Result<(), CommandRefusal> {
+    async fn interrupt(
+        &self,
+        _viewer: &ScopeContext,
+        task_id: &str,
+        turn_number: Option<i32>,
+    ) -> Result<(), CommandRefusal> {
         self.0.lock().unwrap().push(Call::Interrupt {
             task_id: task_id.to_string(),
+            turn_number,
         });
         Ok(())
     }
@@ -370,12 +379,12 @@ impl ThreadCommandSink for RecordingSink {
         _viewer: &ScopeContext,
         task_id: &str,
         turn_number: Option<i32>,
-    ) -> Result<moatless_tasks::task::service::ForceStop, CommandRefusal> {
+    ) -> Result<moatless_tasks::task::stop::ForceStop, CommandRefusal> {
         self.0.lock().unwrap().push(Call::ForceStop {
             task_id: task_id.to_string(),
             turn_number,
         });
-        Ok(moatless_tasks::task::service::ForceStop::Released)
+        Ok(moatless_tasks::task::stop::ForceStop::Released)
     }
     async fn set_idle_timeout(
         &self,

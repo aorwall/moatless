@@ -148,6 +148,7 @@ pub async fn run_stacked_action(
             skills: Vec::new(),
             queue: false,
             start_fresh: false,
+            restart: None,
             output_schema: None,
         },
     )
@@ -533,6 +534,7 @@ mod tests {
             &self,
             _viewer: &ScopeContext,
             _task_id: &str,
+            _turn_number: Option<i32>,
         ) -> Result<(), crate::ports::CommandRefusal> {
             unreachable!("a git action never interrupts a turn")
         }
@@ -548,8 +550,7 @@ mod tests {
             _viewer: &ScopeContext,
             _task_id: &str,
             _turn_number: Option<i32>,
-        ) -> Result<moatless_tasks::task::service::ForceStop, crate::ports::CommandRefusal>
-        {
+        ) -> Result<moatless_tasks::task::stop::ForceStop, crate::ports::CommandRefusal> {
             unreachable!("a git action never force stops a thread")
         }
         async fn set_runtime_mode(

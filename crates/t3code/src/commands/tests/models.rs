@@ -19,6 +19,7 @@ async fn a_published_slug_reaches_the_sink_as_a_catalog_id() {
             skills: vec![],
             queue: false,
             start_fresh: false,
+            restart: None,
             output_schema: None,
         }]
     );
@@ -47,6 +48,7 @@ async fn a_turn_on_the_other_instance_switches_its_harness_first() {
                 skills: vec![],
                 queue: false,
                 start_fresh: false,
+                restart: None,
                 output_schema: None,
             }
         ]

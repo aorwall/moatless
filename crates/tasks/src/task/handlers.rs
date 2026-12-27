@@ -12,6 +12,7 @@ use super::operations::TaskCommands;
 use super::presenter::{ResolvedNames, TaskPresenter, build_task_response};
 use super::schemas::*;
 use super::service;
+use super::stop;
 use super::switch::{SwitchCredentials, SwitchOutcome, TaskSwitchService};
 use crate::artifact::operations::Artifacts;
 use crate::credential_sync::CredentialSync;
@@ -773,7 +774,7 @@ pub async fn stop_task(
     auth: AuthUser,
     Path(task_id): Path<String>,
 ) -> Result<axum::http::StatusCode, TaskError> {
-    service::stop_task(
+    stop::stop_task(
         tasks.as_ref(),
         task_turns.as_ref(),
         sandbox.as_ref(),

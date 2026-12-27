@@ -41,13 +41,19 @@ fn stop_source(reason: SandboxStopReason) -> AgentStopSource {
 
 #[async_trait]
 impl AgentStopPort for GrpcAgentStop {
-    async fn stop_agent(&self, task_id: &str, reason: SandboxStopReason) -> AgentStopOutcome {
+    async fn stop_agent(
+        &self,
+        task_id: &str,
+        reason: SandboxStopReason,
+        run_id: Option<&str>,
+    ) -> AgentStopOutcome {
         match self.connector.sandbox_client(task_id).await {
             Ok(client) => match client
-                .stop_agent_for_task(Some(task_id), stop_source(reason))
+                .stop_agent_for_task(Some(task_id), stop_source(reason), run_id)
                 .await
             {
-                Ok(()) => AgentStopOutcome::Stopped,
+                Ok(response) if response.superseded => AgentStopOutcome::Superseded,
+                Ok(_) => AgentStopOutcome::Stopped,
                 Err(e) => {
                     tracing::debug!(task_id, error = %e, "graceful StopAgent failed (continuing)");
                     outcome_of_failure(e.code())

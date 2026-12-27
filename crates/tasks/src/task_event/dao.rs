@@ -30,7 +30,8 @@ pub trait TaskEventDao: Send + Sync {
 
     /// Whether the run was already terminal when `event_id` logged — dedupes
     /// `agent.stopped`'s double publish by comparing the log's own order, not
-    /// "any event but mine".
+    /// "any event but mine". An event that names a Turn is compared within it,
+    /// so the next Turn's `started` does not reopen it.
     async fn agent_run_already_terminal(
         &self,
         task_id: &str,
@@ -126,6 +127,10 @@ impl TaskEventDao for PgTaskEventDao {
                  AND type = 'agent'
                  AND sub_type IN ('started', 'completed', 'stopped', 'error')
                  AND id < (SELECT id FROM task_events WHERE event_id = $2)
+                 AND COALESCE(
+                     turn_number = (SELECT turn_number FROM task_events WHERE event_id = $2),
+                     TRUE
+                 )
                ORDER BY id DESC
                LIMIT 1"#,
         )

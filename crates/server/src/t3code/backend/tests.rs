@@ -1,8 +1,9 @@
 //! Unit tests for the pure translations: a binding's pull request, a refusal's
 //! shape, and which agent a thread created from T3 runs.
 
-use super::commands::{create_refusal, free_thread_id, group_refusal, the_one_named};
+use super::commands::{free_thread_id, the_one_named};
 use super::pull_request_reviews::review_error;
+use super::refusals::{create_refusal, group_refusal};
 use moatless_ports::source_control::SourceControlError;
 use moatless_t3code::default_agent_for;
 use moatless_t3code::ports::{CommandRefusal, PullRequestError};

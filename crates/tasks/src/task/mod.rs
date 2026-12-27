@@ -52,6 +52,7 @@ mod stored_access_dao;
 pub mod removal;
 pub mod retention;
 pub mod start;
+pub mod stop;
 
 pub(crate) mod outbound_events_dao;
 

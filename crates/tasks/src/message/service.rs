@@ -6,11 +6,14 @@
 //! is persistence alone, so adapters and loops call it directly.
 
 use crate::task::error::TaskError;
-use crate::task::models::TaskStatus;
+use crate::task::models::{Task, TaskStatus};
 use crate::task::operations::TaskCommands;
 use crate::task::schemas::MessageContextInput;
 use crate::task::service::reopen_task_for;
-use moatless_ports::sandbox::SandboxWaker;
+use crate::task::stop::stop_agent_of;
+use crate::task_turn::operations::TaskTurns;
+use moatless_core::events::EventPublisher;
+use moatless_ports::sandbox::{SandboxLifecycle, SandboxWaker};
 use moatless_types::access_control::ScopeContext;
 use moatless_types::agent::AgentMode;
 
@@ -77,18 +80,7 @@ pub async fn send_user_message(
     task_id: &str,
     message: UserMessage,
 ) -> Result<Option<String>, MessageError> {
-    let posting = tasks.posting_scope(sender.scope, task_id).await;
-    let task = tasks
-        .find_by_id(task_id, &posting)
-        .await?
-        .ok_or_else(|| MessageError::NotFound(task_id.to_string()))?;
-    // Existence hiding, as on every other write.
-    if !sender
-        .scope
-        .can_write(&task.scoped_resource(), Some(task.visibility))
-    {
-        return Err(MessageError::NotFound(task_id.to_string()));
-    }
+    let task = writable_task(tasks, sender, task_id).await?;
 
     // A person writing to a closed task reopens it; an agent's send is still
     // refused by `send_message_flow`. Loops and adapters never reach here.
@@ -165,6 +157,74 @@ pub async fn send_user_message(
     tracing::info!(task_id = %task_id, user_id = %sender.user_id, "Message sent to agent");
 
     Ok(message_uuid)
+}
+
+/// What a restart stops before its Message is sent.
+pub struct Restart<'a> {
+    pub turns: &'a TaskTurns,
+    pub sandbox: &'a dyn SandboxLifecycle,
+    pub events: Option<&'a dyn EventPublisher>,
+    /// See [`stop_agent`](crate::task::stop::stop_agent).
+    pub turn_number: Option<i32>,
+}
+
+/// Stop the active turn and send `message` as the next one, under one id.
+///
+/// Refused, or replayed with a `message_uuid` already sent, it stops nothing.
+/// The stop deliberately precedes the write: a Message already waiting can be
+/// delivered into the turn being stopped. When the stop is ignored or not
+/// confirmed the Message waits for the turn to end.
+pub async fn restart_with_message(
+    tasks: &TaskCommands,
+    message_send: &MessageSendService,
+    sandbox_waker: &dyn SandboxWaker,
+    sender: &Sender<'_>,
+    task_id: &str,
+    message: UserMessage,
+    restart: Restart<'_>,
+) -> Result<Option<String>, MessageError> {
+    let task = writable_task(tasks, sender, task_id).await?;
+    if !message_send.check_user_message(task_id, &message).await? {
+        return Ok(None);
+    }
+    // A closed Task runs no turn; the send reopens it.
+    if task.status != TaskStatus::Closed {
+        stop_agent_of(
+            restart.turns,
+            restart.sandbox,
+            restart.events,
+            task_id,
+            restart.turn_number,
+        )
+        .await
+        .map_err(|e| match e {
+            TaskError::Db(e) => MessageError::Db(e),
+            e => MessageError::Internal(format!("stop failed: {e}")),
+        })?;
+    }
+    let message = UserMessage {
+        queue: true,
+        ..message
+    };
+    send_user_message(tasks, message_send, sandbox_waker, sender, task_id, message).await
+}
+
+/// The Task `sender` may write to; any other is reported as not there.
+async fn writable_task(
+    tasks: &TaskCommands,
+    sender: &Sender<'_>,
+    task_id: &str,
+) -> Result<Task, MessageError> {
+    let posting = tasks.posting_scope(sender.scope, task_id).await;
+    tasks
+        .find_by_id(task_id, &posting)
+        .await?
+        .filter(|task| {
+            sender
+                .scope
+                .can_write(&task.scoped_resource(), Some(task.visibility))
+        })
+        .ok_or_else(|| MessageError::NotFound(task_id.to_string()))
 }
 
 /// Reopen `task_id` through [`reopen_task_for`], so a reopen by sending is the
@@ -258,3 +318,7 @@ pub async fn start_queued_message(
     resume_queue(tasks, message_send, sandbox_waker, sender, task_id).await?;
     Ok(true)
 }
+
+#[cfg(all(test, feature = "db-tests"))]
+#[path = "service_restart_db_tests.rs"]
+mod restart_db_tests;

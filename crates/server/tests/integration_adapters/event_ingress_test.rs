@@ -71,7 +71,15 @@ impl EventPublisher for FakeTransport {
     ) {
     }
     async fn publish_task_event(&self, _: &str, _: TaskSubType, _: Option<&str>, _: Value) {}
-    async fn publish_agent_event(&self, _: &str, _: AgentSubType, _: Option<&str>, _: Value) {}
+    async fn publish_agent_event(
+        &self,
+        _: &str,
+        _: AgentSubType,
+        _: Option<&str>,
+        _: Option<i32>,
+        _: Value,
+    ) {
+    }
     async fn publish_task_turn_event(
         &self,
         _: &str,
@@ -245,7 +253,15 @@ impl EventPublisher for GatedTransport {
     ) {
     }
     async fn publish_task_event(&self, _: &str, _: TaskSubType, _: Option<&str>, _: Value) {}
-    async fn publish_agent_event(&self, _: &str, _: AgentSubType, _: Option<&str>, _: Value) {}
+    async fn publish_agent_event(
+        &self,
+        _: &str,
+        _: AgentSubType,
+        _: Option<&str>,
+        _: Option<i32>,
+        _: Value,
+    ) {
+    }
     async fn publish_task_turn_event(
         &self,
         _: &str,

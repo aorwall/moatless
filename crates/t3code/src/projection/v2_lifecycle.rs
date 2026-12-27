@@ -245,7 +245,7 @@ pub(super) fn stopped_by_items(
         .filter(|(_, ending)| ending["type"] == "run_interrupt_result")
         .filter_map(|(at, ending)| {
             let run_id = ending["runId"].as_str()?;
-            let outcome = outcomes.get(&super::v2::turn_number_of_run(run_id)?)?;
+            let outcome = outcomes.get(&super::v2_run_id::turn_number_of_run(run_id)?)?;
             let thread = thread_reference(outcome.stopped_by_task_id.as_deref(), origins)?;
             let request = json!({
                 "id": interrupt_request_id(run_id),

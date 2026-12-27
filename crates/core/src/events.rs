@@ -99,12 +99,14 @@ pub trait EventPublisher: Send + Sync {
     );
 
     /// Publish an agent lifecycle event (e.g. "completed", "error", "started",
-    /// "stopped").
+    /// "stopped"). Without `turn_number` a reader gives it to whichever Turn is
+    /// the newest when it gets there.
     async fn publish_agent_event(
         &self,
         task_id: &str,
         sub_type: AgentSubType,
         agent_profile: Option<&str>,
+        turn_number: Option<i32>,
         payload: serde_json::Value,
     );
 
@@ -355,6 +357,7 @@ impl EventPublisher for FeedEventPublisher {
         task_id: &str,
         sub_type: AgentSubType,
         agent_profile: Option<&str>,
+        turn_number: Option<i32>,
         payload: serde_json::Value,
     ) {
         self.publish_event_typed(
@@ -362,7 +365,7 @@ impl EventPublisher for FeedEventPublisher {
             EventType::Agent,
             sub_type.into(),
             agent_profile,
-            None,
+            turn_number,
             payload,
         )
         .await;

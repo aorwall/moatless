@@ -107,7 +107,12 @@ struct OperationRun {
 pub trait AgentStopPort: Send + Sync {
     /// `reason` is forwarded to the sandbox so the terminal `agent.stopped`
     /// event attributes the stop to its initiator (user, idle reaper, ...).
-    async fn stop_agent(&self, task_id: &str, reason: SandboxStopReason) -> AgentStopOutcome;
+    async fn stop_agent(
+        &self,
+        task_id: &str,
+        reason: SandboxStopReason,
+        run_id: Option<&str>,
+    ) -> AgentStopOutcome;
 }
 
 /// The narrow internal workspace-sync port.
@@ -869,7 +874,9 @@ impl Lifecycle {
         // push the workspace to S3 while the sandbox can still read it: the
         // stop comes first so the tar is taken against a tree the agent is
         // no longer writing to.
-        self.agent_stop.stop_agent(task_id.as_str(), reason).await;
+        self.agent_stop
+            .stop_agent(task_id.as_str(), reason, None)
+            .await;
         self.sync_workspace_before_effect(task_id.as_str()).await;
 
         let ctx = RuntimeOperationContext::new(generation);
@@ -906,7 +913,7 @@ impl Lifecycle {
             })?
         {
             self.agent_stop
-                .stop_agent(task_id.as_str(), SandboxStopReason::Cleanup)
+                .stop_agent(task_id.as_str(), SandboxStopReason::Cleanup, None)
                 .await;
             return Ok(Self::member_detach_noop(intent));
         }
@@ -955,7 +962,7 @@ impl Lifecycle {
 
         // Graceful agent stop BEFORE the runtime effect (best-effort).
         self.agent_stop
-            .stop_agent(task_id.as_str(), SandboxStopReason::Cleanup)
+            .stop_agent(task_id.as_str(), SandboxStopReason::Cleanup, None)
             .await;
 
         // Push the workspace only when the archives are being kept. A hard
@@ -1297,10 +1304,15 @@ impl SandboxLifecycle for Lifecycle {
             .map_err(op_error)
     }
 
-    async fn stop_agent(&self, task_id: &str, reason: SandboxStopReason) -> AgentStopOutcome {
+    async fn stop_agent(
+        &self,
+        task_id: &str,
+        reason: SandboxStopReason,
+        run_id: Option<&str>,
+    ) -> AgentStopOutcome {
         // No lock and no generation: the agent stopping changes nothing this
         // orchestrator owns, so it cannot conflict with a transition in flight.
-        self.agent_stop.stop_agent(task_id, reason).await
+        self.agent_stop.stop_agent(task_id, reason, run_id).await
     }
 
     async fn remove(

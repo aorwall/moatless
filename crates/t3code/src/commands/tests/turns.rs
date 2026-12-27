@@ -20,6 +20,7 @@ async fn a_turn_persists_under_the_id_the_client_minted() {
             skills: vec![],
             queue: false,
             start_fresh: false,
+            restart: None,
             output_schema: None,
         }]
     );
@@ -135,6 +136,22 @@ async fn a_fresh_context_turn_reaches_the_sink_as_a_fresh_session() {
         ),
         "expected a fresh-session turn, got {calls:?}"
     );
+}
+
+#[tokio::test]
+async fn a_restart_reaches_the_sink_as_one_turn_naming_what_it_stops() {
+    for (target, turn_number) in [(json!("task-1:3"), Some(3)), (json!(null), None)] {
+        let mut command = turn(None);
+        command["dispatchMode"] = json!("queue");
+        command["restart"] = json!(true);
+        command["targetRunId"] = target;
+        let (_, calls) = run(command).await;
+        let [Call::SendTurn { restart, queue, .. }] = calls.as_slice() else {
+            panic!("expected one turn, got {calls:?}");
+        };
+        assert_eq!(*restart, Some(RestartTurn { turn_number }));
+        assert!(queue);
+    }
 }
 
 #[tokio::test]

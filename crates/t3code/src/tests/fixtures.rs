@@ -644,6 +644,7 @@ impl ports::ThreadCommandSink for UnreachableCommands {
         &self,
         _viewer: &ScopeContext,
         _task_id: &str,
+        _turn_number: Option<i32>,
     ) -> Result<(), ports::CommandRefusal> {
         unreachable!("no test in this file interrupts a turn")
     }
@@ -659,7 +660,7 @@ impl ports::ThreadCommandSink for UnreachableCommands {
         _viewer: &ScopeContext,
         _task_id: &str,
         _turn_number: Option<i32>,
-    ) -> Result<moatless_tasks::task::service::ForceStop, ports::CommandRefusal> {
+    ) -> Result<moatless_tasks::task::stop::ForceStop, ports::CommandRefusal> {
         unreachable!("no test in this file force stops a thread")
     }
     async fn set_runtime_mode(

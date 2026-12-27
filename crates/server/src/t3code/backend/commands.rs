@@ -3,28 +3,28 @@
 
 use super::attachments::ResolvedAttachments;
 use super::pull_requests::github_owner_repo;
+use super::refusals::{
+    action_refusal, create_refusal, group_refusal, send_refusal, task_request_refusal,
+};
 use crate::state::AppState;
 use async_trait::async_trait;
 use axum::extract::FromRef;
 use moatless_ports::identity::UserDisplay;
 use moatless_t3code::ports::{
-    CommandRefusal, ForkThread, NewThread, QuestionAnswer, QueueChange, SettleScripts,
+    CommandRefusal, ForkThread, NewThread, QuestionAnswer, QueueChange, RestartTurn, SettleScripts,
     ThreadCommandSink, ThreadIssueRef, ThreadMeta, ThreadPullRequestRef, ThreadTurn,
 };
-use moatless_tasks::action::error::ActionError;
 use moatless_tasks::action::service::ActionAnswer;
-use moatless_tasks::message::error::MessageError;
 use moatless_tasks::message::service as message_service;
-use moatless_tasks::task::error::TaskError;
 use moatless_tasks::task::fork;
-use moatless_tasks::task::group::{GroupChange, GroupExpectation, TaskGroup};
+use moatless_tasks::task::group::{GroupExpectation, TaskGroup};
 use moatless_tasks::task::models::Task;
 use moatless_tasks::task::models::TaskPatch;
 use moatless_tasks::task::operations::{MintedIdClaim, TaskCommands};
 use moatless_tasks::task::removal;
 use moatless_tasks::task::service as task_service;
+use moatless_tasks::task::stop as task_stop;
 use moatless_tasks::task::switch::{SwitchCredentials, TaskSwitchService};
-use moatless_tasks::task_request::error::TaskRequestError;
 use moatless_tasks::task_request::service::{Approving, Release};
 use moatless_types::access_control::ScopeContext;
 use moatless_types::agent::Harness;
@@ -40,11 +40,11 @@ pub struct AppStateCommands(pub AppState);
 
 impl AppStateCommands {
     /// Release a settled Task's Sandbox rather than leave it for the reaper,
-    /// which keeps a shared one (`task_service::stop_task`). Best-effort: the
+    /// which keeps a shared one (`task_stop::stop_task`). Best-effort: the
     /// settlement is durable, and a viewer who can't write the sandbox has none
     /// to stop. New activity clears it (`clear_settled_for_all_followers`).
     async fn release_settled(&self, viewer: &ScopeContext, task_id: &str) {
-        if let Err(error) = task_service::stop_task(
+        if let Err(error) = task_stop::stop_task(
             self.0.tasks.as_ref(),
             self.0.task_turns.as_ref(),
             self.0.sandbox.as_ref(),
@@ -318,11 +318,16 @@ impl ThreadCommandSink for AppStateCommands {
         // A replay must be caught here, not in the send path: by the time
         // send resolves it (reads the existing Message, writes nothing),
         // these bytes are already in S3 under a file id no Message names.
+        let checks_replay = turn.restart.is_some() || !turn.attachments.is_empty();
+        let replayed = checks_replay && self.already_sent(&turn).await;
+        if replayed && turn.restart.is_some() {
+            return Ok(());
+        }
         if let Some(harness) = turn.harness {
             self.switch_harness(viewer, &turn.task_id, harness, turn.model.as_deref())
                 .await?;
         }
-        let file_ids = if turn.attachments.is_empty() || self.already_sent(&turn).await {
+        let file_ids = if turn.attachments.is_empty() || replayed {
             Vec::new()
         } else {
             self.resolve_attachments(viewer, &turn.attachments)
@@ -330,30 +335,52 @@ impl ThreadCommandSink for AppStateCommands {
                 .file_ids
         };
 
-        message_service::send_user_message(
-            self.0.tasks.as_ref(),
-            self.0.message_send.as_ref(),
-            self.0.sandbox_waker.as_ref(),
-            &Self::sender(viewer),
-            &turn.task_id,
-            message_service::UserMessage {
-                text: turn.text,
-                model: turn.model,
-                agent_mode: turn.agent_mode,
-                effort: turn.effort,
-                resume: !turn.start_fresh,
-                start_fresh: turn.start_fresh,
-                message_uuid: Some(turn.message_uuid),
-                file_ids,
-                skills: turn.skills,
-                queue: turn.queue,
-                output_schema: turn.output_schema,
-                ..Default::default()
-            },
-        )
-        .await
-        .map(|_| ())
-        .map_err(|e| send_refusal(&turn.task_id, e))
+        let message = message_service::UserMessage {
+            text: turn.text,
+            model: turn.model,
+            agent_mode: turn.agent_mode,
+            effort: turn.effort,
+            resume: !turn.start_fresh,
+            start_fresh: turn.start_fresh,
+            message_uuid: Some(turn.message_uuid),
+            file_ids,
+            skills: turn.skills,
+            queue: turn.queue,
+            output_schema: turn.output_schema,
+            ..Default::default()
+        };
+        let sender = Self::sender(viewer);
+        let sent = match turn.restart {
+            Some(RestartTurn { turn_number }) => {
+                message_service::restart_with_message(
+                    self.0.tasks.as_ref(),
+                    self.0.message_send.as_ref(),
+                    self.0.sandbox_waker.as_ref(),
+                    &sender,
+                    &turn.task_id,
+                    message,
+                    message_service::Restart {
+                        turns: self.0.task_turns.as_ref(),
+                        sandbox: self.0.sandbox.as_ref(),
+                        events: self.0.events.as_deref(),
+                        turn_number,
+                    },
+                )
+                .await
+            }
+            None => {
+                message_service::send_user_message(
+                    self.0.tasks.as_ref(),
+                    self.0.message_send.as_ref(),
+                    self.0.sandbox_waker.as_ref(),
+                    &sender,
+                    &turn.task_id,
+                    message,
+                )
+                .await
+            }
+        };
+        sent.map(|_| ()).map_err(|e| send_refusal(&turn.task_id, e))
     }
 
     async fn create_thread(
@@ -712,14 +739,20 @@ impl ThreadCommandSink for AppStateCommands {
         Ok(())
     }
 
-    async fn interrupt(&self, viewer: &ScopeContext, task_id: &str) -> Result<(), CommandRefusal> {
-        task_service::stop_agent(
+    async fn interrupt(
+        &self,
+        viewer: &ScopeContext,
+        task_id: &str,
+        turn_number: Option<i32>,
+    ) -> Result<(), CommandRefusal> {
+        task_stop::stop_agent(
             self.0.tasks.as_ref(),
             self.0.task_turns.as_ref(),
             self.0.sandbox.as_ref(),
             self.0.events.as_deref(),
             viewer,
             task_id,
+            turn_number,
         )
         .await
         .map(drop)
@@ -731,8 +764,8 @@ impl ThreadCommandSink for AppStateCommands {
         viewer: &ScopeContext,
         task_id: &str,
         turn_number: Option<i32>,
-    ) -> Result<task_service::ForceStop, CommandRefusal> {
-        task_service::force_stop_agent(
+    ) -> Result<task_stop::ForceStop, CommandRefusal> {
+        task_stop::force_stop_agent(
             self.0.tasks.as_ref(),
             self.0.task_turns.as_ref(),
             self.0.sandbox.as_ref(),
@@ -746,7 +779,7 @@ impl ThreadCommandSink for AppStateCommands {
     }
 
     async fn stop(&self, viewer: &ScopeContext, task_id: &str) -> Result<(), CommandRefusal> {
-        task_service::stop_task(
+        task_stop::stop_task(
             self.0.tasks.as_ref(),
             self.0.task_turns.as_ref(),
             self.0.sandbox.as_ref(),
@@ -824,7 +857,7 @@ impl ThreadCommandSink for AppStateCommands {
             .map_err(|e| Self::state_refusal(task_id, e))?;
         // Unknown counts as shared: a cleanup Script must not run where it
         // could tear down another member's work.
-        let shared = task_service::shares_sandbox(self.0.tasks.as_ref(), viewer, task_id)
+        let shared = task_stop::shares_sandbox(self.0.tasks.as_ref(), viewer, task_id)
             .await
             .unwrap_or(true);
         let started = scripts.on_settle(viewer, task_id, shared).await;
@@ -1405,29 +1438,6 @@ fn pull_request_subject(reference: &ThreadPullRequestRef, owner: &str, repo: &st
     })
 }
 
-fn send_refusal(task_id: &str, error: MessageError) -> CommandRefusal {
-    match error {
-        MessageError::NotFound(_) => CommandRefusal::NotWritable {
-            task_id: task_id.to_string(),
-        },
-        MessageError::TaskClosed(_) => CommandRefusal::Rejected {
-            message: "This task is closed and cannot take new messages.".to_string(),
-        },
-        MessageError::BadRequest(message) => CommandRefusal::Rejected { message },
-        refused @ (MessageError::SpendLimit { .. } | MessageError::AlreadyAnswered) => {
-            CommandRefusal::Rejected {
-                message: refused.to_string(),
-            }
-        }
-        other => {
-            tracing::warn!(error = %other, task_id, "T3 send failed");
-            CommandRefusal::Failed {
-                message: "The message could not be sent.".to_string(),
-            }
-        }
-    }
-}
-
 /// Make the id a `thread.create` names available, or say why not. See
 /// [`TaskCommands::claim_minted_id`].
 pub(super) async fn free_thread_id(
@@ -1462,32 +1472,6 @@ pub(super) async fn free_thread_id(
     }
 }
 
-pub(super) fn create_refusal(task_id: &str, error: TaskError) -> CommandRefusal {
-    match error {
-        TaskError::NotFound(_) | TaskError::Forbidden(_) => CommandRefusal::NotWritable {
-            task_id: task_id.to_string(),
-        },
-        TaskError::BadRequest(message) | TaskError::Preflight(message) => {
-            CommandRefusal::Rejected { message }
-        }
-        // Understood, and refused for something the person can act on — a turn
-        // still in flight, a lifecycle operation already holding the Sandbox.
-        // The message carries through because it names what to do next, and
-        // because the HTTP surface already answers these with the same string
-        // as its 409 body, so repeating it here discloses nothing further.
-        TaskError::Conflict(message) => CommandRefusal::Rejected { message },
-        TaskError::RepoNotFound(id) => CommandRefusal::Rejected {
-            message: format!("Repository {id} could not be found."),
-        },
-        other => {
-            tracing::warn!(error = %other, task_id, "T3 task command failed");
-            CommandRefusal::Failed {
-                message: "The action could not be completed.".to_string(),
-            }
-        }
-    }
-}
-
 /// The only id in `ids`, the Workspaces named `named`; refused when there is
 /// none or more than one.
 pub(super) fn the_one_named(
@@ -1501,72 +1485,6 @@ pub(super) fn the_one_named(
         }),
         _ => Err(CommandRefusal::Rejected {
             message: format!("More than one of your workspaces is named `{named}`."),
-        }),
-    }
-}
-
-fn task_request_refusal(task_id: &str, error: TaskRequestError) -> CommandRefusal {
-    match error {
-        TaskRequestError::TaskNotFound(_) => CommandRefusal::NotWritable {
-            task_id: task_id.to_string(),
-        },
-        TaskRequestError::NotFound(_) | TaskRequestError::AlreadyAnswered => {
-            CommandRefusal::Rejected {
-                message: "That request is no longer waiting on an answer.".to_string(),
-            }
-        }
-        TaskRequestError::BadRequest(message)
-        | TaskRequestError::Forbidden(message)
-        | TaskRequestError::LinkClosed(message) => CommandRefusal::Rejected { message },
-        other @ (TaskRequestError::Access(_) | TaskRequestError::Db(_)) => {
-            tracing::warn!(error = %moatless_core::error::causal_chain(&other), task_id, "T3 task request answer failed");
-            CommandRefusal::Failed {
-                message: "The request could not be answered.".to_string(),
-            }
-        }
-    }
-}
-
-fn action_refusal(task_id: &str, error: ActionError) -> CommandRefusal {
-    match error {
-        ActionError::TaskNotFound(_) => CommandRefusal::NotWritable {
-            task_id: task_id.to_string(),
-        },
-        ActionError::RequestNotFound(_) | ActionError::AlreadyAnswered => {
-            CommandRefusal::Rejected {
-                message: "That request is no longer waiting on an answer.".to_string(),
-            }
-        }
-        ActionError::NotFound(message)
-        | ActionError::BadRequest(message)
-        | ActionError::Forbidden(message)
-        | ActionError::Busy(message)
-        | ActionError::Conflict(message)
-        | ActionError::DryRunFailed(message) => CommandRefusal::Rejected { message },
-        other @ (ActionError::Executor(_) | ActionError::Store(_) | ActionError::Db(_)) => {
-            tracing::warn!(error = %moatless_core::error::causal_chain(&other), task_id, "T3 Action request answer failed");
-            CommandRefusal::Failed {
-                message: "The request could not be answered.".to_string(),
-            }
-        }
-    }
-}
-
-/// What the client is told about a `thread.group.set` that did not land.
-pub(super) fn group_refusal(task_id: &str, change: GroupChange) -> Result<(), CommandRefusal> {
-    let rejected = |message: &str| CommandRefusal::Rejected {
-        message: message.to_string(),
-    };
-    match change {
-        GroupChange::Changed | GroupChange::Unchanged => Ok(()),
-        GroupChange::Conflict => Err(rejected(
-            "The thread group changed. Review its membership and try again.",
-        )),
-        GroupChange::Disabled => Err(rejected(
-            "Thread groups is off for you. Turn it on in Settings → Labs.",
-        )),
-        GroupChange::NotFollowed => Err(CommandRefusal::NotWritable {
-            task_id: task_id.to_string(),
         }),
     }
 }

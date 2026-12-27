@@ -11,6 +11,7 @@ mod commands;
 mod issues;
 mod pull_request_reviews;
 mod pull_requests;
+mod refusals;
 #[cfg(test)]
 mod tests;
 

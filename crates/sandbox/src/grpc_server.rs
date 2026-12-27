@@ -33,6 +33,7 @@ use sandbox_proto::{
     scheduled_job_info,
 };
 
+use crate::agent::handle::StopOutcome;
 use crate::agent::scheduled_job::JobSnapshot;
 use crate::agent::types::AgentStatus;
 use crate::agent::wake_note;
@@ -187,9 +188,14 @@ impl SandboxService for SandboxServiceImpl {
         // once one `agent.stopped` publishes and the Turn closes, so `Ok`
         // means the stop was processed, not queued.
         let source = crate::agent::types::StopSource::from(request.get_ref().source());
-        let stop = async { context.agent_handle.stop(source).await.await };
+        let run_id = request.get_ref().run_id.clone();
+        let stop = async { context.agent_handle.stop_run(source, run_id).await.await };
         match tokio::time::timeout(std::time::Duration::from_secs(30), stop).await {
-            Ok(Ok(())) => {}
+            Ok(Ok(StopOutcome::Stopped)) => {}
+            Ok(Ok(StopOutcome::Superseded)) => {
+                info!("Stop ignored: its run is already over");
+                return Ok(Response::new(StopAgentResponse { superseded: true }));
+            }
             Ok(Err(_)) => {
                 // The lifecycle owner dropped the ack (e.g. the loop exited
                 // without acking). The stop still took effect; log and continue.
@@ -208,7 +214,7 @@ impl SandboxService for SandboxServiceImpl {
         }
 
         info!("Agent stopped via gRPC");
-        Ok(Response::new(StopAgentResponse {}))
+        Ok(Response::new(StopAgentResponse { superseded: false }))
     }
 
     /// Push the workspace to S3 before the backend destroys the live copy.

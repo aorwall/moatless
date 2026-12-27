@@ -195,6 +195,14 @@ pub trait TaskTurnDao: Send + Sync {
     /// replies, outbound stubs), which belong to the turn already in progress.
     async fn latest_turn_number(&self, task_id: &str) -> Result<Option<i32>, sqlx::Error>;
 
+    /// The sandbox run `turn_number` was allocated to; `None` for a turn that
+    /// predates the column, or no such turn.
+    async fn run_of_turn(
+        &self,
+        task_id: &str,
+        turn_number: i32,
+    ) -> Result<Option<String>, sqlx::Error>;
+
     /// The task's latest Turn when it is still in flight (`active`, or
     /// `interrupted` and so resumable); `None` once it has ended.
     async fn in_flight_turn(&self, task_id: &str) -> Result<Option<i32>, sqlx::Error>;
@@ -700,6 +708,21 @@ impl TaskTurnDao for PgTaskTurnDao {
         .fetch_one(&self.0)
         .await?;
         Ok(latest)
+    }
+
+    async fn run_of_turn(
+        &self,
+        task_id: &str,
+        turn_number: i32,
+    ) -> Result<Option<String>, sqlx::Error> {
+        let run_id = sqlx::query_scalar!(
+            "SELECT run_id FROM task_turns WHERE task_id = $1 AND turn_number = $2",
+            task_id,
+            turn_number,
+        )
+        .fetch_optional(&self.0)
+        .await?;
+        Ok(run_id.flatten())
     }
 
     async fn in_flight_turn(&self, task_id: &str) -> Result<Option<i32>, sqlx::Error> {

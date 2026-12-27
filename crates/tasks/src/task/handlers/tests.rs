@@ -30,6 +30,7 @@ impl SandboxLifecycle for RecordingSandbox {
         &self,
         _task_id: &str,
         _reason: SandboxStopReason,
+        _run_id: Option<&str>,
     ) -> moatless_ports::sandbox::AgentStopOutcome {
         unimplemented!("not reachable from delete_task ordering test")
     }

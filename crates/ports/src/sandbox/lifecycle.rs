@@ -82,6 +82,9 @@ pub enum AgentStopOutcome {
     Stopped,
     /// The sandbox took the stop but its agent did not confirm it in time.
     Unresponsive,
+    /// The run the stop named is over, so whatever the agent does now was left
+    /// running.
+    Superseded,
 }
 
 /// The durable sandbox-lifecycle contract the tasks band drives.
@@ -98,13 +101,18 @@ pub trait SandboxLifecycle: Send + Sync {
     /// Stop the Task's sandbox, recording why.
     async fn stop(&self, task_id: &str, reason: SandboxStopReason) -> Result<(), SandboxOpError>;
 
-    /// Stop the agent inside the Task's sandbox, leaving it up — not a
-    /// lifecycle transition, so the next turn runs in the same sandbox.
+    /// Stop the agent, leaving the Task's sandbox up for the next turn. On
+    /// [`AgentStopOutcome::Stopped`] the caller publishes the `agent.stopped`
+    /// that closes the turn.
     ///
-    /// Best-effort, like [`Self::stop`]: an unreachable sandbox has no agent
-    /// running anyway. On [`AgentStopOutcome::Stopped`] the caller's terminal
-    /// `agent.stopped` closes the turn.
-    async fn stop_agent(&self, task_id: &str, reason: SandboxStopReason) -> AgentStopOutcome;
+    /// `run_id` limits the stop to that run; `None`, or a sandbox image that
+    /// does not read it, stops whatever is running.
+    async fn stop_agent(
+        &self,
+        task_id: &str,
+        reason: SandboxStopReason,
+        run_id: Option<&str>,
+    ) -> AgentStopOutcome;
 
     /// Remove the Task's sandbox, applying the archive-retention policy. The
     /// caller deletes the Task row only on success.

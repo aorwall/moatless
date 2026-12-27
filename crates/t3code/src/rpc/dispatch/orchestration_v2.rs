@@ -11,7 +11,7 @@ use crate::oauth::Scope;
 use crate::projection::Compactions;
 use crate::projection::ThreadBaseline;
 use crate::projection::bound_projection;
-use crate::projection::turn_number_of_run;
+use crate::projection::turn_number_of_thread_run;
 use crate::reads::T3Reads;
 use crate::rpc::envelope::RequestId;
 use crate::rpc::envelope::failure_exit;
@@ -27,7 +27,7 @@ use crate::snapshots::snapshot_sequence;
 use crate::snapshots::thread_detail_v2;
 use crate::state::UiRpcState;
 use crate::subscriptions::OrchestrationV2SubscribeThreadInput;
-use moatless_tasks::task::service::ForceStop;
+use moatless_tasks::task::stop::ForceStop;
 use moatless_types::ui_rpc::UiRpcAuthIdentity;
 use serde::Deserialize;
 use serde_json::Value;
@@ -272,11 +272,9 @@ pub(super) async fn orchestration_force_stop_thread(
         identity,
         ..
     } = request;
-    let turn_number = run_id.as_deref().and_then(|run| {
-        run.strip_prefix(thread_id.as_str())
-            .filter(|rest| rest.starts_with(':'))
-            .and_then(|_| turn_number_of_run(run))
-    });
+    let turn_number = run_id
+        .as_deref()
+        .and_then(|run| turn_number_of_thread_run(&thread_id, run));
     let failure = |reason: Option<&str>| {
         let mut error = json!({
             "_tag": "OrchestrationV2ForceStopThreadError",

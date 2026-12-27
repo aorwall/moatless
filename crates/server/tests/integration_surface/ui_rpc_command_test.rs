@@ -217,6 +217,7 @@ fn turn(task_id: &str, uuid: &str, text: &str) -> ThreadTurn {
         skills: Vec::new(),
         queue: false,
         start_fresh: false,
+        restart: None,
         output_schema: None,
     }
 }
@@ -1216,7 +1217,7 @@ async fn interrupting_a_turn_moves_no_sandbox_intent(pool: PgPool) {
         .unwrap();
 
     sink(&pool)
-        .interrupt(&viewer(USER_1), "t-interrupt")
+        .interrupt(&viewer(USER_1), "t-interrupt", None)
         .await
         .expect("an interrupt is accepted");
     sink(&pool)
@@ -1242,7 +1243,7 @@ async fn interrupting_a_thread_the_viewer_cannot_control_is_refused(pool: PgPool
     seed_task(&pool, "t-interrupt-unowned", USER_1).await;
 
     let refusal = sink(&pool)
-        .interrupt(&viewer(USER_2), "t-interrupt-unowned")
+        .interrupt(&viewer(USER_2), "t-interrupt-unowned", None)
         .await
         .expect_err("an interrupt from a viewer who cannot control is refused");
 
@@ -1259,7 +1260,7 @@ async fn a_public_thread_allows_a_collaborator_to_interrupt(pool: PgPool) {
     seed_public_task(&pool, "t-public-interrupt", USER_1).await;
 
     sink(&pool)
-        .interrupt(&viewer(USER_2), "t-public-interrupt")
+        .interrupt(&viewer(USER_2), "t-public-interrupt", None)
         .await
         .expect("public tasks permit collaborative control");
 

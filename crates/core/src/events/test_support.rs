@@ -65,6 +65,7 @@ pub struct RecordingPublisher {
     calls: Arc<Mutex<Vec<RecordedEvent>>>,
     raw: Arc<Mutex<Vec<RawPublish>>>,
     tasks: Arc<Mutex<Vec<TaskPublish>>>,
+    agent_turns: Arc<Mutex<Vec<Option<i32>>>>,
     order_log: Option<Arc<Mutex<Vec<&'static str>>>>,
     fail_next: Arc<Mutex<usize>>,
 }
@@ -100,6 +101,11 @@ impl RecordingPublisher {
     /// `publish_task_event` calls, in order, with actor and payload.
     pub fn task_publishes(&self) -> Vec<TaskPublish> {
         self.tasks.lock().expect("recorder poisoned").clone()
+    }
+
+    /// The Turn each `publish_agent_event` named, in order.
+    pub fn agent_turns(&self) -> Vec<Option<i32>> {
+        self.agent_turns.lock().expect("recorder poisoned").clone()
     }
 
     pub fn events(&self) -> Vec<RecordedEvent> {
@@ -169,9 +175,14 @@ impl EventPublisher for RecordingPublisher {
         _: &str,
         sub_type: AgentSubType,
         _: Option<&str>,
+        turn_number: Option<i32>,
         _: Value,
     ) {
         self.push(RecordedEvent::Agent(sub_type));
+        self.agent_turns
+            .lock()
+            .expect("recorder poisoned")
+            .push(turn_number);
     }
     async fn publish_task_turn_event(
         &self,

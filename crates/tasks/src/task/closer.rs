@@ -20,7 +20,7 @@ use super::error::TaskError;
 use super::models::TaskPatch;
 use super::models::TaskStatus;
 use super::relations::TaskRelationDao;
-use super::service::publish_user_stop;
+use super::stop::publish_user_stop;
 use crate::inbox::InboxService;
 use crate::message::send::MessageSendService;
 use crate::task::bindings::TaskBindings;
@@ -326,10 +326,12 @@ impl TaskCloser {
             self.turns
                 .mark_stopped_by(&current_task_id, stopped_by)
                 .await;
+            // Read first, as `stop_agent_of` does.
+            let turn_number = self.turns.turn_to_close(&current_task_id).await;
             self.sandbox
-                .stop_agent(&current_task_id, SandboxStopReason::User)
+                .stop_agent(&current_task_id, SandboxStopReason::User, None)
                 .await;
-            publish_user_stop(self.events.as_deref(), &current_task_id).await;
+            publish_user_stop(self.events.as_deref(), &current_task_id, turn_number).await;
             stopped_task_ids.push(current_task_id);
         }
         tracing::info!(task_id, user_id = %scope_ctx.user_id, disposed_messages, "Task cancelled");

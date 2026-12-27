@@ -490,7 +490,12 @@ impl SandboxLifecycle for StopRecorder {
         stopped.send(task_id.to_string()).unwrap();
         Ok(())
     }
-    async fn stop_agent(&self, _task_id: &str, _reason: SandboxStopReason) -> AgentStopOutcome {
+    async fn stop_agent(
+        &self,
+        _task_id: &str,
+        _reason: SandboxStopReason,
+        _run_id: Option<&str>,
+    ) -> AgentStopOutcome {
         unreachable!("a settle stops no agent")
     }
     async fn remove(

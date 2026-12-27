@@ -34,9 +34,10 @@ async fn coordinator_service_active_stop_publishes_exactly_one_stopped() {
 
     start_turn_and_wait_running(&tx, &received, &events).await;
 
-    let (stop_tx, stop_rx) = oneshot::channel::<()>();
+    let (stop_tx, stop_rx) = oneshot::channel();
     tx.try_send(AgentCommand::Stop {
         source: StopSource::User,
+        run_id: None,
         ack: Some(stop_tx),
     })
     .expect("channel open");
@@ -82,9 +83,10 @@ async fn coordinator_service_idle_stop_publishes_exactly_one_stopped() {
         cancel.clone(),
     );
 
-    let (stop_tx, stop_rx) = oneshot::channel::<()>();
+    let (stop_tx, stop_rx) = oneshot::channel();
     tx.try_send(AgentCommand::Stop {
         source: StopSource::IdleReaper,
+        run_id: None,
         ack: Some(stop_tx),
     })
     .expect("channel open");
@@ -132,15 +134,17 @@ async fn coordinator_service_duplicate_stop_emits_exactly_one_stopped() {
 
     start_turn_and_wait_running(&tx, &received, &events).await;
 
-    let (stop_tx1, stop_rx1) = oneshot::channel::<()>();
-    let (stop_tx2, stop_rx2) = oneshot::channel::<()>();
+    let (stop_tx1, stop_rx1) = oneshot::channel();
+    let (stop_tx2, stop_rx2) = oneshot::channel();
     tx.try_send(AgentCommand::Stop {
         source: StopSource::User,
+        run_id: None,
         ack: Some(stop_tx1),
     })
     .expect("channel open");
     tx.try_send(AgentCommand::Stop {
         source: StopSource::User,
+        run_id: None,
         ack: Some(stop_tx2),
     })
     .expect("channel open");

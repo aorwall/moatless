@@ -13,6 +13,7 @@ async fn interrupt_stops_the_agent_and_session_stop_stops_the_sandbox() {
             "thread.turn.interrupt",
             Call::Interrupt {
                 task_id: "task-1".to_string(),
+                turn_number: None,
             },
         ),
         (
@@ -31,6 +32,36 @@ async fn interrupt_stops_the_agent_and_session_stop_stops_the_sandbox() {
         let (result, calls) = run(command).await;
         assert!(result.is_ok(), "{tag}");
         assert_eq!(calls, vec![expected], "{tag}");
+    }
+}
+
+/// A stop limited to the wrong Turn would leave a person unable to stop the
+/// agent, so a run that names no Turn of this thread limits nothing.
+#[tokio::test]
+async fn an_interrupt_is_limited_to_the_turn_its_run_names() {
+    for (run_id, expected) in [
+        (json!("task-1:3"), Some(3)),
+        (json!("task-1:queued:msg-2"), None),
+        (json!("task-1:starting:msg-2"), None),
+        (json!("task-2:3"), None),
+        (json!(null), None),
+    ] {
+        let (result, calls) = run(json!({
+            "type": "thread.turn.interrupt",
+            "commandId": "cmd-1",
+            "threadId": "task-1",
+            "runId": run_id,
+        }))
+        .await;
+        assert!(result.is_ok(), "{run_id}");
+        assert_eq!(
+            calls,
+            vec![Call::Interrupt {
+                task_id: "task-1".to_string(),
+                turn_number: expected,
+            }],
+            "{run_id}"
+        );
     }
 }
 

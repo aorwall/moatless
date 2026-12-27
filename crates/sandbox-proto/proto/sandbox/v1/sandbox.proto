@@ -1121,8 +1121,14 @@ enum AgentStopSource {
 message StopAgentRequest {
   AgentStopSource source = 1;
   optional string task_id = 2;
+  // The agent run to stop. A pod whose agent has moved on to another run stops
+  // nothing. Absent, whatever is running is stopped.
+  optional string run_id = 3;
 }
-message StopAgentResponse {}
+message StopAgentResponse {
+  // The run named in the request was already over, and nothing was stopped.
+  bool superseded = 1;
+}
 
 message SyncWorkspaceRequest {}
 message SyncWorkspaceResponse {
