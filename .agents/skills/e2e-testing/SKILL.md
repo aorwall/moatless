@@ -63,8 +63,7 @@ which replaces the run summary.
 | `ANTHROPIC_API_KEY` / `CLAUDE_CODE_OAUTH_TOKEN` | Passed to each sandbox; enables the Claude chains. |
 | `OPENAI_API_KEY` | Seeds the Codex connection; enables the Codex chains. |
 | `ANTHROPIC_BASE_URL` / `OPENAI_BASE_URL` | Stored as Secrets beside the keys. The gateway calls them only when they are the base env's `MODEL_GATEWAY_HUB_URL` and its `/v1`. |
-| `GITHUB_PAT` | Enables the chains that create real GitHub repositories. |
-| `E2E_CLONE_TOKEN` | A read-only GitHub token the administrator clones the fixture repository with when `GITHUB_PAT` is unset. Without either, every chain that needs a checkout fails at `SANDBOX-01`. |
+| `E2E_CLONE_TOKEN` | A read-only GitHub token the administrator clones the fixture repository with. Without it, every chain that needs a checkout fails at `SANDBOX-01`. |
 | `E2E_WORKERS` | Playwright workers. |
 
 Build with `CARGO_BUILD_JOBS=4`: an unbounded build reaches the sandbox's
@@ -84,9 +83,8 @@ a green night closes it.
 
 `preflight` fails when the repository variable `CLIPROXY_URL` or the secret
 `CLIPROXY_API_KEY` is missing, or the hub does not serve the suite's Claude
-model. The Codex chains skip while the hub serves no Codex model, and the
-repository chains skip while the secret `E2E_GITHUB_PAT` is unset; both leave a
-warning on the run.
+model. The Codex chains skip while the hub serves no Codex model, which leaves
+a warning on the run.
 
 `build-binaries` compiles the three binaries with `--profile ci`. The
 `playwright` job then:
@@ -126,7 +124,6 @@ It is never deleted, and it never fails for the wrong reason.
 | `inboundCallbacks` | the backend can reach a server the test process opens | yes |
 | `claudeCredentials` | Claude agent chains can run | when `CLAUDE_CODE_OAUTH_TOKEN` or `ANTHROPIC_API_KEY` is set |
 | `codexConnection` | Codex agent chains can run | when `OPENAI_API_KEY` is set |
-| `githubRepositories` | create and delete real repositories on GitHub | when `GITHUB_PAT` is set |
 | `localImages` | run an image built here | no — sandboxes are processes |
 | `storedWorkspace` | read a stopped task's files from the store | no — no bucket |
 | `artifactPages` | publish an Artifact and open its page with a token | when the base env sets `S3_BUCKET_NAME` and `SESSION_JWT_SECRET` or `TASK_TOKEN_SECRET` |

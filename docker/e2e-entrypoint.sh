@@ -4,7 +4,7 @@
 # Runs inside the moatless docker-compose network with the repo bind-mounted at
 # /workspace. Installs workspace deps (once), then runs the requested suite.
 #
-#   E2E_SUITE=api   → tests/api  (API-only chains; needs GITHUB_PAT + backend)
+#   E2E_SUITE=api   → tests/api  (API-only chains; needs a backend)
 #
 # DOCKER_COMPOSE_URL defaults to http://backend:8080 when unset.
 #

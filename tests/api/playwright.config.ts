@@ -25,7 +25,7 @@ const active = profile()
  *
  * Prerequisites (docker profile):
  *   Start docker-compose: cd docker-compose && ./dev-docker.sh
- *   Run: GITHUB_PAT=ghp_xxx npx playwright test --config tests/api/playwright.config.ts
+ *   Run: npx playwright test --config tests/api/playwright.config.ts
  *
  * Prerequisites (k8s profile):
  *   Run from inside a sandbox, where `moat` is already logged in:

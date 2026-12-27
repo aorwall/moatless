@@ -10,7 +10,7 @@ import type { MoatApi } from '../../shared/moat-api'
 import type { RepositoryResponse } from '../../shared/types'
 
 // =============================================================================
-// REPO-01: Create repository from GitHub URL
+// REPO-01: Create repository from a remote URL
 // =============================================================================
 
 export async function createRepository(

@@ -38,8 +38,6 @@ services:
       # entry points (playwright-runner.sh and a directly-brought-up stack) get
       # it from one source.
       DOCKER_NETWORK: ${DOCKER_NETWORK:-docker-compose_moatless}
-      # GitHub token for cloning repositories
-      GITHUB_PAT: ${GITHUB_PAT}
       # GitHub proxy E2E (github_proxy test): point GithubPrApi at the
       # in-process mock (e.g. http://host.docker.internal:18092). An empty
       # value is treated as unset.

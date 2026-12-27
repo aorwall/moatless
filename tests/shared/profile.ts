@@ -39,8 +39,6 @@ export interface Capabilities {
   miniSweCredentials: boolean
   /** The test hub serves Antigravity's models and `agy` is installed for the sandbox. */
   antigravityCredentials: boolean
-  /** The run can create and delete real repositories on GitHub — it has a PAT. */
-  githubRepositories: boolean
   /** The runtime schedules onto this machine, so an image built here can run. */
   localImages: boolean
   /**
@@ -131,7 +129,6 @@ function dockerProfile(): Profile {
           process.env.OPENAI_API_KEY ||
           process.env.PI_E2E_HUB === '1',
       ),
-      githubRepositories: Boolean(process.env.GITHUB_PAT),
       localImages: true,
       // The compose stack configures no bucket, so nothing is stored.
       storedWorkspace: false,
@@ -183,9 +180,8 @@ function k8sProfile(): Profile {
           process.env.OPENAI_API_KEY ||
           process.env.PI_E2E_HUB === '1',
       ),
-      // A sandbox carries no PAT of its own, and the cluster pulls images
-      // from a registry — a local `docker build` is not reachable from it.
-      githubRepositories: Boolean(process.env.GITHUB_PAT),
+      // The cluster pulls images from a registry — a local `docker build` is
+      // not reachable from it.
       localImages: false,
       storedWorkspace: true,
       artifactPages: true,
@@ -236,7 +232,6 @@ function localProfile(): Profile {
           process.env.OPENAI_API_KEY ||
           process.env.PI_E2E_HUB === '1',
       ),
-      githubRepositories: Boolean(process.env.GITHUB_PAT),
       // Sandboxes are processes, not images.
       localImages: false,
       storedWorkspace: false,

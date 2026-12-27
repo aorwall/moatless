@@ -48,8 +48,6 @@ Options:
   -h, --help             Show this help message
 
 Environment variables (passthrough):
-  GITHUB_PAT             Optional — chains that create real GitHub repositories
-                         skip without it; the rest of tests/api runs
   ADMIN_PASSWORD         Admin password the suites log in with
                          (default: ci-admin-password-1234, matching docker-compose.ci.yml)
   TASK_TOKEN_SECRET      Auto-generated if unset
@@ -104,10 +102,6 @@ DECLARED_USERS_JSON="$(cat tests/shared/declared-users.json)"
 export DECLARED_USERS_JSON
 DECLARED_CONNECTIONS_JSON="$(cat tests/shared/declared-connections.json)"
 export DECLARED_CONNECTIONS_JSON
-
-if [ -z "${GITHUB_PAT:-}" ]; then
-  echo -e "${YELLOW}Warning: GITHUB_PAT is unset — the Repository CRUD chain will skip, and the backend clones the template unauthenticated.${NC}"
-fi
 
 export APP_IMAGE="aorwall/moatless-backend:latest"
 export SANDBOX_IMAGE="${SANDBOX_IMAGE:-aorwall/moatless-sandbox:latest}"

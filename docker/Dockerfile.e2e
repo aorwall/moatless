@@ -4,7 +4,6 @@
 # root .dockerignore is a strict whitelist that excludes tests/, so baking the
 # suites in would be brittle). The image only adds what the base Playwright
 # image lacks:
-#   - gh CLI       — tests/api/global-setup.ts validates GITHUB_PAT via `gh`
 #   - docker CLI   — tests/api/helpers/db-reset.ts runs `docker exec moatless-postgres`
 #   - bun          — installs the workspace deps the suites import
 #
@@ -22,28 +21,23 @@ FROM mcr.microsoft.com/playwright:v${PLAYWRIGHT_VERSION}-noble
 
 COPY .github/scripts/apt-https-mirrors.sh /usr/local/bin/apt-https-mirrors.sh
 
-# GitHub CLI + Docker CLI (client only — talks to the host daemon via the
-# mounted socket) from official apt repos, plus unzip: the bun installer below
-# unpacks a zip and the Playwright base image ships no unzip.
+# Docker CLI (client only — talks to the host daemon via the mounted socket)
+# from its official apt repo, plus unzip: the bun installer below unpacks a zip
+# and the Playwright base image ships no unzip.
 #
-# The mirror rewrite is what makes the unzip line reachable. `gh` and
-# `docker-ce-cli` come from HTTPS repos, but unzip comes from the Ubuntu
+# The mirror rewrite is what makes the unzip line reachable.
+# `docker-ce-cli` comes from an HTTPS repo, but unzip comes from the Ubuntu
 # archive, and the staging runners' NetworkPolicy allows egress on 443 only —
 # so the stock http:// sources time out and apt falls through with no index.
 RUN apt-https-mirrors.sh \
     && install -m 0755 -d /etc/apt/keyrings \
-    && curl -fsSL https://cli.github.com/packages/githubcli-archive-keyring.gpg \
-        -o /etc/apt/keyrings/githubcli-archive-keyring.gpg \
-    && chmod go+r /etc/apt/keyrings/githubcli-archive-keyring.gpg \
-    && echo "deb [arch=$(dpkg --print-architecture) signed-by=/etc/apt/keyrings/githubcli-archive-keyring.gpg] https://cli.github.com/packages stable main" \
-        > /etc/apt/sources.list.d/github-cli.list \
     && curl -fsSL https://download.docker.com/linux/ubuntu/gpg \
         -o /etc/apt/keyrings/docker.asc \
     && chmod go+r /etc/apt/keyrings/docker.asc \
     && echo "deb [arch=$(dpkg --print-architecture) signed-by=/etc/apt/keyrings/docker.asc] https://download.docker.com/linux/ubuntu $(. /etc/os-release && echo "$VERSION_CODENAME") stable" \
         > /etc/apt/sources.list.d/docker.list \
     && apt-get update \
-    && apt-get install -y --no-install-recommends gh docker-ce-cli unzip \
+    && apt-get install -y --no-install-recommends docker-ce-cli unzip \
     && rm -rf /var/lib/apt/lists/*
 
 # Bun (used to install workspace deps the Playwright suites import).

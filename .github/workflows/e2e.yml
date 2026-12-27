@@ -16,8 +16,6 @@ name: E2E
 # `ANTHROPIC_API_KEY` and `OPENAI_API_KEY`, beside base URLs that name the hub.
 # Required repo secrets:
 #   CLIPROXY_API_KEY  — an inference api-key minted in the hub's management UI
-#   E2E_GITHUB_PAT    — creates the repositories some chains push to; those
-#                       chains skip without it
 # Required repo variables:
 #   CLIPROXY_URL      — the hub's public URL
 #   E2E_LARGE_RUNNER  — runner label for the heavy jobs (default ubuntu-latest)
@@ -107,7 +105,6 @@ jobs:
       - id: check
         env:
           CLIPROXY_API_KEY: ${{ secrets.CLIPROXY_API_KEY }}
-          E2E_GITHUB_PAT_SET: ${{ secrets.E2E_GITHUB_PAT != '' }}
         run: .github/scripts/e2e-preflight.sh
 
   # ── The binaries the suite runs against ──
@@ -295,8 +292,7 @@ jobs:
           LOCAL_E2E_BASE_ENV: ${{ runner.temp }}/backend.env
           LOCAL_E2E_BIN_DIR: /tmp/e2e-binaries
           E2E_WORKERS: ${{ inputs.workers || '3' }}
-          GITHUB_PAT: ${{ secrets.E2E_GITHUB_PAT }}
-          # Reads the public fixture repository when there is no PAT.
+          # Reads the public fixture repository.
           E2E_CLONE_TOKEN: ${{ github.token }}
           ANTHROPIC_BASE_URL: ${{ env.CLIPROXY_URL }}
           ANTHROPIC_API_KEY: ${{ secrets.CLIPROXY_API_KEY }}

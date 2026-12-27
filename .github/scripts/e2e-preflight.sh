@@ -2,9 +2,9 @@
 # e2e-preflight.sh — fail in seconds, naming what is missing, before the E2E job
 # compiles for half an hour.
 #
-# Reads CLIPROXY_URL, CLIPROXY_API_KEY and E2E_GITHUB_PAT_SET ("true" when the
-# secret has a value). Writes `codex` to $GITHUB_OUTPUT: whether the hub serves
-# the suite's Codex model. Model ids are those of tests/shared/models.ts.
+# Reads CLIPROXY_URL and CLIPROXY_API_KEY. Writes `codex` to $GITHUB_OUTPUT:
+# whether the hub serves the suite's Codex model. Model ids are those of
+# tests/shared/models.ts.
 set -euo pipefail
 
 CLAUDE_ID=claude-haiku-5-5
@@ -37,7 +37,4 @@ if serves "$CODEX_ID"; then
 else
   out codex=false
   echo "::warning::The model hub does not serve ${CODEX_ID}: the Codex chains skip until it has a Codex account"
-fi
-if [ "${E2E_GITHUB_PAT_SET:-}" != true ]; then
-  echo "::warning::Repository secret E2E_GITHUB_PAT is not set: the chains that create GitHub repositories skip"
 fi

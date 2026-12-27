@@ -321,14 +321,13 @@ curl -fsS "${BASE_URL}/health" > /dev/null || {
 }
 
 # The git proxy clones the fixture repository only with the user's own connection.
-CLONE_TOKEN="${GITHUB_PAT:-${E2E_CLONE_TOKEN:-}}"
-if [ -n "$CLONE_TOKEN" ]; then
+if [ -n "${E2E_CLONE_TOKEN:-}" ]; then
   log "Seeding the test administrator's GitHub connection"
-  CLONE_TOKEN="$CLONE_TOKEN" python3 - <<'PYCODE' | PGOPTIONS="-c search_path=${SCHEMA}" psql "$DB_URL" -q -v ON_ERROR_STOP=1
+  python3 - <<'PYCODE' | PGOPTIONS="-c search_path=${SCHEMA}" psql "$DB_URL" -q -v ON_ERROR_STOP=1
 import os
 print(r'\set VERBOSITY terse')
-pat = os.environ['CLONE_TOKEN'].replace("'", "''")
-print("INSERT INTO provider_tokens (user_id, owner_user_id, provider, auth_method, access_token, token_type, scope) SELECT id, id, 'github', 'manual', '" + pat + "', 'Bearer', 'user' FROM users WHERE email = 'admin@localhost';")
+token = os.environ['E2E_CLONE_TOKEN'].replace("'", "''")
+print("INSERT INTO provider_tokens (user_id, owner_user_id, provider, auth_method, access_token, token_type, scope) SELECT id, id, 'github', 'manual', '" + token + "', 'Bearer', 'user' FROM users WHERE email = 'admin@localhost';")
 PYCODE
 fi
 

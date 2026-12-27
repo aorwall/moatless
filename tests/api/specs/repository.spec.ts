@@ -1,7 +1,7 @@
 /**
  * Chain: Repository CRUD
  *
- * Tests repository creation from a real GitHub URL, retrieval, updates,
+ * Tests repository creation from a remote URL, retrieval, updates,
  * listing, and deletion.
  *
  * Chain:
@@ -10,60 +10,43 @@
  *
  * Standalone: REPO-06, REPO-07
  *
- * Requires: a GitHub token in GITHUB_PAT, and the `gh` CLI on PATH. Without
- * one the chain skips: the repositories it creates are real ones on GitHub.
+ * The URLs name a host under `.invalid`, which never resolves: registering a
+ * repository stores it even when the first git sync cannot reach the host.
  */
 
 import { randomUUID } from 'node:crypto'
-import { missingCapability } from '../../shared/profile'
 import { ownedByThisRun, scopedName } from '../../shared/run-scope'
 import type { CreateRepositoryRequest } from '../../shared/types'
 import { ChainContext } from '../context/chain-context'
 import { expect, test } from '../fixtures/api-fixtures'
-import { createTestRepo, deleteTestRepo } from '../helpers/gh-repo'
 import { createRepository } from '../steps'
-
-const githubReason = missingCapability('githubRepositories')
 
 // =============================================================================
 // Chain: Repository CRUD
 // =============================================================================
 
 test.describe('Chain: Repository CRUD', () => {
-  test.skip(githubReason !== null, githubReason ?? '')
   test.describe.configure({ mode: 'serial' })
 
   const ctx = new ChainContext()
-  let ghRepoFullName: string | undefined
-
-  test.beforeAll(async () => {
-    // Create a private GitHub repo for this chain
-    const { repoUrl, repoFullName } = await createTestRepo()
-    ghRepoFullName = repoFullName
-    ctx.set('repoUrl', repoUrl)
-  })
 
   test.afterAll(async ({ api }) => {
     // Delete the backend repository if it was created
     if (ctx.repositoryId) {
       await api.deleteRepository(ctx.repositoryId).catch(() => {})
     }
-    // Delete the GitHub repo
-    if (ghRepoFullName) {
-      await deleteTestRepo(ghRepoFullName).catch(() => {})
-    }
   })
 
-  // ─── REPO-01: Create repository from GitHub URL ─────────────────────
+  // ─── REPO-01: Create repository from a remote URL ───────────────────
 
-  test('REPO-01: Create repository from GitHub URL', async ({ api }) => {
-    const repoUrl = ctx.get<string>('repoUrl')!
+  test('REPO-01: Create repository from a remote URL', async ({ api }) => {
+    const repoUrl = `https://gitlab.invalid/acme/${randomUUID()}`
 
     const result = await createRepository(api, {
       name: scopedName('E2E Test Repository'),
       remoteUrl: repoUrl,
       kind: 'remote',
-      provider: 'github',
+      provider: 'gitlab',
       description: 'Created by API E2E test',
     })
 

@@ -481,9 +481,9 @@ jobs:
   playwright-pins:
     name: Playwright pin drift
     runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
-    # Skipped until the `E2E_GITHUB_PAT` secret exists: see docs/deferred-changes.md.
+    # Skipped until the `PLAYWRIGHT_PINS_TOKEN` secret exists: see docs/deferred-changes.md.
     env:
-      GH_TOKEN: ${{ secrets.E2E_GITHUB_PAT }}
+      GH_TOKEN: ${{ secrets.PLAYWRIGHT_PINS_TOKEN }}
       PLAYWRIGHT_EXTRA_CONSUMERS: ${{ vars.PLAYWRIGHT_EXTRA_CONSUMERS }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
@@ -492,7 +492,7 @@ jobs:
         if: env.GH_TOKEN != ''
         run: ./.github/scripts/check-playwright-pins.sh
 
-  # The same check on `main`, with an App token rather than `E2E_GITHUB_PAT`:
+  # The same check on `main`, with an App token rather than `PLAYWRIGHT_PINS_TOKEN`:
   # `gitops-app` admits no PR ref. `publish-prerelease` waits on it, so an image
   # that drops a build a consumer resolves is never pushed from a `main` push.
   playwright-pins-main:
