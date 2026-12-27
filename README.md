@@ -89,7 +89,8 @@ task here.
 ## What it is not
 
 - **Not an agent.** It runs agent CLIs you already use, with your own sign-in.
-- **Not a hosted service.** You run it on your own cluster or machine.
+- **Not a hosted service.** You run it on your own Kubernetes cluster. Docker
+  Compose is for a local trial only.
 - **Not multi-tenant.** It assumes everyone with access is trusted; it is not
   hardened against hostile users.
 - **Not stable.** No releases, no migration path, and the schema changes.
@@ -104,7 +105,10 @@ A cloud cluster needs DNS, TLS and Traefik for the app and its preview URLs.
 
 To try it on one machine without Kubernetes, ask for the
 [docker-install](plugins/moatless-skills/skills/docker-install/SKILL.md) skill instead.
-Preview URLs are not available that way.
+Docker Compose is a local trial, not a way to run Moatless: it has no web UI,
+preview URLs, Artifacts or network isolation, and idle sandboxes keep running.
+[What does not work](docker-compose/README.md#what-does-not-work) has the full
+list.
 
 ## Security
 

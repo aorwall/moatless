@@ -55,16 +55,11 @@ services:
       # Database Configuration
       DATABASE_URL: postgresql://${POSTGRES_USER:-moatless}:${POSTGRES_PASSWORD:-moatless}@postgres:5432/${POSTGRES_DB:-moatless}
 
-      # Claude Authentication (at least one REQUIRED)
-      CLAUDE_CODE_OAUTH_TOKEN: ${CLAUDE_CODE_OAUTH_TOKEN:-}
-      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
+      # Writes task titles (optional). No agent uses it: agents read their
+      # model keys from the user's Secrets, stored with `moat secret set`.
       OPENAI_API_KEY: ${OPENAI_API_KEY:-}
-      CODEX_AUTH_JSON: ${CODEX_AUTH_JSON:-}
 
-      # GitHub PAT (for repository access)
-      GITHUB_PAT: ${GITHUB_PAT:-}
-
-      # Secret Encryption (required for scoped secrets — CLAUDE_CODE_OAUTH_TOKEN etc.)
+      # Secret Encryption (required: encrypts stored Secrets, model keys included)
       SECRETS_ENCRYPTION_KEY: ${SECRETS_ENCRYPTION_KEY:-}
 
       # Docker Configuration

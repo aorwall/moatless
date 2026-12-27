@@ -1,4 +1,8 @@
-# Docker Compose deployment
+# Docker Compose
+
+A local trial and development stack, not a supported deployment: `README.md`
+lists what does not work. Do not add a production setting here; the Helm chart
+is the deployment.
 
 ## Starting everything
 ```bash

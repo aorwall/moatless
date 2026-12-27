@@ -54,7 +54,6 @@ GENERATED_KEYS = {
     "POSTGRES_PASSWORD": hex_32,
     "ADMIN_PASSWORD": hex_32,
 }
-REQUIRED_KEYS = ["CLAUDE_CODE_OAUTH_TOKEN", *GENERATED_KEYS]
 # `AUTH_PROVIDER` values the backend reads as local email/password sign-in.
 LOCAL_AUTH_PROVIDERS = {"", "local", "none", "disabled"}
 # Shipped example values without the `your_` prefix.
@@ -315,9 +314,9 @@ def cmd_init(args) -> int:
             current.append((key, value))
             known.add(key)
 
-    prompted, generated, missing, warnings = [], [], [], []
+    generated, warnings = [], []
     values = dict(current)
-    for key in REQUIRED_KEYS:
+    for key, generate in GENERATED_KEYS.items():
         if not is_placeholder(values.get(key, "")):
             continue
         if key == "ADMIN_PASSWORD" and values.get("AUTH_PROVIDER", "").lower() not in LOCAL_AUTH_PROVIDERS:
@@ -327,15 +326,8 @@ def cmd_init(args) -> int:
         if key == "ADMIN_PASSWORD" and values.get(key):
             warnings.append(PUBLISHED_ADMIN_PASSWORD_WARNING)
             continue
-        if key in GENERATED_KEYS:
-            set_pair(current, key, GENERATED_KEYS[key]())
-            generated.append(key)
-        elif args.non_interactive or not is_tty():
-            missing.append(key)
-        else:
-            print(f"{key} is required. Generate one with `claude setup-token` if you don't have it.")
-            set_pair(current, key, prompt_secret(key))
-            prompted.append(key)
+        set_pair(current, key, generate())
+        generated.append(key)
     write_env_file(env_path, current)
 
     report = {
@@ -344,9 +336,7 @@ def cmd_init(args) -> int:
         "copied_assets": copied,
         "env_file": str(env_path),
         "env_created": env_created,
-        "keys_prompted": prompted,
         "keys_generated": generated,
-        "keys_missing": missing,
         "warnings": warnings,
     }
 
@@ -360,12 +350,6 @@ def cmd_init(args) -> int:
             print(f"Generated:      {', '.join(generated)}")
         if "ADMIN_PASSWORD" in generated:
             print(f"Admin sign-in:  {values.get('ADMIN_EMAIL')}, with ADMIN_PASSWORD from the env file")
-        if prompted:
-            print(f"Set via prompt: {', '.join(prompted)}")
-        if missing:
-            print(f"Missing keys:   {', '.join(missing)}")
-            for key in missing:
-                print(f"  -> {SELF} env set {key}")
         for warning in warnings:
             print(f"Warning:        {warning}")
         print(f"\nNext: `{SELF} install` to bring the stack up.")
@@ -707,7 +691,6 @@ def parser() -> argparse.ArgumentParser:
     p = sub.add_parser("init", parents=[common], help="Seed the work dir and bootstrap .env")
     p.add_argument("--assets-from", help="Seed from this directory instead of the skill's assets")
     p.add_argument("--overwrite", action="store_true", help="Overwrite existing assets")
-    p.add_argument("--non-interactive", action="store_true", help="Report missing keys instead of prompting")
     p.set_defaults(func=cmd_init)
 
     p = sub.add_parser("install", parents=[common], help="docker compose up -d")

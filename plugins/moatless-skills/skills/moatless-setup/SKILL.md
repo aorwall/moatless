@@ -13,8 +13,8 @@ Bring a fresh Docker Compose or Kubernetes installation to a healthy deployment,
 
    Infer the target when the request or environment already makes it clear. Otherwise ask a ranked pick, with the recommended target first:
 
-   - Recommend Docker Compose for a laptop, evaluation, development, or a single-host installation.
-   - Recommend Kubernetes for an existing cluster, a shared installation, or production operations that need ingress, persistent storage, and horizontal scaling. If Kubernetes is selected but no cluster exists, invoke `$provision-moatless-kubernetes` first and resume this skill from its infrastructure handoff.
+   - Recommend Docker Compose only for a local trial or development on one machine. It has no web UI, idle-sandbox cleanup, preview URLs, Artifacts or network isolation.
+   - Recommend Kubernetes for everything else, a single-host installation that people will rely on included. If Kubernetes is selected but no cluster exists, invoke `$provision-moatless-kubernetes` first and resume this skill from its infrastructure handoff.
 
    Done when exactly one target is selected. Do not initialize both targets while the decision is open.
 

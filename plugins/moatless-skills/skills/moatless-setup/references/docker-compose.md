@@ -1,6 +1,6 @@
 # Docker Compose setup
 
-Use this workflow for a laptop, evaluation, development, or single-host installation. Run it from a Moatless checkout, whose `docker-compose/` directory it uses, or from anywhere else, where `docker_install.py` seeds `~/.moatless/compose/` from the `docker-install` skill's `assets/compose/`.
+Use this workflow to try Moatless on one machine. The `docker-install` skill lists what does not work there; tell the person before you start. Run it from a Moatless checkout, whose `docker-compose/` directory it uses, or from anywhere else, where `docker_install.py` seeds `~/.moatless/compose/` from the `docker-install` skill's `assets/compose/`.
 
 ## Prepare
 
@@ -15,11 +15,11 @@ Use this workflow for a laptop, evaluation, development, or single-host installa
 2. Seed the Compose assets and generated secrets:
 
    ```bash
-   python3 <docker-install-dir>/scripts/docker_install.py init --non-interactive --json
+   python3 <docker-install-dir>/scripts/docker_install.py init --json
    python3 <docker-install-dir>/scripts/docker_install.py env list --json
    ```
 
-   Confirm `TASK_TOKEN_SECRET`, `SECRETS_ENCRYPTION_KEY`, `SESSION_JWT_SECRET` and `POSTGRES_PASSWORD` are set. If `CLAUDE_CODE_OAUTH_TOKEN` is missing, have the user run `python3 <docker-install-dir>/scripts/docker_install.py env set CLAUDE_CODE_OAUTH_TOKEN` in their own terminal, which prompts without echo. Do not ask for the value in chat or print `.env`.
+   Confirm `TASK_TOKEN_SECRET`, `SECRETS_ENCRYPTION_KEY`, `SESSION_JWT_SECRET` and `POSTGRES_PASSWORD` are set. Do not print `.env`. Model keys are not in it: each user stores their own after sign-in, as the `docker-install` skill describes.
 
 3. Record `BACKEND_PORT` from the non-secret environment listing. Default to `8080` only when it is unset.
 

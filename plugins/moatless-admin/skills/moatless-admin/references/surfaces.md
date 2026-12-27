@@ -71,7 +71,7 @@ redeploy. A Kubernetes deployment usually keeps its values in a gitops
 repository, often as an umbrella chart over `k8s/helm/moatless` in this
 repository; that chart's `values.yaml` holds the upstream defaults and is not
 edited per deployment. The deployment skill your organisation's plugins
-provide, if any, names where. On Docker Compose the values are `~/.moatless/compose/.env`, and
+provide, if any, names where. On Docker Compose, a local trial that takes only some of them, the values are `~/.moatless/compose/.env`, and
 `docker compose up -d` applies them. `k8s-install`'s
 `references/values-schema.md` documents each chart value.
 

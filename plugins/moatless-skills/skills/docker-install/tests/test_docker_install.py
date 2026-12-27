@@ -76,20 +76,19 @@ class DockerAssets(unittest.TestCase):
             (work / docker.COMPOSE_FILE).write_text(user_bytes)
             (work / docker.ENV_EXAMPLE_FILE).mkdir()
 
-            status, out = run_quiet(docker.main, ["init", "--compose-dir", str(work), "--non-interactive", "--json"])
+            status, out = run_quiet(docker.main, ["init", "--compose-dir", str(work), "--json"])
 
             self.assertEqual(status, 0)
             self.assertTrue((work / docker.ENV_EXAMPLE_FILE).is_file())
             self.assertEqual((work / docker.COMPOSE_FILE).read_text(), user_bytes)
             report = json.loads(out)
-            self.assertEqual(report["keys_missing"], ["CLAUDE_CODE_OAUTH_TOKEN"])
             self.assertEqual(sorted(report["keys_generated"]), sorted(docker.GENERATED_KEYS))
 
     def test_init_overwrite_replaces_an_existing_compose_file(self):
         with tempfile.TemporaryDirectory() as tmp:
             (Path(tmp) / docker.COMPOSE_FILE).write_text("services: {}\n")
             (Path(tmp) / docker.ENV_EXAMPLE_FILE).write_text("")
-            run_quiet(docker.main, ["init", "--compose-dir", tmp, "--overwrite", "--non-interactive", "--json"])
+            run_quiet(docker.main, ["init", "--compose-dir", tmp, "--overwrite", "--json"])
             self.assertEqual(
                 (Path(tmp) / docker.COMPOSE_FILE).read_text(), (docker.ASSETS_DIR / "docker-compose.yml").read_text()
             )
@@ -100,15 +99,20 @@ class DockerEnv(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             work = Path(tmp)
             (work / ".env").write_text("TASK_TOKEN_SECRET=keep-me\n")
-            run_quiet(docker.main, ["init", "--compose-dir", tmp, "--non-interactive", "--json"])
+            run_quiet(docker.main, ["init", "--compose-dir", tmp, "--json"])
             env = dict(common.read_env_pairs(work / ".env"))
             self.assertEqual(env["TASK_TOKEN_SECRET"], "keep-me")
             self.assertEqual(len(env["SECRETS_ENCRYPTION_KEY"]), 44)
 
+    def test_compose_hands_the_backend_no_agent_model_key(self):
+        compose = (docker.ASSETS_DIR / "docker-compose.yml").read_text()
+        for key in ("CLAUDE_CODE_OAUTH_TOKEN", "ANTHROPIC_API_KEY", "CODEX_AUTH_JSON"):
+            self.assertNotIn(key, compose)
+
     def init(self, tmp, env=""):
         """Run `init` over `env` and return the resulting `.env` and report."""
         (Path(tmp) / ".env").write_text(env)
-        _, out = run_quiet(docker.main, ["init", "--compose-dir", tmp, "--non-interactive", "--json"])
+        _, out = run_quiet(docker.main, ["init", "--compose-dir", tmp, "--json"])
         return dict(common.read_env_pairs(Path(tmp) / ".env")), json.loads(out)
 
     def test_init_generates_the_session_and_postgres_secrets(self):

@@ -157,7 +157,7 @@ Three records under `docs/fork/` keep the decisions:
 
 ### On a laptop
 
-The Compose stack serves no UI of its own. Start the backend from your checkout with the T3 overlay, then run the client's dev server against it. The full steps are in the [local development runbook](../runbooks/t3-code-local-development.md).
+The Compose stack is a local trial and serves no UI of its own. Start the backend from your checkout with the T3 overlay, then run the client's dev server against it. The full steps are in the [local development runbook](../runbooks/t3-code-local-development.md).
 
 ```bash
 docker compose --env-file .env.t3-rpc.local \

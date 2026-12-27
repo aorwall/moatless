@@ -86,17 +86,6 @@ elif [ "$(env_value SECRETS_ENCRYPTION_KEY)" = "your_secrets_encryption_key_here
     echo "   secrets unreadable: set a new key (openssl rand -base64 32), then add them again."
 fi
 
-if [ "$ENV_CREATED" = true ]; then
-    echo ""
-    echo "⚠️  IMPORTANT: You must edit .env and set the following required value:"
-    echo ""
-    echo "   CLAUDE_CODE_OAUTH_TOKEN - Get from https://claude.ai/settings/code"
-    echo ""
-    read -p "Press Enter to open .env in your editor..."
-    ${EDITOR:-nano} ../.env
-    echo ""
-fi
-
 # Validate required environment variables
 echo "🔍 Validating configuration..."
 
@@ -108,11 +97,6 @@ if [ -f ../.env ]; then
 fi
 
 VALIDATION_FAILED=false
-
-if [ -z "$CLAUDE_CODE_OAUTH_TOKEN" ] || [ "$CLAUDE_CODE_OAUTH_TOKEN" = "your_claude_oauth_token_here" ]; then
-    echo "❌ CLAUDE_CODE_OAUTH_TOKEN is required. Get token by running claude setup-token"
-    VALIDATION_FAILED=true
-fi
 
 if [ -z "$TASK_TOKEN_SECRET" ] || [ "$TASK_TOKEN_SECRET" = "your_task_token_secret_here" ]; then
     echo "❌ TASK_TOKEN_SECRET is required. Generate with: openssl rand -hex 32"
@@ -176,6 +160,10 @@ echo "   - Backend:  http://localhost:${BACKEND_PORT:-8080}"
 case "${AUTH_PROVIDER:-}" in
     ""|local|none|disabled) echo "   - Sign in as ${ADMIN_EMAIL:-admin@localhost} with ADMIN_PASSWORD from .env" ;;
 esac
+echo "   - After sign-in, store a model key for the agents. It is not read from .env:"
+echo "       MOATLESS_API_URL=http://localhost:${BACKEND_PORT:-8080} moat secret set CLAUDE_CODE_OAUTH_TOKEN --value -"
+echo ""
+echo "This stack is a local trial. docker-compose/README.md lists what does not work in it."
 echo ""
 echo "📊 Useful commands:"
 echo "   View logs:        $DOCKER_COMPOSE -f \"$COMPOSE_FILE\" --env-file ../.env logs -f"
