@@ -993,25 +993,13 @@ impl SandboxService for SandboxServiceImpl {
     ) -> Result<Response<GetGitDiffPreviewResponse>, Status> {
         let req = request.into_inner();
         let context = self.resolve_member_context(req.task_id.as_deref()).await?;
-        let preview = match req.repository.as_deref() {
-            Some(name) => {
-                let repo = scoped_repository(&context.workspace_dir, name).await?;
-                files::review::diff_preview_of(
-                    &[repo],
-                    req.base_ref.as_deref(),
-                    req.ignore_whitespace,
-                )
-                .await
-            }
-            None => {
-                files::review::diff_preview(
-                    &context.workspace_dir,
-                    req.base_ref.as_deref(),
-                    req.ignore_whitespace,
-                )
-                .await
-            }
+        let options = files::review::PreviewOptions {
+            ignore_whitespace: req.ignore_whitespace,
+            list_cut_files: req.list_cut_files,
         };
+        let repos = review_repositories(&context.workspace_dir, req.repository.as_deref()).await?;
+        let preview =
+            files::review::diff_preview_of(&repos, req.base_ref.as_deref(), options).await;
 
         Ok(Response::new(GetGitDiffPreviewResponse {
             repository: req.repository.unwrap_or_default(),
@@ -1028,7 +1016,52 @@ impl SandboxService for SandboxServiceImpl {
                     head_ref: range.head_ref.unwrap_or_default(),
                 })
                 .collect(),
+            working_tree_files: preview
+                .working_tree_files
+                .into_iter()
+                .map(changed_file_to_proto)
+                .collect(),
+            branch_files: preview
+                .branch_files
+                .into_iter()
+                .map(changed_file_to_proto)
+                .collect(),
         }))
+    }
+
+    #[tracing::instrument(skip_all, fields(request_id = %uuid::Uuid::new_v4(), task_id = %self.state.config.task_id))]
+    async fn get_git_diff_file_patches(
+        &self,
+        request: Request<sandbox_proto::GetGitDiffFilePatchesRequest>,
+    ) -> Result<Response<sandbox_proto::GetGitDiffFilePatchesResponse>, Status> {
+        let req = request.into_inner();
+        let scope = diff_scope(req.scope)?;
+        let context = self.resolve_member_context(req.task_id.as_deref()).await?;
+        let repos = review_repositories(&context.workspace_dir, req.repository.as_deref()).await?;
+        let patches = files::file_patches::file_patches(
+            &repos,
+            &files::file_patches::FilePatchesRequest {
+                scope,
+                base_ref: req.base_ref.as_deref(),
+                ignore_whitespace: req.ignore_whitespace,
+                paths: &req.paths,
+            },
+        )
+        .await
+        .map_err(|error| Status::internal(error.to_string()))?;
+        Ok(Response::new(
+            sandbox_proto::GetGitDiffFilePatchesResponse {
+                patches: patches
+                    .into_iter()
+                    .map(|read| sandbox_proto::GitDiffFilePatch {
+                        file: Some(changed_file_to_proto(read.file)),
+                        diff: read.patch.diff,
+                        truncated: read.patch.truncated || read.patch.omitted,
+                    })
+                    .collect(),
+                repository: req.repository.unwrap_or_default(),
+            },
+        ))
     }
 
     #[tracing::instrument(skip_all, fields(request_id = %uuid::Uuid::new_v4(), task_id = %self.state.config.task_id))]
@@ -1036,13 +1069,9 @@ impl SandboxService for SandboxServiceImpl {
         &self,
         request: Request<sandbox_proto::GetGitDiffFileContentsRequest>,
     ) -> Result<Response<sandbox_proto::GetGitDiffFileContentsResponse>, Status> {
-        use files::review::{DiffFileError, DiffScope};
+        use files::review::DiffFileError;
         let req = request.into_inner();
-        let scope = match sandbox_proto::GitDiffScope::try_from(req.scope) {
-            Ok(sandbox_proto::GitDiffScope::WorkingTree) => DiffScope::WorkingTree,
-            Ok(sandbox_proto::GitDiffScope::Branch) => DiffScope::Branch,
-            _ => return Err(Status::invalid_argument("Unknown diff scope")),
-        };
+        let scope = diff_scope(req.scope)?;
         let context = self.resolve_member_context(req.task_id.as_deref()).await?;
         let file = files::review::DiffFileRequest {
             scope,
@@ -1166,6 +1195,42 @@ async fn scoped_repository(workspace_dir: &str, name: &str) -> Result<files::git
     files::review::repository_scope(workspace_dir, name)
         .await
         .ok_or_else(|| Status::not_found(format!("No repository is cloned to `{name}`.")))
+}
+
+/// The repositories a review reads: the one cloned to `name`, else every one.
+async fn review_repositories(
+    workspace_dir: &str,
+    name: Option<&str>,
+) -> Result<Vec<files::git::GitRepo>, Status> {
+    match name {
+        Some(name) => Ok(vec![scoped_repository(workspace_dir, name).await?]),
+        None => Ok(files::git::discover_git_repos(workspace_dir).await),
+    }
+}
+
+fn diff_scope(scope: i32) -> Result<files::review::DiffScope, Status> {
+    match sandbox_proto::GitDiffScope::try_from(scope) {
+        Ok(sandbox_proto::GitDiffScope::WorkingTree) => Ok(files::review::DiffScope::WorkingTree),
+        Ok(sandbox_proto::GitDiffScope::Branch) => Ok(files::review::DiffScope::Branch),
+        _ => Err(Status::invalid_argument("Unknown diff scope")),
+    }
+}
+
+fn changed_file_to_proto(file: files::file_patches::DiffFile) -> sandbox_proto::GitDiffFile {
+    use files::file_patches::FileChange;
+    use sandbox_proto::GitFileChange;
+    sandbox_proto::GitDiffFile {
+        path: file.path,
+        change: match file.change {
+            FileChange::Change => GitFileChange::Changed,
+            FileChange::New => GitFileChange::New,
+            FileChange::Deleted => GitFileChange::Deleted,
+        }
+        .into(),
+        additions: file.additions,
+        deletions: file.deletions,
+        fingerprint: file.fingerprint.unwrap_or_default(),
+    }
 }
 
 fn managed_command_to_proto(c: CommandRecord) -> ManagedCommandProto {

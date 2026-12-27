@@ -715,6 +715,9 @@ service SandboxService {
   // Both sides of one file of a GetGitDiffPreview scope, whole. FAILED_PRECONDITION
   // for a binary or oversized side, or a branch scope with no base to read from.
   rpc GetGitDiffFileContents(GetGitDiffFileContentsRequest) returns (GetGitDiffFileContentsResponse);
+  // The patches of some files of a GetGitDiffPreview scope, one each, read
+  // together. A file with no answer is unchanged there, or needs a read alone.
+  rpc GetGitDiffFilePatches(GetGitDiffFilePatchesRequest) returns (GetGitDiffFilePatchesResponse);
 
   // Interactive terminal sessions. The sandbox owns the process because the
   // checkout and credentials live there; callers address sessions by the T3
@@ -1447,6 +1450,8 @@ message GetGitDiffPreviewRequest {
   bool ignore_whitespace = 2;
   optional string task_id = 3;
   optional string repository = 4;
+  // Answer a scope whose patch would be cut with its files instead.
+  bool list_cut_files = 5;
 }
 
 message GetGitDiffPreviewResponse {
@@ -1461,6 +1466,48 @@ message GetGitDiffPreviewResponse {
   repeated GitRepoRange ranges = 5;
   // The request's `repository`, echoed; empty for the whole workspace.
   string repository = 6;
+  // Set in place of a scope's patch; see `list_cut_files`.
+  repeated GitDiffFile working_tree_files = 7;
+  repeated GitDiffFile branch_files = 8;
+}
+
+enum GitFileChange {
+  GIT_FILE_CHANGE_UNSPECIFIED = 0;
+  GIT_FILE_CHANGE_CHANGED = 1;
+  GIT_FILE_CHANGE_NEW = 2;
+  GIT_FILE_CHANGE_DELETED = 3;
+}
+
+message GitDiffFile {
+  // Workspace-relative, as the patch names it.
+  string path = 1;
+  GitFileChange change = 2;
+  uint32 additions = 3;
+  uint32 deletions = 4;
+  // Differs whenever the file's patch may; empty when unknown.
+  string fingerprint = 5;
+}
+
+message GetGitDiffFilePatchesRequest {
+  GitDiffScope scope = 1;
+  // As GetGitDiffPreviewRequest's; read only for the branch scope.
+  optional string base_ref = 2;
+  bool ignore_whitespace = 3;
+  repeated string paths = 4;
+  optional string task_id = 5;
+  optional string repository = 6;
+}
+
+message GetGitDiffFilePatchesResponse {
+  repeated GitDiffFilePatch patches = 1;
+  // The request's `repository`, echoed; empty for the whole workspace.
+  string repository = 2;
+}
+
+message GitDiffFilePatch {
+  GitDiffFile file = 1;
+  string diff = 2;
+  bool truncated = 3;
 }
 
 message GitRepoRange {

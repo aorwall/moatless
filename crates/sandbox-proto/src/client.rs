@@ -781,36 +781,58 @@ impl SandboxClient {
         base_ref: Option<String>,
         ignore_whitespace: bool,
     ) -> Result<GetGitDiffPreviewResponse, tonic::Status> {
-        self.get_git_diff_preview_for_task(None, None, base_ref, ignore_whitespace)
-            .await
+        self.get_git_diff_preview_for_task(GetGitDiffPreviewRequest {
+            base_ref,
+            ignore_whitespace,
+            ..GetGitDiffPreviewRequest::default()
+        })
+        .await
     }
 
     /// Both scopes of one Member's workspace, or of the one `repository` in it.
     pub async fn get_git_diff_preview_for_task(
         &self,
-        task_id: Option<&str>,
-        repository: Option<&str>,
-        base_ref: Option<String>,
-        ignore_whitespace: bool,
+        request: GetGitDiffPreviewRequest,
     ) -> Result<GetGitDiffPreviewResponse, tonic::Status> {
         let mut client = self.client.clone();
-        let result = tokio::time::timeout(Duration::from_secs(45), async {
-            client
-                .get_git_diff_preview(GetGitDiffPreviewRequest {
-                    base_ref,
-                    ignore_whitespace,
-                    task_id: task_id.map(str::to_string),
-                    repository: repository.map(str::to_string),
-                })
-                .await
-        })
+        let repository = request.repository.clone();
+        let result = tokio::time::timeout(
+            Duration::from_secs(45),
+            client.get_git_diff_preview(request),
+        )
         .await;
 
         match result {
-            Ok(Ok(resp)) => scoped(resp.into_inner(), repository, |resp| &resp.repository),
+            Ok(Ok(resp)) => scoped(resp.into_inner(), repository.as_deref(), |resp| {
+                &resp.repository
+            }),
             Ok(Err(e)) => Err(e),
             Err(_) => Err(tonic::Status::deadline_exceeded(
                 "Git diff preview gRPC request timed out",
+            )),
+        }
+    }
+
+    /// The patches of some files of one diff scope, read together.
+    pub async fn get_git_diff_file_patches(
+        &self,
+        request: crate::GetGitDiffFilePatchesRequest,
+    ) -> Result<crate::GetGitDiffFilePatchesResponse, tonic::Status> {
+        let mut client = self.client.clone();
+        let repository = request.repository.clone();
+        match tokio::time::timeout(
+            Duration::from_secs(45),
+            client.get_git_diff_file_patches(request),
+        )
+        .await
+        {
+            Ok(result) => scoped(
+                result.map(tonic::Response::into_inner)?,
+                repository.as_deref(),
+                |response| &response.repository,
+            ),
+            Err(_) => Err(tonic::Status::deadline_exceeded(
+                "Git diff file patches gRPC request timed out",
             )),
         }
     }

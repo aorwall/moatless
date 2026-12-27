@@ -224,11 +224,10 @@ pub(super) struct VcsStatusInput {
 /// The contract's `ReviewDiffPreviewInput`, as far as it is read; `cwd` is
 /// optional for the reason [`VcsStatusInput`]'s is.
 #[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
 pub(super) struct ReviewDiffPreviewInput {
     cwd: Option<String>,
-    base_ref: Option<String>,
-    ignore_whitespace: Option<bool>,
+    #[serde(flatten)]
+    preview: review::DiffPreviewInput,
 }
 
 /// A draft thread has no checkout, so the switch answers done, echoing back the
@@ -345,12 +344,7 @@ pub(super) async fn review_get_diff_preview(
         state.sandboxes.as_ref(),
         &viewer_scope(&identity),
         &cwd,
-        payload
-            .base_ref
-            .as_deref()
-            .map(str::trim)
-            .filter(|base| !base.is_empty()),
-        payload.ignore_whitespace.unwrap_or(false),
+        &payload.preview,
     )
     .await
     {

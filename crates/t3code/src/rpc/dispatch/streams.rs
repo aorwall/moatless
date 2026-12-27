@@ -16,6 +16,7 @@ use crate::prompt_suggestion;
 use crate::prompt_suggestion::PromptSuggestionInput;
 use crate::rpc::config::descriptor;
 use crate::rpc::config::server_config;
+use crate::rpc::config::snapshot_event;
 use crate::rpc::config::sources_event;
 use crate::rpc::envelope::failure_exit;
 use crate::rpc::errors::sandbox_failure_exit;
@@ -125,6 +126,8 @@ pub(super) fn stream_methods() -> MethodTable {
 pub(super) struct ServerConfigSubscriptionInput {
     usage_limit_sources: Option<bool>,
     host_pressure: Option<bool>,
+    /// The `digest` of the snapshot this client still holds.
+    known_config_digest: Option<String>,
 }
 
 /// The contract's `VcsStatusSubscriptionInput`, of the fields this backend
@@ -378,15 +381,9 @@ impl ProtocolSession {
             shared,
             ..
         } = request;
-        let snapshot = json!({
-            "version": 1,
-            "type": "snapshot",
-            "config": server_config(
-                &state,
-                &identity,
-                &shared.workspace_snapshots.published(),
-            ).await
-        });
+        let config =
+            server_config(&state, &identity, &shared.workspace_snapshots.published()).await;
+        let snapshot = snapshot_event(config, payload.known_config_digest.as_deref());
         // A client that did not ask for an event decodes the stream against a
         // union without it and dies on one, so each opt-in gates its whole
         // producer rather than only the first frame.

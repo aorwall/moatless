@@ -116,6 +116,7 @@ base64 = { workspace = true }
 # transfers the workspace tar directly to/from S3 via backend-minted presigned
 # URLs (rustls to match the rest of the workspace; no default features).
 reqwest = { workspace = true, features = ["rustls", "stream"] }
+tempfile = { workspace = true }
 
 [target.'cfg(unix)'.dependencies]
 nix = { version = "0.32", features = ["process", "signal"] }
@@ -123,7 +124,6 @@ nix = { version = "0.32", features = ["process", "signal"] }
 [dev-dependencies]
 # `S3Storage::at_endpoint`, for the MinIO round trip.
 moatless-s3 = { workspace = true, features = ["restic-backend", "test-support"] }
-tempfile = { workspace = true }
 tokio = { workspace = true, features = ["full", "test-util"] }
 
 [target.'cfg(unix)'.dev-dependencies]

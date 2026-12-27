@@ -409,3 +409,91 @@ async fn sandbox_pressure_is_read_only_for_a_client_that_opted_in() {
         assert_eq!(state.changes.pressure_listeners(), listeners, "{input}");
     }
 }
+
+/// A reconnecting client names the snapshot it holds, and is sent it again
+/// only when something in it changed.
+#[tokio::test]
+async fn a_known_config_digest_is_answered_with_what_changed() {
+    let state = state();
+    let subscribe = async |digest: Option<&str>| {
+        let mut input = json!({});
+        if let Some(digest) = digest {
+            input["knownConfigDigest"] = json!(digest);
+        }
+        let subscribed = session()
+            .handle_json(
+                &request("1", "subscribeServerConfig", input),
+                &state,
+                &viewer(),
+            )
+            .await;
+        subscribed.frames[0]["values"][0].clone()
+    };
+
+    let first = subscribe(None).await;
+    assert_eq!(first["type"], "snapshot");
+    let digest = first["digest"].as_str().expect("a digest").to_string();
+
+    let unchanged = subscribe(Some(&digest)).await;
+    assert_eq!(unchanged["type"], "snapshotUnchanged");
+    assert!(unchanged["serverTime"].is_string());
+    let stamped = unchanged["providerCheckStamps"]
+        .as_array()
+        .expect("a stamp per provider");
+    let providers = first["config"]["providers"].as_array().expect("providers");
+    assert!(!providers.is_empty());
+    assert_eq!(stamped.len(), providers.len());
+    for (stamp, provider) in stamped.iter().zip(providers) {
+        assert_eq!(stamp["instanceId"], provider["instanceId"]);
+        assert!(stamp["checkedAt"].is_string());
+    }
+
+    assert_eq!(
+        subscribe(Some("another build's digest")).await["type"],
+        "snapshot"
+    );
+
+    let saved = connection()
+        .exchange(
+            &request(
+                "2",
+                "server.updateSettings",
+                json!({ "patch": { "hiddenThreadTags": ["chore"] } }),
+            ),
+            &state,
+            &viewer(),
+        )
+        .await;
+    assert_eq!(saved.frames[0]["exit"]["_tag"], "Success");
+    let changed = subscribe(Some(&digest)).await;
+    assert_eq!(changed["type"], "snapshot");
+    assert_ne!(changed["digest"], json!(digest));
+    assert_eq!(
+        changed["config"]["settings"]["hiddenThreadTags"],
+        json!(["chore"])
+    );
+}
+
+#[test]
+fn a_config_digest_covers_everything_but_the_read_times() {
+    let config = |time: &str, access: bool| {
+        json!({
+            "serverTime": time,
+            "environment": { "capabilities": { "threadPinning": access } },
+            "providers": [{ "instanceId": "codex", "checkedAt": time }]
+        })
+    };
+    let digest = |config: serde_json::Value| {
+        crate::rpc::config::snapshot_event(config, None)["digest"].clone()
+    };
+    let known = digest(config("now", true));
+    assert_eq!(known, digest(config("later", true)));
+    assert_ne!(known, digest(config("now", false)));
+
+    let unchanged = crate::rpc::config::snapshot_event(config("later", true), known.as_str());
+    assert_eq!(unchanged["serverTime"], "later");
+    assert_eq!(
+        unchanged["providerCheckStamps"],
+        json!([{ "instanceId": "codex", "checkedAt": "later" }])
+    );
+}

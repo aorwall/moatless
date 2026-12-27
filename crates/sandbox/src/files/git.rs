@@ -4,6 +4,7 @@
 //! reliably in sandbox containers where git is always available.
 
 use std::collections::{HashMap, HashSet};
+use std::ffi::OsStr;
 
 use tracing::warn;
 
@@ -101,6 +102,16 @@ pub(super) async fn run_git_capture(
     args: &[&str],
     timeout_secs: u64,
 ) -> Result<GitOutput, GitError> {
+    run_git_capture_in(workspace_dir, args, &[], timeout_secs).await
+}
+
+/// [`run_git_capture`] with `env` set, such as an index of its own.
+pub(super) async fn run_git_capture_in(
+    workspace_dir: &str,
+    args: &[&str],
+    env: &[(&str, &OsStr)],
+    timeout_secs: u64,
+) -> Result<GitOutput, GitError> {
     let run = async {
         git_command::for_checkout(workspace_dir)
             .await?
@@ -109,6 +120,7 @@ pub(super) async fn run_git_capture(
             // Porcelain `git diff` ignores this and rewrites a stat-dirty index,
             // so diff the working tree with `diff-index`/`diff-files` instead.
             .env("GIT_OPTIONAL_LOCKS", "0")
+            .envs(env.iter().copied())
             .kill_on_drop(true)
             .output()
             .await

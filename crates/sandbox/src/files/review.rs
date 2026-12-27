@@ -19,6 +19,7 @@ use futures::future::join_all;
 use futures::stream::FuturesOrdered;
 use tracing::warn;
 
+use super::file_patches::{DiffFile, changed_files};
 use super::git::{self, GitError, GitRepo};
 
 /// The most one scope's patch carries, matching the reference client's own
@@ -39,8 +40,8 @@ const MAX_REFS: usize = 2_000;
 /// Longest a single git invocation here may take. Diffs read the whole working
 /// tree, so they are given the same 30s the file-tree overlay already uses;
 /// everything else is a metadata read.
-const DIFF_TIMEOUT_SECS: u64 = 30;
-const METADATA_TIMEOUT_SECS: u64 = 5;
+pub(super) const DIFF_TIMEOUT_SECS: u64 = 30;
+pub(super) const METADATA_TIMEOUT_SECS: u64 = 5;
 
 /// How many untracked files are diffed at once. Each is its own `git` process,
 /// so a serial pass over a few hundred files takes seconds of spawn latency.
@@ -51,7 +52,7 @@ const UNTRACKED_DIFF_CONCURRENCY: usize = 8;
 ///
 /// `core.quotepath=false` keeps non-ASCII paths readable; the `--no-*` and
 /// submodule flags keep repo config out of the patch (`crate::git_command`).
-fn patch_args(subcommand: &'static str) -> Vec<&'static str> {
+pub(super) fn patch_args(subcommand: &'static str) -> Vec<&'static str> {
     vec![
         "-c",
         "core.quotepath=false",
@@ -75,6 +76,18 @@ pub struct DiffPreview {
     pub working_tree: Patch,
     pub branch: Patch,
     pub ranges: Vec<RepoRange>,
+    /// The files of a scope whose patch was cut, in place of that patch. Empty
+    /// for a scope that fits, and for one that could not be listed.
+    pub working_tree_files: Vec<DiffFile>,
+    pub branch_files: Vec<DiffFile>,
+}
+
+/// How [`diff_preview_of`] reads a patch.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct PreviewOptions {
+    pub ignore_whitespace: bool,
+    /// Answer a scope whose patch would be cut with its files instead.
+    pub list_cut_files: bool,
 }
 
 /// One scope's patch, and whether it is the whole of one.
@@ -146,20 +159,6 @@ pub struct RefInfo {
 
 // ─── Diff preview ────────────────────────────────────────────────
 
-/// See [`DiffPreview`]'s fields for what each diff scope means.
-///
-/// `base_ref` overrides each repo's detected base; a repo that can't resolve it
-/// contributes nothing to the branch scope rather than silently falling back to
-/// a different base.
-pub async fn diff_preview(
-    workspace_dir: &str,
-    base_ref: Option<&str>,
-    ignore_whitespace: bool,
-) -> DiffPreview {
-    let repos = git::discover_git_repos(workspace_dir).await;
-    diff_preview_of(&repos, base_ref, ignore_whitespace).await
-}
-
 /// The repository cloned to `name` under `workspace_dir`, as a scope of its
 /// own: an empty prefix, so what is read from it names paths relative to it.
 ///
@@ -176,12 +175,17 @@ pub async fn repository_scope(workspace_dir: &str, name: &str) -> Option<GitRepo
         })
 }
 
-/// [`diff_preview`] over `repos` alone.
+/// Both diff scopes of `repos`; [`DiffPreview`]'s fields say what each means.
+///
+/// `base_ref` overrides each repo's detected base; a repo that can't resolve it
+/// contributes nothing to the branch scope rather than silently falling back to
+/// a different base.
 pub async fn diff_preview_of(
     repos: &[GitRepo],
     base_ref: Option<&str>,
-    ignore_whitespace: bool,
+    options: PreviewOptions,
 ) -> DiffPreview {
+    let ignore_whitespace = options.ignore_whitespace;
     // Repositories are read concurrently, then joined in `repos` order.
     let branches: Vec<_> = repos
         .iter()
@@ -214,11 +218,41 @@ pub async fn diff_preview_of(
         ranges.push(range);
     }
 
-    DiffPreview {
+    let mut preview = DiffPreview {
         working_tree,
         branch: branch.finish(),
         ranges,
+        ..DiffPreview::default()
+    };
+    if options.list_cut_files {
+        let bases: Vec<Option<&str>> = preview
+            .ranges
+            .iter()
+            .map(|range| range.base_ref.as_deref())
+            .collect();
+        let list = |scope, cut: bool| {
+            let bases = &bases;
+            async move {
+                if !cut {
+                    return None;
+                }
+                changed_files(repos, scope, bases, ignore_whitespace).await
+            }
+        };
+        let (working_tree_files, branch_files) = tokio::join!(
+            list(DiffScope::WorkingTree, preview.working_tree.truncated),
+            list(DiffScope::Branch, preview.branch.truncated),
+        );
+        if let Some(files) = working_tree_files.filter(|files| !files.is_empty()) {
+            preview.working_tree = Patch::default();
+            preview.working_tree_files = files;
+        }
+        if let Some(files) = branch_files.filter(|files| !files.is_empty()) {
+            preview.branch = Patch::default();
+            preview.branch_files = files;
+        }
     }
+    preview
 }
 
 /// What one repository's branch scope compares, and its patch when a base
@@ -321,13 +355,8 @@ async fn untracked_patch(repo: &GitRepo, prefixes: &[String], budget: usize) -> 
 /// One untracked file as an addition diff, empty when git could not read it.
 /// One past [`DIFF_FILE_MAX_BYTES`] is described by [`large_untracked`].
 async fn untracked_diff(repo: &GitRepo, prefixes: &[String], path: &str) -> Patch {
-    let on_disk = Path::new(&repo.abs_path).join(path);
-    // Not followed: git diffs a link as the path it holds.
-    if let Ok(metadata) = tokio::fs::symlink_metadata(&on_disk).await
-        && metadata.is_file()
-        && metadata.len() > DIFF_FILE_MAX_BYTES as u64
-    {
-        return large_untracked(repo, path, &on_disk, &metadata).await;
+    if let Some(metadata) = large_file(&Path::new(&repo.abs_path).join(path)).await {
+        return large_untracked(repo, path, &metadata).await;
     }
     let mut args: Vec<&str> = patch_args("diff");
     args.extend(prefixes.iter().map(String::as_str));
@@ -343,14 +372,21 @@ async fn untracked_diff(repo: &GitRepo, prefixes: &[String], path: &str) -> Patc
     }
 }
 
+/// What `path` is on disk, when it is a file past [`DIFF_FILE_MAX_BYTES`].
+pub(super) async fn large_file(path: &Path) -> Option<std::fs::Metadata> {
+    // Not followed: git diffs a link as the path it holds.
+    let metadata = tokio::fs::symlink_metadata(path).await.ok()?;
+    (metadata.is_file() && metadata.len() > DIFF_FILE_MAX_BYTES as u64).then_some(metadata)
+}
+
 /// A large untracked file's patch header, written here because git reads a file
 /// whole to write one. A binary file is not `omitted`: git shows no more of it.
-async fn large_untracked(
+pub(super) async fn large_untracked(
     repo: &GitRepo,
     path: &str,
-    on_disk: &Path,
     metadata: &std::fs::Metadata,
 ) -> Patch {
+    let sniffed = Path::new(&repo.abs_path).join(path);
     let path = if repo.prefix.is_empty() {
         path.to_string()
     } else {
@@ -366,7 +402,6 @@ async fn large_untracked(
         "diff --git {} {new}\nnew file mode {mode}",
         quoted_path(&format!("a/{path}"))
     );
-    let sniffed = on_disk.to_path_buf();
     let binary = tokio::task::spawn_blocking(move || super::binary::starts_binary(&sniffed))
         .await
         // reason: a failed sniff reports the file as omitted, which hides nothing.
@@ -427,7 +462,7 @@ async fn branch_patch(
 
 /// The `--src-prefix`/`--dst-prefix` pair that writes a repository's
 /// workspace-relative directory into its patch headers.
-fn prefix_args(repo_prefix: &str) -> Vec<String> {
+pub(super) fn prefix_args(repo_prefix: &str) -> Vec<String> {
     let path = if repo_prefix.is_empty() {
         String::new()
     } else {
@@ -751,7 +786,7 @@ pub async fn list_refs(repo_dir: &str) -> RefListing {
 // ─── Repository facts ────────────────────────────────────────────
 
 /// The branch HEAD is on, or `None` when detached or unborn.
-async fn current_branch(repo_dir: &str) -> Option<String> {
+pub(super) async fn current_branch(repo_dir: &str) -> Option<String> {
     let branch = quiet(
         repo_dir,
         &["branch", "--show-current"],
@@ -811,7 +846,7 @@ async fn default_branch(repo_dir: &str) -> Option<String> {
 /// The remote-tracking ref is preferred: a sandbox's local `main` is whatever
 /// the clone fetched, while `origin/main` is what the change will actually be
 /// proposed against.
-async fn detect_base_ref(repo_dir: &str, head_ref: Option<&str>) -> Option<String> {
+pub(super) async fn detect_base_ref(repo_dir: &str, head_ref: Option<&str>) -> Option<String> {
     let default = default_branch(repo_dir).await?;
     // A branch is not a base for itself; the working-tree scope is what has
     // anything to say about a repository sitting on its own default branch.
@@ -840,7 +875,7 @@ async fn ahead_of_default_count(repo_dir: &str, base_ref: &str) -> u32 {
 }
 
 /// `reference` if this repository resolves it, `None` otherwise.
-async fn verified_ref(repo_dir: &str, reference: &str) -> Option<String> {
+pub(super) async fn verified_ref(repo_dir: &str, reference: &str) -> Option<String> {
     let resolved = capture(
         repo_dir,
         &["rev-parse", "--verify", "--quiet", reference],
@@ -902,7 +937,7 @@ async fn quiet(dir: &str, args: &[&str], timeout_secs: u64) -> String {
 
 /// The most one side of [`diff_file_contents`] carries, matching the reference
 /// server's expansion limit, and the largest untracked file diffed.
-const DIFF_FILE_MAX_BYTES: usize = 1024 * 1024;
+pub(super) const DIFF_FILE_MAX_BYTES: usize = 1024 * 1024;
 
 /// The [`DiffPreview`] scope a file was named by.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -938,7 +973,7 @@ pub enum DiffFileError {
 
 /// Both sides of one file in `request.scope`, whole.
 ///
-/// The ends are the ones [`diff_preview`] took that scope's patch between:
+/// The ends are the ones [`diff_preview_of`] took that scope's patch between:
 /// HEAD and the file on disk, or the merge base with the resolved base and
 /// HEAD. A side the patch has none of reads as empty.
 pub async fn diff_file_contents(
@@ -984,7 +1019,7 @@ pub async fn diff_file_contents_in(
 
 /// The repository whose directory holds the workspace-relative `path`, the
 /// deepest one when they nest.
-fn repo_holding<'r>(repos: &'r [GitRepo], path: &str) -> Option<&'r GitRepo> {
+pub(super) fn repo_holding<'r>(repos: &'r [GitRepo], path: &str) -> Option<&'r GitRepo> {
     repos
         .iter()
         .filter(|repo| in_repo(repo, path).is_some())
@@ -992,7 +1027,7 @@ fn repo_holding<'r>(repos: &'r [GitRepo], path: &str) -> Option<&'r GitRepo> {
 }
 
 /// `path` relative to `repo`'s root, if it lies inside it.
-fn in_repo<'p>(repo: &GitRepo, path: &'p str) -> Option<&'p str> {
+pub(super) fn in_repo<'p>(repo: &GitRepo, path: &'p str) -> Option<&'p str> {
     if repo.prefix.is_empty() {
         return Some(path);
     }
@@ -1098,7 +1133,7 @@ fn too_large(path: &str) -> DiffFileError {
 /// The budget is the whole scope's, not one repository's: a workspace whose
 /// first repo rewrote everything must not push the second repo's changes past
 /// what the client will render without saying so.
-struct PatchBuilder {
+pub(super) struct PatchBuilder {
     budget: usize,
     out: String,
     truncated: bool,
@@ -1106,7 +1141,7 @@ struct PatchBuilder {
 }
 
 impl PatchBuilder {
-    fn new(budget: usize) -> Self {
+    pub(super) fn new(budget: usize) -> Self {
         Self {
             budget,
             out: String::new(),
@@ -1115,16 +1150,16 @@ impl PatchBuilder {
         }
     }
 
-    fn is_full(&self) -> bool {
+    pub(super) fn is_full(&self) -> bool {
         self.truncated
     }
 
     /// Bytes a next patch may still carry before it is cut.
-    fn remaining(&self) -> usize {
+    pub(super) fn remaining(&self) -> usize {
         self.budget.saturating_sub(self.out.len())
     }
 
-    fn push(&mut self, patch: &Patch) {
+    pub(super) fn push(&mut self, patch: &Patch) {
         let chunk = patch.diff.trim_end();
         if !self.truncated && !chunk.is_empty() {
             let separator = if self.out.is_empty() { "" } else { "\n" };
@@ -1143,7 +1178,7 @@ impl PatchBuilder {
         self.omitted |= patch.omitted;
     }
 
-    fn finish(mut self) -> Patch {
+    pub(super) fn finish(mut self) -> Patch {
         if self.truncated && !self.out.is_empty() && !self.out.ends_with(TRUNCATION_MARKER) {
             self.out.push_str(TRUNCATION_MARKER);
         }

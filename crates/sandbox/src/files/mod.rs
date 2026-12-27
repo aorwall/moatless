@@ -2,6 +2,7 @@
 
 mod binary;
 pub mod content_search;
+pub mod file_patches;
 pub mod git;
 mod links;
 pub mod read_write;

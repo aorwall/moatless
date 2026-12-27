@@ -1,4 +1,5 @@
 use super::*;
+use crate::files::file_patches::{FileChange, FilePatch, FilePatchesRequest, file_patches};
 
 #[test]
 fn a_repository_subdirectory_becomes_the_patch_path_prefix() {
@@ -152,6 +153,19 @@ mod against_git {
         workspace.path().to_str().expect("a utf-8 temp path")
     }
 
+    async fn diff_preview(
+        workspace_dir: &str,
+        base_ref: Option<&str>,
+        ignore_whitespace: bool,
+    ) -> DiffPreview {
+        let repos = git::discover_git_repos(workspace_dir).await;
+        let options = PreviewOptions {
+            ignore_whitespace,
+            list_cut_files: false,
+        };
+        diff_preview_of(&repos, base_ref, options).await
+    }
+
     #[tokio::test]
     async fn every_patch_path_is_workspace_relative() {
         let workspace = workspace();
@@ -210,7 +224,8 @@ mod against_git {
         let repo = repository_scope(root(&workspace), "repo")
             .await
             .expect("`repo` is one of the workspace's repositories");
-        let preview = diff_preview_of(std::slice::from_ref(&repo), None, false).await;
+        let preview =
+            diff_preview_of(std::slice::from_ref(&repo), None, PreviewOptions::default()).await;
         assert!(
             preview
                 .working_tree
@@ -812,5 +827,323 @@ new file mode 100644"#
 
         git(&repo, &["status", "--porcelain"]);
         assert!(marker.exists(), "the filter runs without the flag");
+    }
+
+    async fn read(workspace: &TempDir, scope: DiffScope, paths: &[&str]) -> Vec<FilePatch> {
+        let repos = git::discover_git_repos(root(workspace)).await;
+        let paths: Vec<String> = paths.iter().map(ToString::to_string).collect();
+        file_patches(
+            &repos,
+            &FilePatchesRequest {
+                scope,
+                base_ref: None,
+                ignore_whitespace: false,
+                paths: &paths,
+            },
+        )
+        .await
+        .expect("git answers for at least one file")
+    }
+
+    /// As a scope's patch joins its files.
+    fn joined(patches: &[FilePatch]) -> String {
+        let diffs: Vec<_> = patches
+            .iter()
+            .map(|read| read.patch.diff.as_str())
+            .collect();
+        diffs.join("\n")
+    }
+
+    /// The scope's own patch is the reference: a group's patches joined are it.
+    #[tokio::test]
+    async fn a_group_reads_each_file_as_the_whole_patch_has_it() {
+        let workspace = workspace_of(&["a", "b"], 2);
+        let repo = workspace.path().join("a");
+        std::fs::write(repo.join("logo.png"), [0u8, 1, 2]).expect("a binary file");
+        std::fs::write(repo.join("å b.txt"), "no newline").expect("an odd name");
+        std::fs::write(repo.join("empty.txt"), "").expect("an empty file");
+        let whole = diff_preview(root(&workspace), None, false).await;
+
+        let paths = [
+            "a/tracked.txt",
+            "a/empty.txt",
+            "a/logo.png",
+            "a/new-000.txt",
+            "a/new-001.txt",
+            "a/å b.txt",
+            "b/tracked.txt",
+            "b/new-000.txt",
+            "b/new-001.txt",
+        ];
+        let group = read(&workspace, DiffScope::WorkingTree, &paths).await;
+        let answered: Vec<_> = group.iter().map(|read| read.file.path.as_str()).collect();
+        assert_eq!(answered, paths);
+        assert_eq!(joined(&group), whole.working_tree.diff);
+
+        for grouped in &group {
+            let alone = read(&workspace, DiffScope::WorkingTree, &[&grouped.file.path]).await;
+            assert_eq!(alone[0].file, grouped.file);
+            assert_eq!(alone[0].patch.diff, grouped.patch.diff);
+        }
+
+        let branch = read(
+            &workspace,
+            DiffScope::Branch,
+            &["a/committed.txt", "b/committed.txt"],
+        )
+        .await;
+        assert_eq!(joined(&branch), whole.branch.diff);
+    }
+
+    #[tokio::test]
+    async fn a_file_that_cannot_be_read_leaves_the_rest_of_its_group() {
+        let workspace = workspace();
+        let quoted = "repo/a\"quote.txt";
+        std::fs::write(workspace.path().join(quoted), "fresh\n").expect("a quoted name");
+
+        let group = read(
+            &workspace,
+            DiffScope::WorkingTree,
+            &[
+                "repo/../../outside.txt",
+                "elsewhere/file.txt",
+                "repo/missing.txt",
+                "repo/committed.txt",
+                "repo/*.txt",
+                quoted,
+                "repo/untracked.txt",
+            ],
+        )
+        .await;
+        let answered: Vec<_> = group.iter().map(|read| read.file.path.as_str()).collect();
+        assert_eq!(answered, ["repo/untracked.txt"]);
+
+        let alone = read(&workspace, DiffScope::WorkingTree, &[quoted]).await;
+        assert_eq!(alone[0].file.path, quoted);
+        assert!(alone[0].patch.diff.contains("+fresh"));
+    }
+
+    #[tokio::test]
+    async fn a_deleted_a_retyped_and_a_mode_only_file_read_as_such() {
+        use std::os::unix::fs::PermissionsExt;
+        let workspace = workspace_of(&["repo"], 0);
+        let repo = workspace.path().join("repo");
+        std::fs::remove_file(repo.join("committed.txt")).expect("a deletion");
+        std::fs::remove_file(repo.join("tracked.txt")).expect("the old type");
+        std::os::unix::fs::symlink("elsewhere", repo.join("tracked.txt")).expect("the new type");
+        std::fs::write(repo.join("run.sh"), "true\n").expect("a script");
+        git(&repo, &["add", "run.sh"]);
+        git(&repo, &["commit", "-qm", "a script"]);
+        std::fs::set_permissions(repo.join("run.sh"), std::fs::Permissions::from_mode(0o755))
+            .expect("the new mode");
+
+        let paths = ["repo/committed.txt", "repo/run.sh", "repo/tracked.txt"];
+        let group = read(&workspace, DiffScope::WorkingTree, &paths).await;
+        let changes: Vec<_> = group
+            .iter()
+            .map(|read| (read.file.path.as_str(), read.file.change))
+            .collect();
+        assert_eq!(
+            changes,
+            [
+                (paths[0], FileChange::Deleted),
+                (paths[1], FileChange::Change),
+                (paths[2], FileChange::Change),
+            ]
+        );
+        let whole = diff_preview(root(&workspace), None, false).await;
+        assert_eq!(joined(&group), whole.working_tree.diff);
+        assert!(group[1].patch.diff.contains("new mode 100755"));
+    }
+
+    #[tokio::test]
+    async fn a_file_too_large_to_share_a_read_is_cut_when_read_alone() {
+        let workspace = workspace();
+        let repo = workspace.path().join("repo");
+        std::fs::write(repo.join("large.txt"), "x".repeat(2 * 1024 * 1024)).expect("a large file");
+        git(&repo, &["add", "large.txt"]);
+
+        let group = read(
+            &workspace,
+            DiffScope::WorkingTree,
+            &["repo/large.txt", "repo/untracked.txt"],
+        )
+        .await;
+        assert_eq!(group.len(), 1);
+        assert_eq!(group[0].file.path, "repo/untracked.txt");
+
+        let alone = read(&workspace, DiffScope::WorkingTree, &["repo/large.txt"]).await;
+        assert!(alone[0].patch.truncated);
+        assert!(alone[0].patch.diff.ends_with(TRUNCATION_MARKER));
+    }
+
+    #[tokio::test]
+    async fn a_large_untracked_file_reads_as_the_whole_scope_shows_it() {
+        let workspace = workspace_of(&["repo"], 0);
+        let repo = workspace.path().join("repo");
+        let text = "needle\n".repeat(DIFF_FILE_MAX_BYTES / 7 + 1);
+        std::fs::write(repo.join("large.txt"), text).expect("a large file");
+        std::fs::write(repo.join("clip.bin"), vec![0_u8; DIFF_FILE_MAX_BYTES + 1])
+            .expect("a large binary file");
+
+        let paths = ["repo/clip.bin", "repo/large.txt"];
+        let group = read(&workspace, DiffScope::WorkingTree, &paths).await;
+        let whole = diff_preview(root(&workspace), None, false).await;
+
+        assert_eq!(group.len(), 2);
+        for read in &group {
+            assert_eq!(read.file.change, FileChange::New);
+            assert_eq!(read.file.additions, 0, "listed without reading it");
+            assert!(read.file.fingerprint.is_some());
+            assert!(!read.patch.diff.contains("needle"));
+            assert!(whole.working_tree.diff.contains(read.patch.diff.trim_end()));
+        }
+        assert!(!group[0].patch.omitted);
+        assert!(group[1].patch.omitted);
+    }
+
+    async fn listed(workspace: &TempDir) -> DiffPreview {
+        let repos = git::discover_git_repos(root(workspace)).await;
+        let options = PreviewOptions {
+            ignore_whitespace: false,
+            list_cut_files: true,
+        };
+        diff_preview_of(&repos, None, options).await
+    }
+
+    #[tokio::test]
+    async fn a_cut_scope_names_every_file_and_one_that_fits_keeps_its_patch() {
+        let workspace = workspace_of(&["a", "b"], 1_000);
+        let preview = listed(&workspace).await;
+
+        assert!(preview.working_tree.diff.is_empty());
+        assert!(!preview.working_tree.truncated);
+        assert_eq!(preview.working_tree_files.len(), 2 * 1_001);
+        let new = preview
+            .working_tree_files
+            .iter()
+            .find(|file| file.path == "b/new-999.txt")
+            .expect("the last untracked file");
+        assert_eq!(new.change, FileChange::New);
+        assert_eq!((new.additions, new.deletions), (1, 0));
+
+        assert!(preview.branch.diff.contains("a/committed.txt"));
+        assert!(preview.branch_files.is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_scope_with_too_many_files_to_list_keeps_its_cut_patch() {
+        let workspace = workspace_of(&["repo"], 3_001);
+        let preview = listed(&workspace).await;
+
+        assert!(preview.working_tree_files.is_empty());
+        assert!(preview.working_tree.truncated);
+    }
+
+    #[tokio::test]
+    async fn a_fingerprint_moves_with_its_file_alone_and_the_index_stays() {
+        let workspace = workspace_of(&["repo"], 1_500);
+        let repo = workspace.path().join("repo");
+        let index = std::fs::read(repo.join(".git/index")).expect("the index");
+        let fingerprints = |preview: DiffPreview| -> HashMap<String, Option<String>> {
+            preview
+                .working_tree_files
+                .into_iter()
+                .map(|file| (file.path, file.fingerprint))
+                .collect()
+        };
+        let before = fingerprints(listed(&workspace).await);
+        assert!(before.values().all(Option::is_some));
+        // As a patch read reports them, or a client would re-read every file.
+        for read in read(
+            &workspace,
+            DiffScope::WorkingTree,
+            &["repo/tracked.txt", "repo/new-000.txt"],
+        )
+        .await
+        {
+            assert_eq!(before[&read.file.path], read.file.fingerprint);
+        }
+
+        std::fs::write(repo.join("tracked.txt"), "one\nTOO\n").expect("a same-size edit");
+        std::fs::write(repo.join("new-000.txt"), "FRESH\n").expect("a same-size edit");
+        let after = fingerprints(listed(&workspace).await);
+        let mut moved: Vec<_> = before
+            .iter()
+            .filter(|(path, fingerprint)| after[*path] != **fingerprint)
+            .map(|(path, _)| path.as_str())
+            .collect();
+        moved.sort_unstable();
+        assert_eq!(moved, ["repo/new-000.txt", "repo/tracked.txt"]);
+        assert_eq!(
+            index,
+            std::fs::read(repo.join(".git/index")).expect("the index")
+        );
+    }
+
+    /// A lazy blob fetch that fails in a blobless clone looks like this to git.
+    #[tokio::test]
+    async fn a_repository_git_cannot_read_fails_rather_than_reading_as_unchanged() {
+        let workspace = workspace_of(&["a", "b"], 1);
+        let broken = workspace.path().join("b");
+        let blob = std::process::Command::new("git")
+            .args(["rev-parse", "HEAD:tracked.txt"])
+            .current_dir(&broken)
+            .output()
+            .expect("git runs in the test environment");
+        let blob = String::from_utf8(blob.stdout).expect("an object id");
+        let (dir, name) = blob.trim().split_at(2);
+        std::fs::remove_file(broken.join(".git/objects").join(dir).join(name))
+            .expect("a loose blob");
+
+        let repos = git::discover_git_repos(root(&workspace)).await;
+        let bases = [None, None];
+        let listed = changed_files(&repos, DiffScope::WorkingTree, &bases, false).await;
+        assert!(listed.is_none(), "a partial list reads as the whole one");
+
+        let group = ["a/tracked.txt", "b/tracked.txt"];
+        let answered = read(&workspace, DiffScope::WorkingTree, &group).await;
+        assert_eq!(answered.len(), 1);
+        assert_eq!(answered[0].file.path, "a/tracked.txt");
+
+        let alone = file_patches(
+            &repos,
+            &FilePatchesRequest {
+                scope: DiffScope::WorkingTree,
+                base_ref: None,
+                ignore_whitespace: false,
+                paths: &["b/tracked.txt".to_string()],
+            },
+        )
+        .await;
+        assert!(alone.is_err());
+    }
+
+    #[tokio::test]
+    async fn a_repository_with_no_commit_reads_every_file_as_new() {
+        let workspace = TempDir::new().expect("a temp dir");
+        let repo = workspace.path().join("repo");
+        std::fs::create_dir(&repo).expect("the repo dir");
+        git(&repo, &["init", "--initial-branch=main", "-q"]);
+        std::fs::write(repo.join("first.txt"), "fresh\n").expect("a file");
+
+        let answered = read(&workspace, DiffScope::WorkingTree, &["repo/first.txt"]).await;
+        assert_eq!(answered[0].file.change, FileChange::New);
+    }
+
+    #[tokio::test]
+    async fn a_file_that_became_a_directory_reads_without_what_is_in_it() {
+        let workspace = workspace();
+        let repo = workspace.path().join("repo");
+        std::fs::remove_file(repo.join("tracked.txt")).expect("the old file");
+        std::fs::create_dir(repo.join("tracked.txt")).expect("the directory");
+        std::fs::write(repo.join("tracked.txt/inner.txt"), "inside\n").expect("a file in it");
+        git(&repo, &["add", "-A"]);
+
+        let answered = read(&workspace, DiffScope::WorkingTree, &["repo/tracked.txt"]).await;
+        assert_eq!(answered.len(), 1);
+        assert_eq!(answered[0].file.path, "repo/tracked.txt");
+        assert_eq!(answered[0].file.change, FileChange::Deleted);
+        assert!(!answered[0].patch.diff.contains("inside"));
     }
 }

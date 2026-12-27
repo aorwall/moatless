@@ -5,6 +5,7 @@ use crate::config::T3_ENVIRONMENT_LABEL;
 use crate::config::UiRpcConfig;
 use crate::oauth;
 use crate::providers;
+use crate::review;
 use crate::scratch;
 use crate::state::UiRpcState;
 use moatless_types::ui_rpc::UiRpcAuthIdentity;
@@ -183,6 +184,9 @@ pub(crate) fn descriptor(config: &UiRpcConfig) -> Value {
         // `hostPressureUpdated` on the config stream. Absent, a client drops
         // the pressure it holds each time it reconnects.
         capabilities.insert("hostPressure".into(), json!(true));
+        // `review.getDiffPreview` answers `files`, up to 32 of one comparison,
+        // with one source each. Absent, a client reads each file alone.
+        capabilities.insert("reviewFileGroups".into(), json!(true));
     }
 
     // Both keys are `optionalKey`, absent rather than false when uploads
@@ -332,6 +336,49 @@ pub(crate) async fn server_config(
         config["scratchWorkspaceRoot"] = json!(scratch::scratch_root(&workspace_id));
     }
     config
+}
+
+/// The config stream's first event: `config` whole, or `snapshotUnchanged` when
+/// `known_digest` names the same content.
+///
+/// The digest covers all of `config` except the times that differ on every
+/// read, and `snapshotUnchanged` carries those.
+pub(crate) fn snapshot_event(config: Value, known_digest: Option<&str>) -> Value {
+    let digest = config_digest(&config);
+    if known_digest != Some(digest.as_str()) {
+        return json!({
+            "version": 1,
+            "type": "snapshot",
+            "digest": digest,
+            "config": config
+        });
+    }
+    let stamps: Vec<Value> = config["providers"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(|provider| {
+            json!({
+                "instanceId": provider["instanceId"],
+                "checkedAt": provider["checkedAt"]
+            })
+        })
+        .collect();
+    json!({
+        "version": 1,
+        "type": "snapshotUnchanged",
+        "serverTime": config["serverTime"],
+        "providerCheckStamps": stamps
+    })
+}
+
+fn config_digest(config: &Value) -> String {
+    let mut content = config.clone();
+    content["serverTime"] = Value::Null;
+    for provider in content["providers"].as_array_mut().into_iter().flatten() {
+        provider["checkedAt"] = Value::Null;
+    }
+    review::sha256_hex(&content.to_string())
 }
 
 /// The config stream's carrier for hub quota.

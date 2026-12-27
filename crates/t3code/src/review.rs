@@ -26,44 +26,214 @@ use moatless_ports::sandbox::SandboxError;
 use moatless_types::access_control::ScopeContext;
 use moatless_workspace_types::schemas::repository::{BranchEntry, BranchListResponse};
 use sandbox_proto::client::{SandboxConnector, classify_grpc_error};
-use sandbox_proto::{GetGitDiffPreviewResponse, GetGitStatusResponse, ListGitRefsResponse};
+use sandbox_proto::{
+    GetGitDiffPreviewResponse, GetGitStatusResponse, GitDiffFile, GitDiffFilePatch, GitDiffScope,
+    GitFileChange, ListGitRefsResponse,
+};
 
 /// How many refs one page carries when the client does not say, matching the
 /// reference server's default.
 const DEFAULT_REF_LIMIT: usize = 100;
 
-/// Both diff scopes of one conversation, in the shape the contract's
-/// `review.getDiffPreview` returns.
+/// The most files one read may name, as the contract bounds `files`.
+const FILE_GROUP_LIMIT: usize = 32;
+
+/// The contract's `ReviewDiffPreviewInput`, past its `cwd` and as far as it is
+/// read.
+#[derive(Debug, Default, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DiffPreviewInput {
+    pub base_ref: Option<String>,
+    pub ignore_whitespace: Option<bool>,
+    /// Whether the client can ask for a source's patches file by file.
+    pub metadata_only: Option<bool>,
+    pub file: Option<DiffFileInput>,
+    pub files: Option<Vec<DiffFileInput>>,
+}
+
+/// One file of a [`diff_preview`] source. No `previousPath`: a rename is listed
+/// as a deletion and an addition.
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DiffFileInput {
+    pub path: Option<String>,
+    pub source_kind: Option<String>,
+}
+
+impl DiffPreviewInput {
+    fn base_ref(&self) -> Option<String> {
+        self.base_ref
+            .as_deref()
+            .map(str::trim)
+            .filter(|base| !base.is_empty())
+            .map(str::to_string)
+    }
+}
+
+fn refused(detail: &str) -> WorkspaceAccessError {
+    WorkspaceAccessError::Sandbox(SandboxError::BadRequest(detail.to_string()))
+}
+
+/// The contract's `review.getDiffPreview`: both diff scopes of one
+/// conversation, or the patches of the files the input names.
 pub async fn diff_preview(
     conversations: &dyn ConversationDao,
     sandboxes: &dyn SandboxConnector,
     viewer: &ScopeContext,
     cwd: &str,
-    base_ref: Option<&str>,
-    ignore_whitespace: bool,
+    input: &DiffPreviewInput,
 ) -> Result<Value, WorkspaceAccessError> {
+    let group = FileGroup::from_input(input)?;
     let checkout = workspace::addressed_checkout(conversations, viewer, cwd).await?;
     let client = sandboxes
         .sandbox_client(&checkout.task_id)
         .await
         .map_err(workspace::sandbox_access)?;
-    let preview = client
-        .get_git_diff_preview_for_task(
-            Some(&checkout.task_id),
-            checkout.repository.as_deref(),
-            base_ref.map(str::to_string),
-            ignore_whitespace,
-        )
-        .await
-        .map_err(|status| {
-            workspace::sandbox_access(classify_grpc_error(status, "get_git_diff_preview"))
-        })?;
+    let ignore_whitespace = input.ignore_whitespace.unwrap_or(false);
+    let sources = if let Some(group) = group {
+        let read = client
+            .get_git_diff_file_patches(sandbox_proto::GetGitDiffFilePatchesRequest {
+                scope: group.scope.into(),
+                base_ref: match group.scope {
+                    GitDiffScope::Branch => input.base_ref(),
+                    _ => None,
+                },
+                ignore_whitespace,
+                paths: group.paths.clone(),
+                task_id: Some(checkout.task_id.clone()),
+                repository: checkout.repository.clone(),
+            })
+            .await
+            .map_err(|status| {
+                workspace::sandbox_access(classify_grpc_error(status, "get_git_diff_file_patches"))
+            })?;
+        file_sources(&group, read.patches, input.base_ref())
+    } else {
+        let preview = client
+            .get_git_diff_preview_for_task(sandbox_proto::GetGitDiffPreviewRequest {
+                base_ref: input.base_ref(),
+                ignore_whitespace,
+                task_id: Some(checkout.task_id.clone()),
+                repository: checkout.repository.clone(),
+                list_cut_files: input.metadata_only.unwrap_or(false),
+            })
+            .await
+            .map_err(|status| {
+                workspace::sandbox_access(classify_grpc_error(status, "get_git_diff_preview"))
+            })?;
+        sources(&preview)
+    };
 
     Ok(json!({
         "cwd": cwd,
         "generatedAt": now_rfc3339(),
-        "sources": sources(&preview),
+        "sources": sources,
     }))
+}
+
+/// The files one [`diff_preview`] input names, all of one scope.
+#[derive(Debug)]
+struct FileGroup {
+    scope: GitDiffScope,
+    paths: Vec<String>,
+}
+
+impl FileGroup {
+    fn from_input(input: &DiffPreviewInput) -> Result<Option<Self>, WorkspaceAccessError> {
+        let files = match (&input.files, &input.file) {
+            (Some(files), _) => files.as_slice(),
+            (None, Some(file)) => std::slice::from_ref(file),
+            (None, None) => return Ok(None),
+        };
+        if files.is_empty() || files.len() > FILE_GROUP_LIMIT {
+            return Err(refused("A read names between 1 and 32 files."));
+        }
+        let scope = match files[0].source_kind.as_deref() {
+            Some("working-tree") => GitDiffScope::WorkingTree,
+            Some("branch-range") => GitDiffScope::Branch,
+            _ => {
+                return Err(refused(
+                    "Only files of the working tree and branch range can be read.",
+                ));
+            }
+        };
+        if files
+            .iter()
+            .any(|file| file.source_kind != files[0].source_kind)
+        {
+            return Err(refused("The files of one read belong to one comparison."));
+        }
+        let paths = files
+            .iter()
+            .map(|file| file.path.clone().filter(|path| !path.is_empty()))
+            .collect::<Option<Vec<_>>>()
+            .ok_or_else(|| refused("A file read needs a path."))?;
+        Ok(Some(Self { scope, paths }))
+    }
+}
+
+/// One source per file `patches` answered, in place of the scope's own.
+///
+/// A client matches a source to its file by its one `files` entry, and asks
+/// again for a file with none. A file read alone with no answer is unchanged,
+/// and says so with an empty source, which a client does not retry.
+fn file_sources(
+    group: &FileGroup,
+    patches: Vec<GitDiffFilePatch>,
+    base_ref: Option<String>,
+) -> Value {
+    let source = |diff: &str, truncated: bool, files: Vec<Value>| {
+        let (kind, title, base_ref) = match group.scope {
+            GitDiffScope::Branch => (
+                "branch-range",
+                branch_title(base_ref.as_deref()),
+                nullable(base_ref.clone()),
+            ),
+            _ => ("working-tree", WORKING_TREE_TITLE.into(), json!("HEAD")),
+        };
+        json!({
+            "id": kind,
+            "kind": kind,
+            "title": title,
+            "baseRef": base_ref,
+            "headRef": Value::Null,
+            "diff": diff,
+            "diffHash": sha256_hex(diff),
+            "truncated": truncated,
+            "files": files,
+        })
+    };
+    let answered: Vec<Value> = patches
+        .iter()
+        .filter_map(|patch| {
+            let file = patch.file.as_ref()?;
+            Some(source(&patch.diff, patch.truncated, vec![file_stat(file)]))
+        })
+        .collect();
+    if answered.is_empty() && group.paths.len() == 1 {
+        return json!([source("", false, Vec::new())]);
+    }
+    Value::Array(answered)
+}
+
+/// The contract's `ReviewDiffFileStat`.
+fn file_stat(file: &GitDiffFile) -> Value {
+    let mut stat = json!({
+        "path": file.path,
+        "previousPath": Value::Null,
+        "changeType": match file.change() {
+            GitFileChange::New => "new",
+            GitFileChange::Deleted => "deleted",
+            _ => "change",
+        },
+        "additions": file.additions,
+        "deletions": file.deletions,
+    });
+    // `optionalKey`: a `null` would fail the client's decode.
+    if !file.fingerprint.is_empty() {
+        stat["fingerprint"] = json!(file.fingerprint);
+    }
+    stat
 }
 
 /// The contract's `ReviewDiffFileContentsInput`, past its `cwd`. Optional
@@ -91,26 +261,23 @@ pub async fn diff_file_contents(
     cwd: &str,
     input: &DiffFileContentsInput,
 ) -> Result<Value, WorkspaceAccessError> {
-    let refused = |detail: &str| {
-        Err(WorkspaceAccessError::Sandbox(SandboxError::BadRequest(
-            detail.to_string(),
-        )))
-    };
     let scope = match input.source_kind.as_deref() {
-        Some("working-tree") => sandbox_proto::GitDiffScope::WorkingTree,
-        Some("branch-range") => sandbox_proto::GitDiffScope::Branch,
-        _ => return refused("Only the working tree and branch range can be expanded."),
+        Some("working-tree") => GitDiffScope::WorkingTree,
+        Some("branch-range") => GitDiffScope::Branch,
+        _ => {
+            return Err(refused(
+                "Only the working tree and branch range can be expanded.",
+            ));
+        }
     };
     let nonblank = |value: &Option<String>| value.clone().filter(|value| !value.trim().is_empty());
     let (Some(old_path), Some(new_path)) = (nonblank(&input.old_path), nonblank(&input.new_path))
     else {
-        return refused("A file read needs an oldPath and a newPath.");
+        return Err(refused("A file read needs an oldPath and a newPath."));
     };
     let change_type = input.change_type.as_deref();
     let base_ref = match scope {
-        sandbox_proto::GitDiffScope::Branch => {
-            nonblank(&input.base_ref).map(|base| base.trim().to_string())
-        }
+        GitDiffScope::Branch => nonblank(&input.base_ref).map(|base| base.trim().to_string()),
         _ => None,
     };
 
@@ -147,31 +314,50 @@ pub async fn diff_file_contents(
 fn sources(preview: &GetGitDiffPreviewResponse) -> Value {
     let base_ref = single_value(preview.ranges.iter().map(|range| range.base_ref.as_str()));
     let head_ref = single_value(preview.ranges.iter().map(|range| range.head_ref.as_str()));
-    json!([
-        {
-            "id": "working-tree",
-            "kind": "working-tree",
-            "title": "Dirty worktree",
-            "baseRef": "HEAD",
-            "headRef": Value::Null,
-            "diff": preview.working_tree_diff,
-            "diffHash": diff_hash(&preview.working_tree_diff),
-            "truncated": preview.working_tree_truncated,
-        },
-        {
-            "id": "branch-range",
-            "kind": "branch-range",
-            "title": match &base_ref {
-                Some(base) => format!("Against {base}"),
-                None => "Against base branch".to_string(),
-            },
-            "baseRef": nullable(base_ref),
-            "headRef": nullable(head_ref),
-            "diff": preview.branch_diff,
-            "diffHash": diff_hash(&preview.branch_diff),
-            "truncated": preview.branch_truncated,
-        }
-    ])
+    let mut working_tree = json!({
+        "id": "working-tree",
+        "kind": "working-tree",
+        "title": WORKING_TREE_TITLE,
+        "baseRef": "HEAD",
+        "headRef": Value::Null,
+        "diff": preview.working_tree_diff,
+        "diffHash": sha256_hex(&preview.working_tree_diff),
+        "truncated": preview.working_tree_truncated,
+    });
+    defer_patches(&mut working_tree, &preview.working_tree_files);
+    let mut branch = json!({
+        "id": "branch-range",
+        "kind": "branch-range",
+        "title": branch_title(base_ref.as_deref()),
+        "baseRef": nullable(base_ref),
+        "headRef": nullable(head_ref),
+        "diff": preview.branch_diff,
+        "diffHash": sha256_hex(&preview.branch_diff),
+        "truncated": preview.branch_truncated,
+    });
+    defer_patches(&mut branch, &preview.branch_files);
+    json!([working_tree, branch])
+}
+
+/// Name `source`'s files, for the client to ask for their patches. Leaves alone
+/// a source the Sandbox listed no files for, whose patch is all here.
+fn defer_patches(source: &mut Value, files: &[GitDiffFile]) {
+    if files.is_empty() {
+        return;
+    }
+    let files = Value::Array(files.iter().map(file_stat).collect());
+    source["diffHash"] = json!(sha256_hex(&files.to_string()));
+    source["files"] = files;
+    source["patchesDeferred"] = json!(true);
+}
+
+const WORKING_TREE_TITLE: &str = "Dirty worktree";
+
+fn branch_title(base_ref: Option<&str>) -> String {
+    match base_ref {
+        Some(base) => format!("Against {base}"),
+        None => "Against base branch".to_string(),
+    }
 }
 
 /// The one value every repository in the workspace agreed on, if they did.
@@ -197,10 +383,11 @@ fn nullable(value: Option<String>) -> Value {
     value.map_or(Value::Null, Value::String)
 }
 
-/// A patch's identity, which the client uses to tell one render from the next.
-fn diff_hash(diff: &str) -> String {
+/// The SHA-256 of `content`, which a client compares to tell one version of it
+/// from the next.
+pub(crate) fn sha256_hex(content: &str) -> String {
     let mut hasher = Sha256::new();
-    hasher.update(diff.as_bytes());
+    hasher.update(content.as_bytes());
     hex(&hasher.finalize())
 }
 

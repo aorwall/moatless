@@ -16,7 +16,7 @@ fn preview(ranges: Vec<GitRepoRange>) -> GetGitDiffPreviewResponse {
         branch_diff: "committed".into(),
         branch_truncated: true,
         ranges,
-        repository: String::new(),
+        ..GetGitDiffPreviewResponse::default()
     }
 }
 
@@ -86,9 +86,9 @@ fn repositories_that_disagree_name_no_ref_at_all() {
 
 #[test]
 fn a_patch_is_identified_by_its_contents() {
-    assert_eq!(diff_hash(""), diff_hash(""));
-    assert_ne!(diff_hash("a"), diff_hash("b"));
-    assert_eq!(diff_hash("a").len(), 64, "sha-256 as hex");
+    assert_eq!(sha256_hex(""), sha256_hex(""));
+    assert_ne!(sha256_hex("a"), sha256_hex("b"));
+    assert_eq!(sha256_hex("a").len(), 64, "sha-256 as hex");
 }
 
 #[test]
@@ -956,4 +956,131 @@ async fn a_directory_the_workspace_places_nothing_at_shows_no_pull_request() {
             .await
             .is_empty()
     );
+}
+
+fn changed(path: &str, change: GitFileChange, fingerprint: &str) -> GitDiffFile {
+    GitDiffFile {
+        path: path.into(),
+        change: change.into(),
+        additions: 2,
+        deletions: 1,
+        fingerprint: fingerprint.into(),
+    }
+}
+
+#[test]
+fn a_scope_listed_in_place_of_its_patch_defers_it() {
+    let sources = sources(&GetGitDiffPreviewResponse {
+        working_tree_files: vec![
+            changed("repo/a.rs", GitFileChange::Changed, "stamp"),
+            changed("repo/b.rs", GitFileChange::New, ""),
+        ],
+        ..preview(Vec::new())
+    });
+
+    assert_eq!(sources[0]["patchesDeferred"], true);
+    assert_eq!(
+        sources[0]["files"],
+        json!([
+            {
+                "path": "repo/a.rs",
+                "previousPath": null,
+                "changeType": "change",
+                "additions": 2,
+                "deletions": 1,
+                "fingerprint": "stamp"
+            },
+            {
+                "path": "repo/b.rs",
+                "previousPath": null,
+                "changeType": "new",
+                "additions": 2,
+                "deletions": 1
+            }
+        ])
+    );
+    let keys = sources[1].as_object().expect("the branch source");
+    assert!(!keys.contains_key("patchesDeferred") && !keys.contains_key("files"));
+}
+
+/// An edit that keeps every count the same still changes what a client caches by.
+#[test]
+fn a_deferred_scope_s_hash_moves_with_a_fingerprint() {
+    let hash = |fingerprint: &str| {
+        sources(&GetGitDiffPreviewResponse {
+            working_tree_files: vec![changed("a.rs", GitFileChange::Changed, fingerprint)],
+            ..GetGitDiffPreviewResponse::default()
+        })[0]["diffHash"]
+            .clone()
+    };
+    assert_eq!(hash("one"), hash("one"));
+    assert_ne!(hash("one"), hash("two"));
+}
+
+fn group(payload: Value) -> Result<Option<FileGroup>, WorkspaceAccessError> {
+    let input: DiffPreviewInput = serde_json::from_value(payload).expect("a review input");
+    FileGroup::from_input(&input)
+}
+
+#[test]
+fn a_group_of_one_comparison_is_read_and_any_other_is_refused() {
+    let file =
+        |path: &str, kind: &str| json!({ "path": path, "previousPath": null, "sourceKind": kind });
+
+    assert!(
+        group(json!({ "metadataOnly": true }))
+            .expect("a preview")
+            .is_none()
+    );
+    let read = group(json!({ "files": [file("a", "branch-range"), file("b", "branch-range")] }))
+        .expect("a group")
+        .expect("files");
+    assert_eq!(read.scope, GitDiffScope::Branch);
+    assert_eq!(read.paths, ["a", "b"]);
+    let read = group(json!({ "file": file("a", "working-tree") }))
+        .expect("a file")
+        .expect("files");
+    assert_eq!(read.paths, ["a"]);
+
+    let too_many: Vec<Value> = (0..33)
+        .map(|n| file(&n.to_string(), "branch-range"))
+        .collect();
+    for refused in [
+        json!([]),
+        json!(too_many),
+        json!([file("a", "commit")]),
+        json!([file("a", "working-tree"), file("b", "branch-range")]),
+        json!([file("", "working-tree")]),
+    ] {
+        assert!(group(json!({ "files": refused })).is_err(), "{refused}");
+    }
+}
+
+#[test]
+fn a_group_answers_one_source_per_file_and_leaves_out_the_rest() {
+    let files = |paths: &[&str]| FileGroup {
+        scope: GitDiffScope::Branch,
+        paths: paths.iter().map(ToString::to_string).collect(),
+    };
+    let patch = GitDiffFilePatch {
+        file: Some(changed("a.rs", GitFileChange::Changed, "stamp")),
+        diff: "patch".into(),
+        truncated: true,
+    };
+
+    let answered = file_sources(&files(&["a.rs", "b.rs"]), vec![patch], Some("main".into()));
+    assert_eq!(answered.as_array().map(Vec::len), Some(1));
+    assert_eq!(answered[0]["kind"], "branch-range");
+    assert_eq!(answered[0]["baseRef"], "main");
+    assert_eq!(answered[0]["diff"], "patch");
+    assert_eq!(answered[0]["truncated"], true);
+    assert_eq!(answered[0]["files"][0]["path"], "a.rs");
+
+    assert_eq!(
+        file_sources(&files(&["a.rs", "b.rs"]), Vec::new(), None),
+        json!([])
+    );
+    let unchanged = file_sources(&files(&["a.rs"]), Vec::new(), None);
+    assert_eq!(unchanged[0]["diff"], "");
+    assert_eq!(unchanged[0]["files"], json!([]));
 }
