@@ -423,9 +423,39 @@ pub(super) async fn pull_requests_list_stats(request: Request<IgnoredAny>) -> Ve
     vec![success_exit(&request.id, json!({ "stats": [] }))]
 }
 
-/// Nothing to forget: no listing, detail or diff is cached here.
-pub(super) async fn pull_requests_invalidate(request: Request<IgnoredAny>) -> Vec<Value> {
-    vec![success_exit(&request.id, Value::Null)]
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(super) struct InvalidateInput {
+    reference: Option<PullRequestRef>,
+    #[serde(default)]
+    files_viewed_only: bool,
+}
+
+/// Refresh. Only a pull request read by name is ever held; a listing is not.
+/// One that cannot be reached still succeeds, since the read the client makes
+/// next says why.
+pub(super) async fn pull_requests_invalidate(request: Request<InvalidateInput>) -> Vec<Value> {
+    let Request {
+        id,
+        payload,
+        state,
+        identity,
+        ..
+    } = request;
+    let named = payload
+        .reference
+        .filter(|_| !payload.files_viewed_only)
+        .and_then(|reference| reference.target());
+    if let Some(named) = named {
+        let ports = pull_request_review::review_ports(&state);
+        let viewer = viewer_scope(&identity);
+        if let Err(error) =
+            pull_request_review::expire_reads(&ports, &viewer, &named.target()).await
+        {
+            tracing::debug!(?error, "Pull request refresh expired nothing");
+        }
+    }
+    vec![success_exit(&id, Value::Null)]
 }
 
 /// Which `pullRequests.*` read a request is.

@@ -73,6 +73,23 @@ impl PullRequestReviewSource for AppStateBoundPullRequests {
         reviews.viewer_login(&token).await.map_err(review_error)
     }
 
+    async fn expire_reads(
+        &self,
+        repo: &SourceControlRepo,
+        number: u64,
+    ) -> Result<(), PullRequestError> {
+        let driver = self
+            .0
+            .source_control
+            .for_repo(repo)
+            .await
+            .map_err(review_error)?;
+        if let Some(reviews) = &driver.pull_request_reviews {
+            reviews.expire_reads(repo, number);
+        }
+        Ok(())
+    }
+
     async fn list(
         &self,
         viewer: &ScopeContext,

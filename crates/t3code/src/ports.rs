@@ -589,6 +589,13 @@ pub trait PullRequestReviewSource: Send + Sync {
         repo: &SourceControlRepo,
     ) -> Result<Option<String>, PullRequestError>;
 
+    /// `PullRequestReviews::expire_reads` on `repo`'s host.
+    async fn expire_reads(
+        &self,
+        repo: &SourceControlRepo,
+        number: u64,
+    ) -> Result<(), PullRequestError>;
+
     /// `PullRequestReviews::list`, as `viewer`.
     async fn list(
         &self,

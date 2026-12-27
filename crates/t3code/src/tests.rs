@@ -117,6 +117,7 @@ mod origin;
 mod pairing;
 mod prompt_suggestion;
 mod pull_request_diff;
+mod pull_request_refresh;
 mod refusals;
 mod request_ids;
 mod sandbox_status;

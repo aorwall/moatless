@@ -79,22 +79,102 @@ fn api(stub: &crate::test_support::GithubApiStub) -> GithubPrApi {
     )
 }
 
+const HEAD: &str = "abcdef0123456789abcdef0123456789abcdef01";
+
+fn merge(expected_head: Option<&str>) -> PullRequestAction {
+    PullRequestAction::Merge {
+        method: MergeMethod::Squash,
+        expected_head: expected_head.map(str::to_string),
+    }
+}
+
+/// A GitHub on which `acme/widgets#7` stands at `HEAD` and takes any write.
+async fn standing_at_head() -> crate::test_support::GithubApiStub {
+    start_github_api_stub(|_method, path, _uri| {
+        let answer = if path == "/graphql" {
+            serde_json::json!({"data": {
+                "repository": {"pullRequest": {"id": "PR_1", "headRefOid": HEAD, "headRef": null}},
+                "mergePullRequest": {"pullRequest": {"id": "PR_1"}},
+                "enablePullRequestAutoMerge": {"pullRequest": {"id": "PR_1"}},
+            }})
+        } else {
+            serde_json::json!({"id": 1})
+        };
+        StubResponse::json(StatusCode::OK, answer)
+    })
+    .await
+}
+
+/// The three writes made on a head the viewer looked at.
+fn pinned_writes(head: &str) -> [PullRequestWrite; 3] {
+    let expected_head = Some(head.to_string());
+    [
+        PullRequestWrite::Action(merge(Some(head))),
+        PullRequestWrite::Action(PullRequestAction::EnableAutoMerge {
+            method: MergeMethod::Squash,
+            expected_head: expected_head.clone(),
+        }),
+        PullRequestWrite::SubmitReview {
+            verdict: ReviewVerdict::Approve,
+            body: String::new(),
+            comments: Vec::new(),
+            expected_head,
+        },
+    ]
+}
+
+#[tokio::test]
+async fn a_write_made_on_an_older_head_is_refused_before_it_is_sent() {
+    for write in pinned_writes("0000000aaaa") {
+        let stub = standing_at_head().await;
+        let error = write_pull_request(&api(&stub), "acme", "widgets", 7, &write)
+            .await
+            .expect_err("the head moved");
+        assert!(
+            error
+                .to_string()
+                .contains("the head is now abcdef0, not 0000000"),
+            "{error}"
+        );
+        assert_eq!(stub.recorded_requests().await.len(), 1, "{write:?}");
+    }
+}
+
+/// GitHub refuses an abbreviated id, and pins only what names one.
+#[tokio::test]
+async fn a_write_made_on_the_current_head_pins_its_full_id() {
+    for write in pinned_writes(&HEAD[..10]) {
+        let stub = standing_at_head().await;
+        write_pull_request(&api(&stub), "acme", "widgets", 7, &write)
+            .await
+            .expect("the head has not moved");
+        let requests = stub.recorded_requests().await;
+        let sent: serde_json::Value = serde_json::from_str(&requests[1].body).unwrap();
+        let pinned = if matches!(write, PullRequestWrite::SubmitReview { .. }) {
+            &sent["commit_id"]
+        } else {
+            assert!(
+                sent["query"]
+                    .as_str()
+                    .unwrap()
+                    .contains("expectedHeadOid: $head")
+            );
+            &sent["variables"]["head"]
+        };
+        assert_eq!(pinned, HEAD);
+    }
+}
+
 #[tokio::test]
 async fn a_merge_names_the_pull_request_by_its_node_id() {
     let stub = graphql_stub(vec![
-        serde_json::json!({"data": {"repository": {"pullRequest": {"id": "PR_1", "headRef": {"id": "REF_1"}}}}}),
+        serde_json::json!({"data": {"repository": {"pullRequest": {"id": "PR_1", "headRefOid": HEAD, "headRef": {"id": "REF_1"}}}}}),
         serde_json::json!({"data": {"mergePullRequest": {"pullRequest": {"id": "PR_1"}}}}),
     ])
     .await;
-    run_action(
-        &api(&stub),
-        "acme",
-        "widgets",
-        7,
-        &PullRequestAction::Merge(MergeMethod::Squash),
-    )
-    .await
-    .expect("the merge succeeds");
+    run_action(&api(&stub), "acme", "widgets", 7, &merge(None))
+        .await
+        .expect("the merge succeeds");
     let requests = stub.recorded_requests().await;
     assert_eq!(requests.len(), 2);
     assert_eq!(
@@ -104,14 +184,14 @@ async fn a_merge_names_the_pull_request_by_its_node_id() {
     let sent: serde_json::Value = serde_json::from_str(&requests[1].body).unwrap();
     assert_eq!(
         sent["variables"],
-        serde_json::json!({"id": "PR_1", "method": "SQUASH"})
+        serde_json::json!({"id": "PR_1", "method": "SQUASH", "head": null})
     );
 }
 
 #[tokio::test]
 async fn a_refused_mutation_is_an_error() {
     let stub = graphql_stub(vec![
-        serde_json::json!({"data": {"repository": {"pullRequest": {"id": "PR_1", "headRef": null}}}}),
+        serde_json::json!({"data": {"repository": {"pullRequest": {"id": "PR_1", "headRefOid": HEAD, "headRef": null}}}}),
         serde_json::json!({
             "data": {"closePullRequest": null},
             "errors": [{"type": "FORBIDDEN", "message": "no"}],
@@ -125,7 +205,7 @@ async fn a_refused_mutation_is_an_error() {
 #[tokio::test]
 async fn a_deleted_branch_is_not_deleted_again() {
     let stub = graphql_stub(vec![serde_json::json!(
-        {"data": {"repository": {"pullRequest": {"id": "PR_1", "headRef": null}}}}
+        {"data": {"repository": {"pullRequest": {"id": "PR_1", "headRefOid": HEAD, "headRef": null}}}}
     )])
     .await;
     let result = run_action(
@@ -173,7 +253,7 @@ async fn removing_a_label_already_gone_succeeds() {
 async fn disarm(is_in_merge_queue: bool) -> String {
     let stub = graphql_stub(vec![
         serde_json::json!({"data": {"repository": {"pullRequest": {
-            "id": "PR_1", "isInMergeQueue": is_in_merge_queue, "headRef": null
+            "id": "PR_1", "headRefOid": HEAD, "isInMergeQueue": is_in_merge_queue, "headRef": null
         }}}}),
         serde_json::json!({"data": {
             "dequeuePullRequest": {"mergeQueueEntry": {"state": "QUEUED"}},

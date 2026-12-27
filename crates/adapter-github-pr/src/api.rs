@@ -9,7 +9,7 @@ use tracing::warn;
 
 use moatless_adapter_model::error::{AdapterError, SharedAdapterError};
 
-use crate::read_guard::{PR_TTL, ReadGuard, TokenKey};
+use crate::read_guard::{ReadGuard, TokenKey};
 use crate::rejection::{
     github_retry_at, github_throttle, graphql_rate_limited, rejection, rejection_detail,
 };
@@ -205,7 +205,7 @@ pub(super) struct GithubPrApi {
     client: Client,
     token: String,
     pub(super) base_url: String,
-    guard: Arc<ReadGuard>,
+    pub(crate) guard: Arc<ReadGuard>,
 }
 
 /// The client every [`GithubPrApi`] shares, bounded by `timeouts`.
@@ -281,7 +281,7 @@ impl GithubPrApi {
         }
     }
 
-    fn token_key(&self) -> TokenKey {
+    pub(crate) fn token_key(&self) -> TokenKey {
         TokenKey::of(&self.token)
     }
 
@@ -945,42 +945,34 @@ impl GithubPrApi {
         repo: &str,
         pr_number: u64,
     ) -> Result<PrInfo, AdapterError> {
-        let url = format!("{}/repos/{owner}/{repo}/pulls/{pr_number}", self.base_url);
-
-        let resp = self
-            .send(self.request(reqwest::Method::GET, &url), "GitHub get_pr")
-            .await?;
-
-        if !resp.status().is_success() {
-            let status = resp.status();
-            let headers = resp.headers().clone();
-            let text = resp.text().await.unwrap_or_default();
-            return Err(rejection("GitHub get_pr", status, &headers, &text));
-        }
-
+        let resp = self.request_pr(owner, repo, pr_number, None).await?;
         resp.json()
             .await
             .map_err(|e| SharedAdapterError::provider_response_invalid("GitHub get_pr", e).into())
     }
 
-    /// [`Self::get_pr`], answered from a read with this token in the last
-    /// [`PR_TTL`]; concurrent reads of one pull request share one request.
-    ///
-    /// For display only: a caller that acts on the state reads [`Self::get_pr`].
-    pub(super) async fn get_pr_recent(
+    /// The answer to a read of a pull request: a success, or a 304 when it
+    /// still is as `etag` names it.
+    pub(crate) async fn request_pr(
         &self,
         owner: &str,
         repo: &str,
         pr_number: u64,
-    ) -> Result<PrInfo, AdapterError> {
-        let slot = self.guard.pr_slot(self.token_key(), owner, repo, pr_number);
-        let mut read = slot.lock().await;
-        if let Some((_, pr)) = read.as_ref().filter(|(at, _)| at.elapsed() < PR_TTL) {
-            return Ok(pr.clone());
+        etag: Option<&str>,
+    ) -> Result<reqwest::Response, AdapterError> {
+        let url = format!("{}/repos/{owner}/{repo}/pulls/{pr_number}", self.base_url);
+        let mut request = self.request(reqwest::Method::GET, &url);
+        if let Some(etag) = etag {
+            request = request.header(reqwest::header::IF_NONE_MATCH, etag);
         }
-        let pr = self.get_pr(owner, repo, pr_number).await?;
-        *read = Some((std::time::Instant::now(), pr.clone()));
-        Ok(pr)
+        let resp = self.send(request, "GitHub get_pr").await?;
+        let status = resp.status();
+        if status.is_success() || (etag.is_some() && status == reqwest::StatusCode::NOT_MODIFIED) {
+            return Ok(resp);
+        }
+        let headers = resp.headers().clone();
+        let text = resp.text().await.unwrap_or_default();
+        Err(rejection("GitHub get_pr", status, &headers, &text))
     }
 
     /// One page of a pull request's changed files, `per_page` at a time.

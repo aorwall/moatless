@@ -30,7 +30,7 @@ use moatless_source_control_forgejo::{
 use moatless_types::access_control::Actor;
 use moatless_types::http::HttpTimeouts;
 use moatless_types::pull_request_conversation::{
-    MergeMethod, PullRequestAction, PullRequestListQuery, PullRequestWrite,
+    MergeMethod, PullRequestAction, PullRequestListQuery, PullRequestWrite, ReviewVerdict,
 };
 use moatless_types::source_control::{
     PolicyCapability, SourceControlProviderKind, SourceControlRepo,
@@ -739,17 +739,73 @@ async fn a_pull_request_nobody_reacted_to_reads_its_activity() {
     assert!(activity.remarks.is_empty());
 }
 
+fn merge(expected_head: Option<&str>) -> PullRequestWrite {
+    PullRequestWrite::Action(PullRequestAction::Merge {
+        method: MergeMethod::Squash,
+        expected_head: expected_head.map(str::to_string),
+    })
+}
+
+#[tokio::test]
+async fn a_write_made_on_an_older_head_is_refused() {
+    let (_fake, client, repo) = fake_with_pulls(1).await;
+    let reviews = ForgejoPullRequestReviews::new(client.clone());
+    let head = fake::head_of("feature-1").unwrap();
+    let stale = Some("0000000aaaa".to_string());
+    let auto_merge = PullRequestWrite::Action(PullRequestAction::EnableAutoMerge {
+        method: MergeMethod::Squash,
+        expected_head: stale.clone(),
+    });
+    let review = PullRequestWrite::SubmitReview {
+        verdict: ReviewVerdict::Approve,
+        body: String::new(),
+        comments: Vec::new(),
+        expected_head: stale.clone(),
+    };
+    for write in [merge(stale.as_deref()), auto_merge, review] {
+        let error = reviews
+            .write(&repo, 1, &write, fake::TOKEN)
+            .await
+            .expect_err("the head moved");
+        assert!(
+            error
+                .to_string()
+                .contains(&format!("the head is now {}, not 0000000", &head[..7])),
+            "{error}"
+        );
+    }
+    // The current head, abbreviated, still merges.
+    reviews
+        .write(&repo, 1, &merge(Some(&head[..10])), fake::TOKEN)
+        .await
+        .unwrap();
+    let pr = ForgejoPullRequests::new(client)
+        .get(&repo, 1, Some(fake::TOKEN))
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(pr.state, PullRequestState::Merged);
+}
+
+#[tokio::test]
+async fn a_push_between_the_head_check_and_the_merge_is_not_merged() {
+    let (fake, client, repo) = fake_with_pulls(1).await;
+    fake.push_after_read
+        .store(true, std::sync::atomic::Ordering::Relaxed);
+    let head = fake::head_of("feature-1").unwrap();
+    let error = ForgejoPullRequestReviews::new(client)
+        .write(&repo, 1, &merge(Some(&head)), fake::TOKEN)
+        .await
+        .expect_err("the head moved after it was read");
+    assert!(error.to_string().contains("head out of date"), "{error}");
+}
+
 #[tokio::test]
 async fn a_merge_whose_branch_deletion_fails_still_merged() {
     let (_fake, client, repo) = fake_with_pulls(1).await;
     let reviews = ForgejoPullRequestReviews::new(client.clone());
     reviews
-        .write(
-            &repo,
-            1,
-            &PullRequestWrite::Action(PullRequestAction::Merge(MergeMethod::Squash)),
-            fake::TOKEN,
-        )
+        .write(&repo, 1, &merge(None), fake::TOKEN)
         .await
         .unwrap();
     let pr = ForgejoPullRequests::new(client)

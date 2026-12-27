@@ -15,7 +15,7 @@ use moatless_types::pull_request_conversation::{
     PullRequestFileStat, PullRequestLabel, PullRequestLabelCandidate, PullRequestListPage,
     PullRequestListQuery, PullRequestOverview, PullRequestPatchPage, PullRequestReaction,
     PullRequestRemark, PullRequestRemarkKind, PullRequestReviewerCandidate, PullRequestStatus,
-    PullRequestViewerRights, PullRequestWrite, ReviewThreadCommentPage, ReviewVerdict,
+    PullRequestViewerRights, PullRequestWrite, ReviewThreadCommentPage, ReviewVerdict, moved_head,
 };
 use moatless_types::source_control::{SourceControlProviderKind, SourceControlRepo};
 use serde_json::json;
@@ -295,6 +295,7 @@ impl ForgejoPullRequestReviews {
         repo: &SourceControlRepo,
         number: u64,
         method: MergeMethod,
+        expected_head: Option<&str>,
         when_checks_succeed: bool,
         token: &str,
     ) -> Result<(), SourceControlError> {
@@ -311,6 +312,13 @@ impl ForgejoPullRequestReviews {
             },
             "delete_branch_after_merge": delete_branch,
         });
+        // Forgejo enforces `head_commit_id` on a merge made now but arms an
+        // auto-merge whatever it says, so the head is compared here too.
+        if expected_head.is_some() {
+            let pull = self.pull(repo, number, token).await?;
+            still_at(&pull, expected_head)?;
+            body["head_commit_id"] = json!(pull.head.sha);
+        }
         if when_checks_succeed {
             body["merge_when_checks_succeed"] = json!(true);
         }
@@ -490,6 +498,17 @@ fn not_found(what: &str) -> SourceControlError {
     }
 }
 
+/// Refuses a write the viewer made on a head `pull` has since left.
+fn still_at(pull: &WirePull, expected_head: Option<&str>) -> Result<(), SourceControlError> {
+    match moved_head(&pull.head.sha, expected_head) {
+        Some(message) => Err(SourceControlError::Rejected {
+            label: "Forgejo",
+            message,
+        }),
+        None => Ok(()),
+    }
+}
+
 fn unsupported(operation: &'static str) -> SourceControlError {
     SourceControlError::Unsupported {
         provider: SourceControlProviderKind::Forgejo,
@@ -502,6 +521,9 @@ impl PullRequestReviews for ForgejoPullRequestReviews {
     async fn viewer_login(&self, token: &str) -> Result<Option<String>, SourceControlError> {
         Ok(self.client.user(token).await?.map(|user| user.login))
     }
+
+    /// Every read here asks Forgejo.
+    fn expire_reads(&self, _repo: &SourceControlRepo, _number: u64) {}
 
     /// Forgejo has no `merged` list state, so `merged` lists closed ones and
     /// keeps the merged; the filters it cannot ask for narrow here. The cursor
@@ -851,8 +873,10 @@ impl PullRequestReviews for ForgejoPullRequestReviews {
                 verdict,
                 body,
                 comments,
+                expected_head,
             } => {
                 let pull = self.pull(repo, number, token).await?;
+                still_at(&pull, expected_head.as_deref())?;
                 let comments: Vec<_> = comments
                     .iter()
                     .map(|comment| {
@@ -966,11 +990,26 @@ impl PullRequestReviews for ForgejoPullRequestReviews {
                 .await
             }
             PullRequestWrite::Action(action) => match action {
-                PullRequestAction::Merge(method) => {
-                    self.merge(repo, number, *method, false, token).await
+                PullRequestAction::Merge {
+                    method,
+                    expected_head,
+                } => {
+                    self.merge(
+                        repo,
+                        number,
+                        *method,
+                        expected_head.as_deref(),
+                        false,
+                        token,
+                    )
+                    .await
                 }
-                PullRequestAction::EnableAutoMerge(method) => {
-                    self.merge(repo, number, *method, true, token).await
+                PullRequestAction::EnableAutoMerge {
+                    method,
+                    expected_head,
+                } => {
+                    self.merge(repo, number, *method, expected_head.as_deref(), true, token)
+                        .await
                 }
                 PullRequestAction::DisableAutoMerge => {
                     self.send(

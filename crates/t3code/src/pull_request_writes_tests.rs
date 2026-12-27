@@ -82,7 +82,10 @@ fn an_action_carries_its_method() {
         .unwrap();
     assert_eq!(
         merge,
-        PullRequestWrite::Action(PullRequestAction::Merge(MergeMethod::Squash))
+        PullRequestWrite::Action(PullRequestAction::Merge {
+            method: MergeMethod::Squash,
+            expected_head: None,
+        })
     );
     let update = input(json!({ "action": "update-branch", "updateMethod": "rebase" }))
         .into_write(WriteMethod::RunAction)
@@ -134,4 +137,83 @@ fn an_empty_comment_is_refused() {
             .into_write(WriteMethod::Comment)
             .is_err()
     );
+}
+
+#[test]
+fn a_merge_and_a_review_name_the_head_they_were_made_on() {
+    let head = "0123abcdef";
+    let action = |action: &str| {
+        input(json!({ "action": action, "expectedHeadSha": head }))
+            .into_write(WriteMethod::RunAction)
+            .unwrap()
+    };
+    let method = MergeMethod::Merge;
+    let expected_head = Some(head.to_string());
+    assert_eq!(
+        action("merge"),
+        PullRequestWrite::Action(PullRequestAction::Merge {
+            method,
+            expected_head: expected_head.clone(),
+        })
+    );
+    assert_eq!(
+        action("enable-auto-merge"),
+        PullRequestWrite::Action(PullRequestAction::EnableAutoMerge {
+            method,
+            expected_head: expected_head.clone(),
+        })
+    );
+    let review = input(json!({ "verdict": "approve", "expectedHeadSha": head }))
+        .into_write(WriteMethod::SubmitReview)
+        .unwrap();
+    assert_eq!(
+        review,
+        PullRequestWrite::SubmitReview {
+            verdict: ReviewVerdict::Approve,
+            body: String::new(),
+            comments: Vec::new(),
+            expected_head,
+        }
+    );
+}
+
+#[test]
+fn a_head_that_is_no_commit_id_is_refused_rather_than_left_unpinned() {
+    for head in ["", "abc", "main"] {
+        assert!(
+            input(json!({ "action": "merge", "expectedHeadSha": head }))
+                .into_write(WriteMethod::RunAction)
+                .is_err()
+        );
+    }
+}
+
+/// The merge went through, so an unreadable pull request afterwards is an
+/// answer without a summary, which the client follows with a read of its own.
+#[tokio::test]
+async fn an_action_is_made_even_when_the_pull_request_cannot_be_read_after_it() {
+    let mut host = crate::pull_request_list::tests::ProjectRepositories::new(|_| {
+        Ok(vec!["acme/app".to_string()])
+    });
+    host.login = Some("alice");
+    let answer = super::run_action(
+        &crate::pull_request_review::ReviewPorts {
+            conversations: &crate::dao::MockConversationDao::new(),
+            workspaces: &crate::workspace_listing::MockWorkspaceListing::new(),
+            bound: &crate::ports::MockBoundPullRequestSource::new(),
+            host: &host,
+        },
+        &moatless_types::access_control::ScopeContext::user("user-1".to_string()),
+        &crate::pull_request_review::PullRequestTarget {
+            project_id: "ws-1",
+            host: None,
+            repository: "acme/app",
+            number: 7,
+        },
+        PullRequestAction::Close,
+    )
+    .await
+    .expect("the action was made");
+    assert_eq!(answer, serde_json::Value::Null);
+    assert_eq!(host.written.load(std::sync::atomic::Ordering::SeqCst), 1);
 }

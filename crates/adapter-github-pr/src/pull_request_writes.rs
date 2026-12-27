@@ -15,7 +15,7 @@ use moatless_adapter_model::error::{AdapterError, SharedAdapterError};
 use moatless_types::pull_request_conversation::{
     Candidates, DiffSide, MergeMethod, PullRequestAction, PullRequestActor,
     PullRequestLabelCandidate, PullRequestReviewerCandidate, PullRequestWrite, ReviewCommentDraft,
-    ReviewPosition, ReviewVerdict,
+    ReviewPosition, ReviewVerdict, moved_head,
 };
 
 /// The reaction names T3 sends, each GitHub's `ReactionContent` spelled in
@@ -36,7 +36,7 @@ const CANDIDATE_PAGE: u32 = 100;
 
 const NODE_IDS_QUERY: &str = r#"query($owner: String!, $name: String!, $number: Int!) {
   repository(owner: $owner, name: $name) {
-    pullRequest(number: $number) { id isInMergeQueue headRef { id } }
+    pullRequest(number: $number) { id headRefOid isInMergeQueue headRef { id } }
   }
 }"#;
 
@@ -110,12 +110,20 @@ pub(crate) async fn write_pull_request(
             verdict,
             body,
             comments,
+            expected_head,
         } => {
+            let mut review = review_submission(*verdict, body, comments);
+            // GitHub records a review against an outdated `commit_id` without
+            // complaint, so only the comparison refuses one.
+            if expected_head.is_some() {
+                let ids = node_ids(api, owner, repo, number).await?;
+                review["commit_id"] = serde_json::json!(ids.pin(expected_head.as_deref())?);
+            }
             api.rest_write(
                 "GitHub submit_review",
                 reqwest::Method::POST,
                 &format!("{pull}/reviews"),
-                Some(review_submission(*verdict, body, comments)),
+                Some(review),
             )
             .await
         }
@@ -253,15 +261,21 @@ async fn run_action(
         )
     };
     let (field, query, variables) = match action {
-        PullRequestAction::Merge(method) => (
+        PullRequestAction::Merge {
+            method,
+            expected_head,
+        } => (
             "mergePullRequest",
-            "mutation($id: ID!, $method: PullRequestMergeMethod!) { mergePullRequest(input: { pullRequestId: $id, mergeMethod: $method }) { pullRequest { id } } }".to_string(),
-            serde_json::json!({ "id": ids.id, "method": merge_method(*method) }),
+            "mutation($id: ID!, $method: PullRequestMergeMethod!, $head: GitObjectID) { mergePullRequest(input: { pullRequestId: $id, mergeMethod: $method, expectedHeadOid: $head }) { pullRequest { id } } }".to_string(),
+            serde_json::json!({ "id": ids.id, "method": merge_method(*method), "head": ids.pin(expected_head.as_deref())? }),
         ),
-        PullRequestAction::EnableAutoMerge(method) => (
+        PullRequestAction::EnableAutoMerge {
+            method,
+            expected_head,
+        } => (
             "enablePullRequestAutoMerge",
-            "mutation($id: ID!, $method: PullRequestMergeMethod!) { enablePullRequestAutoMerge(input: { pullRequestId: $id, mergeMethod: $method }) { pullRequest { id } } }".to_string(),
-            serde_json::json!({ "id": ids.id, "method": merge_method(*method) }),
+            "mutation($id: ID!, $method: PullRequestMergeMethod!, $head: GitObjectID) { enablePullRequestAutoMerge(input: { pullRequestId: $id, mergeMethod: $method, expectedHeadOid: $head }) { pullRequest { id } } }".to_string(),
+            serde_json::json!({ "id": ids.id, "method": merge_method(*method), "head": ids.pin(expected_head.as_deref())? }),
         ),
         // T3's "Remove from queue" is this action too, and a queued pull
         // request has no `autoMergeRequest` left to disable.
@@ -508,9 +522,21 @@ fn decode<T: serde::de::DeserializeOwned>(data: serde_json::Value) -> Result<T, 
 #[serde(rename_all = "camelCase")]
 struct NodeIds {
     id: String,
+    head_ref_oid: String,
     #[serde(default)]
     is_in_merge_queue: bool,
     head_ref: Option<NodeId>,
+}
+
+impl NodeIds {
+    /// The full head id to pin a write to, which GitHub wants unabbreviated;
+    /// `None` for a write that expects no particular head.
+    fn pin(&self, expected: Option<&str>) -> Result<Option<&str>, AdapterError> {
+        match moved_head(&self.head_ref_oid, expected) {
+            Some(message) => Err(refused(&message)),
+            None => Ok(expected.map(|_| self.head_ref_oid.as_str())),
+        }
+    }
 }
 
 #[derive(Deserialize)]

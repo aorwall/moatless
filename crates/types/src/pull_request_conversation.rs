@@ -312,11 +312,38 @@ pub enum MergeMethod {
     Rebase,
 }
 
+/// Why a write the viewer made on `expected` must not reach `current`.
+///
+/// `None` when the head still is that commit. `expected` may be abbreviated,
+/// and is absent from a client that does not name the head it showed.
+pub fn moved_head(current: &str, expected: Option<&str>) -> Option<String> {
+    let expected = expected?;
+    let same = current
+        .get(..expected.len())
+        .is_some_and(|start| start.eq_ignore_ascii_case(expected));
+    let short = |sha: &str| sha.chars().take(7).collect::<String>();
+    (!same).then(|| {
+        format!(
+            "New commits were pushed: the head is now {}, not {}. Review them first.",
+            short(current),
+            short(expected)
+        )
+    })
+}
+
 /// A button on the pull request page, made as the viewer.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum PullRequestAction {
-    Merge(MergeMethod),
-    EnableAutoMerge(MergeMethod),
+    /// `expected_head` as [`moved_head`] takes it.
+    Merge {
+        method: MergeMethod,
+        expected_head: Option<String>,
+    },
+    /// `expected_head` as [`moved_head`] takes it.
+    EnableAutoMerge {
+        method: MergeMethod,
+        expected_head: Option<String>,
+    },
     DisableAutoMerge,
     Ready,
     Draft,
@@ -373,6 +400,8 @@ pub enum PullRequestWrite {
         verdict: ReviewVerdict,
         body: String,
         comments: Vec<ReviewCommentDraft>,
+        /// As [`moved_head`] takes it.
+        expected_head: Option<String>,
     },
     /// On `subject_id`, else on the pull request itself.
     SetReaction {

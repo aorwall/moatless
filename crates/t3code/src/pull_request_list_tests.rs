@@ -160,6 +160,12 @@ pub(crate) struct ProjectRepositories {
     /// When set, every Task lookup fails.
     pub(crate) task_repositories_fail: bool,
     pub(crate) listed: AtomicUsize,
+    /// The viewer's login on every host.
+    pub(crate) login: Option<&'static str>,
+    /// The writes made, each of which succeeds.
+    pub(crate) written: AtomicUsize,
+    /// The pull requests whose reads were expired.
+    pub(crate) expired: std::sync::Mutex<Vec<String>>,
 }
 
 impl ProjectRepositories {
@@ -169,6 +175,9 @@ impl ProjectRepositories {
             task_repositories: Vec::new(),
             task_repositories_fail: false,
             listed: AtomicUsize::new(0),
+            login: None,
+            written: AtomicUsize::new(0),
+            expired: std::sync::Mutex::default(),
         }
     }
 }
@@ -203,7 +212,18 @@ impl PullRequestReviewSource for ProjectRepositories {
         _viewer: &ScopeContext,
         _repo: &moatless_types::source_control::SourceControlRepo,
     ) -> Result<Option<String>, crate::ports::PullRequestError> {
-        Ok(None)
+        Ok(self.login.map(str::to_string))
+    }
+    async fn expire_reads(
+        &self,
+        repo: &moatless_types::source_control::SourceControlRepo,
+        number: u64,
+    ) -> Result<(), PullRequestError> {
+        self.expired
+            .lock()
+            .unwrap()
+            .push(format!("{repo}#{number}"));
+        Ok(())
     }
     async fn list(
         &self,
@@ -222,7 +242,7 @@ impl PullRequestReviewSource for ProjectRepositories {
         _repo: &moatless_types::source_control::SourceControlRepo,
         _number: u64,
     ) -> Result<crate::ports::PullRequestOverview, PullRequestError> {
-        unreachable!("no test here reads a pull request")
+        Err(PullRequestError::Failed("not read in this test".into()))
     }
     async fn patch_page(
         &self,
@@ -275,7 +295,7 @@ impl PullRequestReviewSource for ProjectRepositories {
         moatless_types::pull_request_conversation::PullRequestStatus,
         crate::ports::PullRequestError,
     > {
-        unreachable!("no test here reads a pull request")
+        Err(PullRequestError::Failed("not read in this test".into()))
     }
     async fn write(
         &self,
@@ -284,7 +304,8 @@ impl PullRequestReviewSource for ProjectRepositories {
         _number: u64,
         _write: &moatless_types::pull_request_conversation::PullRequestWrite,
     ) -> Result<(), crate::ports::PullRequestError> {
-        unreachable!("no test here writes to a pull request")
+        self.written.fetch_add(1, Ordering::SeqCst);
+        Ok(())
     }
     async fn label_candidates(
         &self,

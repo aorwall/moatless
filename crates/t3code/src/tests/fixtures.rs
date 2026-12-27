@@ -326,6 +326,13 @@ impl ports::PullRequestReviewSource for UnreachablePullRequestReviews {
     ) -> Result<Option<String>, crate::ports::PullRequestError> {
         Ok(None)
     }
+    async fn expire_reads(
+        &self,
+        _repo: &moatless_types::source_control::SourceControlRepo,
+        _number: u64,
+    ) -> Result<(), ports::PullRequestError> {
+        unreachable!("no test in this file refreshes a pull request")
+    }
     async fn list(
         &self,
         _viewer: &ScopeContext,

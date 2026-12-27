@@ -157,6 +157,16 @@ pub(crate) async fn reach(
     reach_through(ports.host, ports.conversations, ports.bound, viewer, target).await
 }
 
+/// Have the next read of `target` ask its host, once the viewer reaches it.
+pub(crate) async fn expire_reads(
+    ports: &ReviewPorts<'_>,
+    viewer: &ScopeContext,
+    target: &PullRequestTarget<'_>,
+) -> Result<(), PullRequestReviewError> {
+    let repo = reach(ports, viewer, target).await?;
+    Ok(ports.host.expire_reads(&repo, target.number).await?)
+}
+
 /// [`reach`], over only the ports it reads.
 async fn reach_through(
     host: &dyn PullRequestReviewSource,

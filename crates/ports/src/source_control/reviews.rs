@@ -21,6 +21,10 @@ pub trait PullRequestReviews: Send + Sync {
     /// The login `token` belongs to; `None` when the host will not say.
     async fn viewer_login(&self, token: &str) -> Result<Option<String>, SourceControlError>;
 
+    /// Have the next read of the pull request ask the host, whichever token
+    /// makes it, rather than answer from an earlier read.
+    fn expire_reads(&self, repo: &SourceControlRepo, number: u64);
+
     /// Up to `limit` of `repo`'s pull requests matching `query`, from `cursor`
     /// on.
     async fn list(

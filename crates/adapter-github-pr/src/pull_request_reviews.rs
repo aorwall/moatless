@@ -104,6 +104,11 @@ impl PullRequestReviews for GithubPullRequestReviews {
         Ok(Some(data.viewer.login).filter(|login| !login.trim().is_empty()))
     }
 
+    fn expire_reads(&self, repo: &SourceControlRepo, number: u64) {
+        let (owner, name) = owner_repo(repo);
+        self.reads.expire(owner, name, number);
+    }
+
     async fn list(
         &self,
         repo: &SourceControlRepo,
@@ -247,9 +252,12 @@ impl PullRequestReviews for GithubPullRequestReviews {
         token: &str,
     ) -> Result<(), SourceControlError> {
         let (owner, name) = owner_repo(repo);
-        pull_request_writes::write_pull_request(&self.api(token), owner, name, number, write)
-            .await
-            .map_err(review_error)
+        let written =
+            pull_request_writes::write_pull_request(&self.api(token), owner, name, number, write)
+                .await;
+        // A write that failed may still have been made, as when its answer is lost.
+        self.reads.expire(owner, name, number);
+        written.map_err(review_error)
     }
 
     async fn label_candidates(

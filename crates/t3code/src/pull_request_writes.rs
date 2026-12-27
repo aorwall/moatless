@@ -17,7 +17,7 @@ use moatless_types::pull_request_conversation::{
 use moatless_types::source_control::{Definition, SourceControlRepo};
 
 use crate::changed_file_kind::{ChangedFileKind, classify};
-use crate::pull_request_conversation::{actor_json, check_json};
+use crate::pull_request_conversation::{actor_json, check_json, is_commit_sha};
 use crate::pull_request_review::{
     PullRequestRef, PullRequestReviewError, PullRequestTarget, ReviewPorts, add_merge_state, reach,
 };
@@ -156,7 +156,8 @@ pub(crate) async fn write(
 }
 
 /// `pullRequests.runAction`: make `action`, then answer the pull request as
-/// it now stands, which the client shows without another read.
+/// it now stands, which the client shows without another read, or `null` when
+/// that cannot be read, which has the client read it itself.
 pub(crate) async fn run_action(
     ports: &ReviewPorts<'_>,
     viewer: &ScopeContext,
@@ -169,7 +170,14 @@ pub(crate) async fn run_action(
         ports.host.overview(viewer, &repo, target.number),
         ports.host.status(viewer, &repo, target.number),
     );
-    let pr = pr?;
+    // An error here would report an action that was made as one that failed.
+    let pr = match pr {
+        Ok(pr) => pr,
+        Err(error) => {
+            tracing::warn!(?error, repository = %target.repository, number = target.number, "Pull request read failed after an action");
+            return Ok(Value::Null);
+        }
+    };
     let mut summary = json!({
         "provider": definition.kind.as_str(),
         "projectId": target.project_id,
@@ -258,6 +266,7 @@ pub(crate) struct WriteInput {
     action: Option<String>,
     merge_method: Option<String>,
     update_method: Option<String>,
+    expected_head_sha: Option<String>,
     query: Option<String>,
 }
 
@@ -327,6 +336,7 @@ impl WriteInput {
                 resolved: self.resolved.ok_or("A resolution needs resolved.")?,
             },
             WriteMethod::SubmitReview => PullRequestWrite::SubmitReview {
+                expected_head: self.expected_head()?,
                 verdict: match self.verdict.as_deref() {
                     Some("comment") => ReviewVerdict::Comment,
                     Some("approve") => ReviewVerdict::Approve,
@@ -402,6 +412,15 @@ impl WriteInput {
         })
     }
 
+    /// The head the client showed. A value that is no commit id is refused
+    /// rather than dropped, which would make the write unpinned.
+    fn expected_head(&self) -> Result<Option<String>, &'static str> {
+        match self.expected_head_sha.as_deref() {
+            Some(sha) if !is_commit_sha(sha) => Err("expectedHeadSha names no commit."),
+            sha => Ok(sha.map(str::to_string)),
+        }
+    }
+
     fn action(&self) -> Result<PullRequestAction, &'static str> {
         let merge_method = || match self.merge_method.as_deref() {
             None | Some("merge") => Ok(MergeMethod::Merge),
@@ -410,8 +429,14 @@ impl WriteInput {
             Some(_) => Err("GitHub cannot merge that way here."),
         };
         Ok(match self.action.as_deref() {
-            Some("merge") => PullRequestAction::Merge(merge_method()?),
-            Some("enable-auto-merge") => PullRequestAction::EnableAutoMerge(merge_method()?),
+            Some("merge") => PullRequestAction::Merge {
+                method: merge_method()?,
+                expected_head: self.expected_head()?,
+            },
+            Some("enable-auto-merge") => PullRequestAction::EnableAutoMerge {
+                method: merge_method()?,
+                expected_head: self.expected_head()?,
+            },
             Some("disable-auto-merge") => PullRequestAction::DisableAutoMerge,
             Some("ready") => PullRequestAction::Ready,
             Some("draft") => PullRequestAction::Draft,
