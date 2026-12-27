@@ -56,7 +56,7 @@ fn one_budget_spans_every_repository_in_a_scope() {
     let mut patch = PatchBuilder::new(10);
     patch.push(&Patch {
         diff: "0123456789abcdef".into(),
-        truncated: false,
+        ..Patch::default()
     });
     assert!(
         patch.is_full(),
@@ -64,7 +64,7 @@ fn one_budget_spans_every_repository_in_a_scope() {
     );
     patch.push(&Patch {
         diff: "second".into(),
-        truncated: false,
+        ..Patch::default()
     });
     let finished = patch.finish();
     assert!(finished.truncated);
@@ -76,15 +76,15 @@ fn patches_within_the_budget_are_joined_whole() {
     let mut patch = PatchBuilder::new(1_000);
     patch.push(&Patch {
         diff: "first\n".into(),
-        truncated: false,
+        ..Patch::default()
     });
     patch.push(&Patch {
         diff: String::new(),
-        truncated: false,
+        ..Patch::default()
     });
     patch.push(&Patch {
         diff: "second\n".into(),
-        truncated: false,
+        ..Patch::default()
     });
     let finished = patch.finish();
     assert!(!finished.truncated);
@@ -678,6 +678,50 @@ mod against_git {
                 ("main", false, true, false)
             ]
         );
+    }
+
+    #[tokio::test]
+    async fn a_large_untracked_file_is_listed_without_its_contents() {
+        let workspace = workspace_of(&["a", "b"], 1);
+        let large = "needle\n".repeat(DIFF_FILE_MAX_BYTES / 7 + 1);
+        let odd = "big \"é\".txt";
+        std::fs::write(workspace.path().join("a").join(odd), &large).expect("a large file");
+        let preview = diff_preview(root(&workspace), None, false).await;
+        let diff = &preview.working_tree.diff;
+
+        assert!(!diff.contains("needle"), "its contents are not carried");
+        assert!(
+            diff.contains(
+                r#"diff --git "a/a/big \"é\".txt" "b/a/big \"é\".txt"
+new file mode 100644"#
+            ),
+            "it is listed: {diff}"
+        );
+        assert!(
+            diff.contains("b/a/new-000.txt") && diff.contains("b/b/new-000.txt"),
+            "the files after it are still diffed: {diff}"
+        );
+        assert!(preview.working_tree.omitted && !preview.working_tree.truncated);
+    }
+
+    #[tokio::test]
+    async fn a_large_untracked_binary_file_reads_as_git_reports_one() {
+        let workspace = workspace_of(&["a"], 0);
+        std::fs::write(
+            workspace.path().join("a/clip.bin"),
+            vec![0_u8; DIFF_FILE_MAX_BYTES + 1],
+        )
+        .expect("a large binary file");
+        let preview = diff_preview(root(&workspace), None, false).await;
+        assert!(
+            preview
+                .working_tree
+                .diff
+                .contains("Binary files /dev/null and b/a/clip.bin differ"),
+            "{}",
+            preview.working_tree.diff
+        );
+        assert!(!preview.working_tree.truncated && !preview.working_tree.omitted);
     }
 
     /// Several repositories, each on a branch past `main` with an edit and

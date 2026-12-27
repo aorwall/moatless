@@ -1016,7 +1016,7 @@ impl SandboxService for SandboxServiceImpl {
         Ok(Response::new(GetGitDiffPreviewResponse {
             repository: req.repository.unwrap_or_default(),
             working_tree_diff: preview.working_tree.diff,
-            working_tree_truncated: preview.working_tree.truncated,
+            working_tree_truncated: preview.working_tree.truncated || preview.working_tree.omitted,
             branch_diff: preview.branch.diff,
             branch_truncated: preview.branch.truncated,
             ranges: preview

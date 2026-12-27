@@ -10,6 +10,9 @@
 //! invent a nonexistent branch); the diff and change tally span the workspace.
 
 use std::collections::HashMap;
+use std::fmt::Write;
+use std::os::unix::fs::PermissionsExt;
+use std::path::Path;
 
 use futures::StreamExt;
 use futures::future::join_all;
@@ -79,6 +82,8 @@ pub struct DiffPreview {
 pub struct Patch {
     pub diff: String,
     pub truncated: bool,
+    /// A file too large to diff is listed in `diff` without its contents.
+    pub omitted: bool,
 }
 
 /// What one repository in the workspace was compared against.
@@ -263,7 +268,7 @@ async fn working_tree_patch(
     // file in it is untracked, which the pass below covers on its own.
     patch.push(&Patch {
         diff: quiet(&repo.abs_path, &args, DIFF_TIMEOUT_SECS).await,
-        truncated: false,
+        ..Patch::default()
     });
     if !patch.is_full() {
         let budget = patch.remaining().min(UNTRACKED_PATCH_MAX_BYTES);
@@ -301,10 +306,7 @@ async fn untracked_patch(repo: &GitRepo, prefixes: &[String], budget: usize) -> 
         in_flight.push_back(untracked_diff(repo, prefixes, path));
     }
     while let Some(diff) = in_flight.next().await {
-        patch.push(&Patch {
-            diff,
-            truncated: false,
-        });
+        patch.push(&diff);
         if patch.is_full() {
             break;
         }
@@ -317,15 +319,88 @@ async fn untracked_patch(repo: &GitRepo, prefixes: &[String], budget: usize) -> 
 }
 
 /// One untracked file as an addition diff, empty when git could not read it.
-async fn untracked_diff(repo: &GitRepo, prefixes: &[String], path: &str) -> String {
+/// One past [`DIFF_FILE_MAX_BYTES`] is described by [`large_untracked`].
+async fn untracked_diff(repo: &GitRepo, prefixes: &[String], path: &str) -> Patch {
+    let on_disk = Path::new(&repo.abs_path).join(path);
+    // Not followed: git diffs a link as the path it holds.
+    if let Ok(metadata) = tokio::fs::symlink_metadata(&on_disk).await
+        && metadata.is_file()
+        && metadata.len() > DIFF_FILE_MAX_BYTES as u64
+    {
+        return large_untracked(repo, path, &on_disk, &metadata).await;
+    }
     let mut args: Vec<&str> = patch_args("diff");
     args.extend(prefixes.iter().map(String::as_str));
     args.extend(["--no-index", "--", "/dev/null", path]);
     // `--no-index` exits 1 exactly when the two sides differ, which for a file
     // against `/dev/null` is every time it produced a patch at all.
-    capture(&repo.abs_path, &args, DIFF_TIMEOUT_SECS)
+    let diff = capture(&repo.abs_path, &args, DIFF_TIMEOUT_SECS)
         .await
-        .map_or_default(|output| output.stdout)
+        .map_or_default(|output| output.stdout);
+    Patch {
+        diff,
+        ..Patch::default()
+    }
+}
+
+/// A large untracked file's patch header, written here because git reads a file
+/// whole to write one. A binary file is not `omitted`: git shows no more of it.
+async fn large_untracked(
+    repo: &GitRepo,
+    path: &str,
+    on_disk: &Path,
+    metadata: &std::fs::Metadata,
+) -> Patch {
+    let path = if repo.prefix.is_empty() {
+        path.to_string()
+    } else {
+        format!("{}/{path}", repo.prefix)
+    };
+    let new = quoted_path(&format!("b/{path}"));
+    let mode = if metadata.permissions().mode() & 0o100 == 0 {
+        "100644"
+    } else {
+        "100755"
+    };
+    let mut diff = format!(
+        "diff --git {} {new}\nnew file mode {mode}",
+        quoted_path(&format!("a/{path}"))
+    );
+    let sniffed = on_disk.to_path_buf();
+    let binary = tokio::task::spawn_blocking(move || super::binary::starts_binary(&sniffed))
+        .await
+        .unwrap_or_default();
+    if binary {
+        let _ = write!(diff, "\nBinary files /dev/null and {new} differ");
+    }
+    Patch {
+        diff,
+        omitted: !binary,
+        ..Patch::default()
+    }
+}
+
+/// `path` as a patch header names it: quoted when it holds a quote, a backslash
+/// or a control character, which `core.quotepath=false` does not turn off.
+fn quoted_path(path: &str) -> String {
+    let special = |c: char| c.is_ascii_control() || c == '"' || c == '\\';
+    if !path.contains(special) {
+        return path.to_string();
+    }
+    let mut quoted = String::from('"');
+    for c in path.chars() {
+        match c {
+            '\n' => quoted.push_str("\\n"),
+            '\t' => quoted.push_str("\\t"),
+            '"' | '\\' => quoted.extend(['\\', c]),
+            c if c.is_ascii_control() => {
+                let _ = write!(quoted, "\\{:03o}", u32::from(c));
+            }
+            c => quoted.push(c),
+        }
+    }
+    quoted.push('"');
+    quoted
 }
 
 /// One repository's committed changes since it left `base_ref`.
@@ -345,7 +420,7 @@ async fn branch_patch(
 
     Patch {
         diff: quiet(&repo.abs_path, &args, DIFF_TIMEOUT_SECS).await,
-        truncated: false,
+        ..Patch::default()
     }
 }
 
@@ -825,7 +900,7 @@ async fn quiet(dir: &str, args: &[&str], timeout_secs: u64) -> String {
 // ─── One file behind a patch ─────────────────────────────────────
 
 /// The most one side of [`diff_file_contents`] carries, matching the reference
-/// server's expansion limit.
+/// server's expansion limit, and the largest untracked file diffed.
 const DIFF_FILE_MAX_BYTES: usize = 1024 * 1024;
 
 /// The [`DiffPreview`] scope a file was named by.
@@ -1026,6 +1101,7 @@ struct PatchBuilder {
     budget: usize,
     out: String,
     truncated: bool,
+    omitted: bool,
 }
 
 impl PatchBuilder {
@@ -1034,6 +1110,7 @@ impl PatchBuilder {
             budget,
             out: String::new(),
             truncated: false,
+            omitted: false,
         }
     }
 
@@ -1062,6 +1139,7 @@ impl PatchBuilder {
         // A patch that was already cut short leaves the scope cut short, but
         // only after what it did carry is in.
         self.truncated |= patch.truncated;
+        self.omitted |= patch.omitted;
     }
 
     fn finish(mut self) -> Patch {
@@ -1071,6 +1149,7 @@ impl PatchBuilder {
         Patch {
             diff: self.out,
             truncated: self.truncated,
+            omitted: self.omitted,
         }
     }
 }
