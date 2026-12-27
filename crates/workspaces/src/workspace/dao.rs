@@ -123,11 +123,6 @@ const WORKSPACE_ID_COLUMNS: &[(&str, &str, &[&str])] = &[
     ("tasks", "workspace_id", &[]),
     ("sandboxes", "workspace_id", &[]),
     ("loop_configs", "workspace_id", &[]),
-    (
-        "plugin_activations",
-        "workspace_id",
-        &["plugin_id", "skill_name", "user_id"],
-    ),
     ("memory_entries", "scope_id", &["scope_kind", "key"]),
     ("record_collections", "scope_id", &["scope_kind", "name"]),
 ];
