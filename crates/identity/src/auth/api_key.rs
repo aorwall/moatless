@@ -47,45 +47,48 @@ pub(crate) async fn generate_key(
     expires_at: Option<DateTime<Utc>>,
     idle_ttl: Option<chrono::Duration>,
 ) -> Result<ApiKeyCreateResult, crate::auth::error::AuthError> {
+    let (row, key) = new_key(user_id, name, scopes.as_deref(), expires_at, idle_ttl);
+    api_keys.insert_api_key(&row).await?;
+
+    info!(user_id = %user_id, key_id = %row.id, key_prefix = %row.key_prefix, name = %name, "Created API key");
+
+    Ok(ApiKeyCreateResult {
+        id: row.id,
+        key,
+        name: row.name,
+        key_prefix: row.key_prefix,
+        scopes,
+        expires_at,
+        created_at: row.created_at,
+    })
+}
+
+/// A new key's row, not yet stored, and the plaintext key it is the hash of.
+pub(crate) fn new_key(
+    user_id: &str,
+    name: &str,
+    scopes: Option<&[String]>,
+    expires_at: Option<DateTime<Utc>>,
+    idle_ttl: Option<chrono::Duration>,
+) -> (ApiKey, String) {
     let key_bytes: [u8; KEY_BYTES] = rand::rng().random();
     let key_hex = hex::encode(key_bytes);
     let full_key = format!("{KEY_PREFIX}{key_hex}");
-
-    let key_hash = hash_key(&full_key);
-    let key_prefix = format!("{}{}", KEY_PREFIX, &key_hex[..8]);
-
     let id_bytes: [u8; 16] = rand::rng().random();
-    let id = hex::encode(id_bytes);
-
-    let now = chrono::Utc::now();
 
     let row = ApiKey {
-        id: id.clone(),
+        id: hex::encode(id_bytes),
         user_id: user_id.to_string(),
         name: name.to_string(),
-        key_hash,
-        key_prefix: key_prefix.clone(),
-        scopes: scopes
-            .as_ref()
-            .map(|s| serde_json::to_string(s).unwrap_or_default()),
+        key_hash: hash_key(&full_key),
+        key_prefix: format!("{}{}", KEY_PREFIX, &key_hex[..8]),
+        scopes: scopes.map(|s| serde_json::to_string(s).unwrap_or_default()),
         last_used_at: None,
         expires_at,
         idle_ttl_secs: idle_ttl.map(|ttl| ttl.num_seconds()),
-        created_at: now,
+        created_at: chrono::Utc::now(),
     };
-    api_keys.insert_api_key(&row).await?;
-
-    info!(user_id = %user_id, key_id = %id, key_prefix = %key_prefix, name = %name, "Created API key");
-
-    Ok(ApiKeyCreateResult {
-        id,
-        key: full_key,
-        name: name.to_string(),
-        key_prefix,
-        scopes,
-        expires_at,
-        created_at: now,
-    })
+    (row, full_key)
 }
 
 /// Validate an API key. Returns payload if valid, None otherwise.

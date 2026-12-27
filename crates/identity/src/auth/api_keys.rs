@@ -2,7 +2,7 @@
 
 use chrono::{DateTime, Utc};
 
-#[derive(sqlx::FromRow, Debug)]
+#[derive(sqlx::FromRow, Debug, Clone)]
 pub struct ApiKey {
     pub id: String,
     pub user_id: String,

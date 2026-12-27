@@ -56,8 +56,7 @@ use moatless_core::change_feed::listing::EnvironmentIdentity;
 use moatless_core::change_feed::listing::ListingHead;
 use moatless_identity::auth::pairing::DevicePairing;
 use moatless_identity::auth::pairing::{
-    PairedDevice, PairedDeviceKey, PairedDeviceKeys, PairingCode, PairingError,
-    device_pairing_over, hash_key,
+    PairedDeviceKey, PairedDeviceKeys, PairingCode, PairingError, device_pairing_over, hash_key,
 };
 use moatless_ports::sandbox::SandboxIntentReader;
 use moatless_ports::sandbox::SandboxObserver;

@@ -324,8 +324,8 @@ pub(crate) async fn revoke_client(
     }
 }
 
-/// `POST /api/auth/clients/revoke-others`: unpair every device. The caller is
-/// a browser session, which is not among them.
+/// `POST /api/auth/clients/revoke-others`: unpair every device and withdraw
+/// every pairing link. The caller is a browser session, which is not among them.
 pub(crate) async fn revoke_other_clients(
     State(state): State<UiRpcState>,
     Extension(identity): Extension<UiRpcAuthIdentity>,

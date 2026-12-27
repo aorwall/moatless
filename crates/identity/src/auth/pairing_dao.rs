@@ -2,12 +2,9 @@
 
 use std::sync::Arc;
 
-use super::api_key;
-use super::api_keys_dao::ApiKeyDao;
-use super::pairing::{
-    PAIRED_DEVICE_KEY_TTL, PairedDevice, PairedDeviceKey, PairedDeviceKeys, PairingCode,
-    PairingError,
-};
+use super::api_keys::ApiKey;
+use super::api_keys_dao::{ApiKeyDao, insert_api_key};
+use super::pairing::{PairedDeviceKey, PairedDeviceKeys, PairingCode, PairingError};
 use async_trait::async_trait;
 use chrono::{DateTime, Utc};
 use moatless_core::db::DbPool;
@@ -15,10 +12,13 @@ use moatless_core::db::DbPool;
 #[async_trait]
 pub(crate) trait PairingCodeDao: Send + Sync {
     async fn insert_pairing_code(&self, code: &PairingCode) -> Result<(), sqlx::Error>;
-    async fn consume_pairing_code(
+    /// Claims the live code with this hash and stores the key `key_for` makes
+    /// for it, both or neither. `None` when no live code has the hash.
+    async fn redeem_pairing_code(
         &self,
         code_hash: &str,
         now: DateTime<Utc>,
+        key_for: &(dyn for<'code> Fn(&'code PairingCode) -> ApiKey + Send + Sync),
     ) -> Result<Option<PairingCode>, sqlx::Error>;
     async fn delete_finished_pairing_codes(
         &self,
@@ -34,6 +34,10 @@ pub(crate) trait PairingCodeDao: Send + Sync {
         user_id: &str,
         code_id: &str,
     ) -> Result<bool, sqlx::Error>;
+    /// Deletes `user_id`'s unredeemed codes and paired keys together, and
+    /// returns how many of the keys had not expired. A code whose redemption is
+    /// under way is waited for, so its key is among them.
+    async fn revoke_paired_access(&self, user_id: &str) -> Result<u64, sqlx::Error>;
 }
 
 type PairingCodeRow = (
@@ -82,14 +86,16 @@ impl PairingCodeDao for PgPairingCodeDao {
         Ok(())
     }
 
-    async fn consume_pairing_code(
+    async fn redeem_pairing_code(
         &self,
         code_hash: &str,
         now: DateTime<Utc>,
+        key_for: &(dyn for<'code> Fn(&'code PairingCode) -> ApiKey + Send + Sync),
     ) -> Result<Option<PairingCode>, sqlx::Error> {
+        let mut tx = self.0.begin().await?;
         // One statement, so two backends racing the same code produce one
         // winner: the loser's UPDATE matches no row and returns nothing.
-        sqlx::query_as::<_, PairingCodeRow>(
+        let claimed = sqlx::query_as::<_, PairingCodeRow>(
             r#"
             UPDATE device_pairing_codes
                SET consumed_at = $2
@@ -101,9 +107,14 @@ impl PairingCodeDao for PgPairingCodeDao {
         )
         .bind(code_hash)
         .bind(now)
-        .fetch_optional(&self.0)
-        .await
-        .map(|row| row.map(pairing_code_from_row))
+        .fetch_optional(&mut *tx)
+        .await?
+        .map(pairing_code_from_row);
+        if let Some(code) = &claimed {
+            insert_api_key(&mut *tx, &key_for(code)).await?;
+        }
+        tx.commit().await?;
+        Ok(claimed)
     }
 
     async fn delete_finished_pairing_codes(
@@ -154,38 +165,33 @@ impl PairingCodeDao for PgPairingCodeDao {
         .await?;
         Ok(result.rows_affected() > 0)
     }
+
+    async fn revoke_paired_access(&self, user_id: &str) -> Result<u64, sqlx::Error> {
+        let mut tx = self.0.begin().await?;
+        // Codes first: this waits on the row a redemption in flight holds, so
+        // the keys' statement, with its own snapshot, sees the key it stored.
+        sqlx::query("DELETE FROM device_pairing_codes WHERE user_id = $1 AND consumed_at IS NULL")
+            .bind(user_id)
+            .execute(&mut *tx)
+            .await?;
+        let unpaired: i64 = sqlx::query_scalar(
+            "WITH deleted AS (DELETE FROM api_keys \
+             WHERE user_id = $1 AND idle_ttl_secs IS NOT NULL RETURNING expires_at) \
+             SELECT count(*) FROM deleted WHERE expires_at > $2",
+        )
+        .bind(user_id)
+        .bind(Utc::now())
+        .fetch_one(&mut *tx)
+        .await?;
+        tx.commit().await?;
+        Ok(unpaired.unsigned_abs())
+    }
 }
 
 pub struct PgPairedDeviceKeys(pub Arc<dyn ApiKeyDao>);
 
 #[async_trait]
 impl PairedDeviceKeys for PgPairedDeviceKeys {
-    async fn issue_api_key(
-        &self,
-        user_id: &str,
-        name: &str,
-        scopes: Vec<String>,
-        expires_at: DateTime<Utc>,
-    ) -> Result<PairedDevice, PairingError> {
-        let key = api_key::generate_key(
-            self.0.as_ref(),
-            user_id,
-            name,
-            Some(scopes.clone()),
-            Some(expires_at),
-            Some(PAIRED_DEVICE_KEY_TTL),
-        )
-        .await
-        .map_err(|error| PairingError::Storage(error.to_string()))?;
-
-        Ok(PairedDevice {
-            key_id: key.id,
-            token: key.key,
-            expires_at,
-            scopes,
-        })
-    }
-
     async fn list_paired_keys(
         &self,
         user_id: &str,

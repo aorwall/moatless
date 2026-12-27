@@ -129,26 +129,10 @@ impl SandboxObserver for UnreachableSandboxes {
     }
 }
 
-struct TestApiKeyIssuer;
+struct OnePairedKey;
 
 #[async_trait]
-impl PairedDeviceKeys for TestApiKeyIssuer {
-    async fn issue_api_key(
-        &self,
-        _user_id: &str,
-        name: &str,
-        scopes: Vec<String>,
-        expires_at: DateTime<Utc>,
-    ) -> Result<PairedDevice, PairingError> {
-        assert_eq!(name, "T3 Code Mobile (iOS)");
-        Ok(PairedDevice {
-            key_id: "key-1".into(),
-            token: "mvk_test-token".into(),
-            expires_at,
-            scopes,
-        })
-    }
-
+impl PairedDeviceKeys for OnePairedKey {
     async fn list_paired_keys(
         &self,
         _user_id: &str,
@@ -169,7 +153,7 @@ impl PairedDeviceKeys for TestApiKeyIssuer {
 }
 
 pub(super) fn test_pairing(code: Option<PairingCode>) -> DevicePairing {
-    device_pairing_over(code, Arc::new(TestApiKeyIssuer))
+    device_pairing_over(code, Arc::new(OnePairedKey))
 }
 
 pub(super) fn pairing_code(code: &str) -> PairingCode {

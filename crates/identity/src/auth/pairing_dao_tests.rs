@@ -211,13 +211,12 @@ async fn pruning_clears_finished_codes_and_leaves_live_ones(pool: PgPool) {
         .await
         .unwrap();
     assert_eq!(deleted, 1);
-    assert!(
-        codes
-            .consume_pairing_code("hash-live", Utc::now())
-            .await
-            .unwrap()
-            .is_some()
-    );
+    let left = codes
+        .list_pending_pairing_codes(&user_id.to_string(), Utc::now())
+        .await
+        .unwrap();
+    assert_eq!(left.len(), 1);
+    assert_eq!(left[0].id, "live");
 }
 
 #[sqlx::test]
@@ -346,4 +345,122 @@ async fn unpairing_deletes_paired_keys_and_leaves_ordinary_ones(pool: PgPool) {
     let left = api_keys.list_api_keys_by_user(&user_id).await.unwrap();
     assert_eq!(left.len(), 1);
     assert_eq!(left[0].id, ordinary.id);
+}
+
+#[sqlx::test]
+async fn revoking_every_device_withdraws_only_that_persons_unused_codes(pool: PgPool) {
+    let user_id = seed_user(&pool).await.to_string();
+    let other = "22222222-2222-2222-2222-222222222222";
+    let pairing = crate::compose::device_pairing(pool.clone());
+    let unused = pairing.issue_code(&user_id, None).await.unwrap();
+    let others = pairing.issue_code(other, None).await.unwrap();
+
+    assert_eq!(
+        pairing.revoke_all_devices(&user_id).await.unwrap(),
+        0,
+        "a withdrawn code is not counted as a device"
+    );
+
+    let redeemed = pairing.redeem_code(&unused.code, &phone(), scopes()).await;
+    assert!(matches!(redeemed, Err(PairingError::InvalidCode)));
+    assert!(
+        pairing
+            .redeem_code(&others.code, &phone(), scopes())
+            .await
+            .is_ok()
+    );
+}
+
+/// An expired key is deleted too, but no device list showed it.
+#[sqlx::test]
+async fn revoking_every_device_counts_only_the_live_ones(pool: PgPool) {
+    let user_id = seed_user(&pool).await.to_string();
+    let pairing = crate::compose::device_pairing(pool.clone());
+    let mut keys = Vec::new();
+    for _ in 0..2 {
+        let issued = pairing.issue_code(&user_id, None).await.unwrap();
+        let device = pairing.redeem_code(&issued.code, &phone(), scopes()).await;
+        keys.push(device.unwrap().key_id);
+    }
+    sqlx::query("UPDATE api_keys SET expires_at = $2 WHERE id = $1")
+        .bind(&keys[0])
+        .bind(Utc::now() - chrono::Duration::days(1))
+        .execute(&pool)
+        .await
+        .unwrap();
+
+    assert_eq!(pairing.revoke_all_devices(&user_id).await.unwrap(), 1);
+    let left: i64 = sqlx::query_scalar("SELECT count(*) FROM api_keys")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(left, 0);
+}
+
+/// The trigger holds the redemption between claiming the code and storing the
+/// key, where a revocation that does not wait finds neither.
+#[sqlx::test]
+async fn a_code_being_redeemed_does_not_outlive_the_revocation(pool: PgPool) {
+    let user_id = seed_user(&pool).await.to_string();
+    let pairing = crate::compose::device_pairing(pool.clone());
+    let issued = pairing.issue_code(&user_id, None).await.unwrap();
+    for statement in [
+        "CREATE FUNCTION hold_insert() RETURNS trigger LANGUAGE plpgsql AS \
+         $$ BEGIN PERFORM pg_advisory_xact_lock(1); RETURN NEW; END $$",
+        "CREATE TRIGGER hold_insert BEFORE INSERT ON api_keys \
+         FOR EACH ROW EXECUTE FUNCTION hold_insert()",
+    ] {
+        sqlx::query(statement).execute(&pool).await.unwrap();
+    }
+    let mut gate = pool.begin().await.unwrap();
+    sqlx::query("SELECT pg_advisory_xact_lock(1)")
+        .execute(&mut *gate)
+        .await
+        .unwrap();
+
+    let redeeming = {
+        let pairing = pairing.clone();
+        let code = issued.code.clone();
+        tokio::spawn(async move { pairing.redeem_code(&code, &phone(), scopes()).await })
+    };
+    wait_for_blocked(&pool, 1).await;
+    let mut revoking = {
+        let pairing = pairing.clone();
+        let user_id = user_id.clone();
+        tokio::spawn(async move { pairing.revoke_all_devices(&user_id).await })
+    };
+    // Either the revocation finished without waiting, or it is blocked too.
+    let early = tokio::select! {
+        done = &mut revoking => Some(done),
+        () = wait_for_blocked(&pool, 2) => None,
+    };
+    gate.commit().await.unwrap();
+
+    redeeming.await.unwrap().unwrap();
+    let revoked = match early {
+        Some(done) => done,
+        None => revoking.await,
+    };
+    assert_eq!(revoked.unwrap().unwrap(), 1);
+    assert!(pairing.devices(&user_id).await.unwrap().is_empty());
+}
+
+/// Returns once `count` of this database's backends wait on a lock.
+async fn wait_for_blocked(pool: &PgPool, count: i64) {
+    for _ in 0..500 {
+        let blocked: i64 = sqlx::query_scalar(
+            "SELECT count(*) FROM pg_stat_activity \
+             WHERE datname = current_database() AND wait_event_type = 'Lock'",
+        )
+        .fetch_one(pool)
+        .await
+        .unwrap();
+        if blocked >= count {
+            return;
+        }
+        // reason: Postgres signals no event when a backend starts waiting on a
+        // lock, so poll.
+        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+    }
+    panic!("{count} backends never waited on a lock");
 }

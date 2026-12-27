@@ -23,31 +23,39 @@ pub(crate) trait ApiKeyDao: Send + Sync {
     ) -> Result<(), sqlx::Error>;
 }
 
+/// Stores `key` through `db`, which may be a transaction that has more to do.
+pub(super) async fn insert_api_key<'e>(
+    db: impl sqlx::PgExecutor<'e>,
+    key: &ApiKey,
+) -> Result<(), sqlx::Error> {
+    sqlx::query(
+        r#"
+        INSERT INTO api_keys (id, user_id, name, key_hash, key_prefix, scopes, last_used_at, expires_at, idle_ttl_secs, created_at)
+        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
+        "#,
+    )
+    .bind(&key.id)
+    .bind(&key.user_id)
+    .bind(&key.name)
+    .bind(&key.key_hash)
+    .bind(&key.key_prefix)
+    .bind(&key.scopes)
+    .bind(key.last_used_at)
+    .bind(key.expires_at)
+    .bind(key.idle_ttl_secs)
+    .bind(key.created_at)
+    .execute(db)
+    .await?;
+    Ok(())
+}
+
 /// PostgreSQL implementation of [`ApiKeyDao`].
 pub struct PgApiKeyDao(pub DbPool);
 
 #[async_trait]
 impl ApiKeyDao for PgApiKeyDao {
     async fn insert_api_key(&self, key: &ApiKey) -> Result<(), sqlx::Error> {
-        sqlx::query(
-            r#"
-            INSERT INTO api_keys (id, user_id, name, key_hash, key_prefix, scopes, last_used_at, expires_at, idle_ttl_secs, created_at)
-            VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
-            "#,
-        )
-        .bind(&key.id)
-        .bind(&key.user_id)
-        .bind(&key.name)
-        .bind(&key.key_hash)
-        .bind(&key.key_prefix)
-        .bind(&key.scopes)
-        .bind(key.last_used_at)
-        .bind(key.expires_at)
-        .bind(key.idle_ttl_secs)
-        .bind(key.created_at)
-        .execute(&self.0)
-        .await?;
-        Ok(())
+        insert_api_key(&self.0, key).await
     }
 
     async fn get_api_key_by_hash(&self, key_hash: &str) -> Result<Option<ApiKey>, sqlx::Error> {

@@ -12,6 +12,9 @@ use rand::RngExt;
 use sha2::{Digest, Sha256};
 use tracing::{info, warn};
 
+use super::api_key::new_key;
+use super::api_keys::ApiKey;
+
 pub const PAIRING_CODE_TTL: Duration = Duration::minutes(5);
 /// How long a paired device's key lasts unused; each use renews it.
 pub const PAIRED_DEVICE_KEY_TTL: Duration = Duration::days(90);
@@ -76,20 +79,12 @@ pub struct PairedDeviceKey {
     pub last_used_at: Option<DateTime<Utc>>,
 }
 
-/// The API keys pairing mints, and the owner's view of them.
+/// The API keys pairing minted, as their owner sees them.
 ///
 /// A paired key is one with a sliding expiry (`api_keys.idle_ttl_secs`), which
 /// only pairing sets; a key a person minted is never listed or revoked here.
 #[async_trait]
 pub trait PairedDeviceKeys: Send + Sync {
-    async fn issue_api_key(
-        &self,
-        user_id: &str,
-        name: &str,
-        scopes: Vec<String>,
-        expires_at: DateTime<Utc>,
-    ) -> Result<PairedDevice, PairingError>;
-
     /// `user_id`'s paired keys that have not expired at `now`.
     async fn list_paired_keys(
         &self,
@@ -159,26 +154,38 @@ impl DevicePairing {
         scopes: Vec<String>,
     ) -> Result<PairedDevice, PairingError> {
         let now = Utc::now();
+        let expires_at = now + PAIRED_DEVICE_KEY_TTL;
+        // The code names the owner and may name the device, so both are filled
+        // in once it is claimed.
+        let (key, token) = new_key(
+            "",
+            "",
+            Some(&scopes),
+            Some(expires_at),
+            Some(PAIRED_DEVICE_KEY_TTL),
+        );
         let claimed = self
             .codes
-            .consume_pairing_code(&hash_key(&normalize_code(code)), now)
+            .redeem_pairing_code(&hash_key(&normalize_code(code)), now, &|code| ApiKey {
+                user_id: code.user_id.clone(),
+                name: key_name(code, client),
+                ..key.clone()
+            })
             .await?
             .ok_or(PairingError::InvalidCode)?;
-
-        let name = key_name(&claimed, client);
-        let expires_at = now + PAIRED_DEVICE_KEY_TTL;
-        let device = self
-            .api_keys
-            .issue_api_key(&claimed.user_id, &name, scopes, expires_at)
-            .await?;
 
         info!(
             user_id = %claimed.user_id,
             pairing_code_id = %claimed.id,
-            key_id = %device.key_id,
+            key_id = %key.id,
             "Paired a device"
         );
-        Ok(device)
+        Ok(PairedDevice {
+            key_id: key.id,
+            token,
+            expires_at,
+            scopes,
+        })
     }
 
     /// `user_id`'s codes that are neither redeemed nor expired.
@@ -221,14 +228,11 @@ impl DevicePairing {
     }
 
     /// Unpairs every one of `user_id`'s devices, as [`Self::revoke_device`]
-    /// does one. Returns how many it unpaired.
-    pub async fn revoke_all_devices(&self, user_id: &str) -> Result<usize, PairingError> {
-        let mut revoked = 0;
-        for device in self.devices(user_id).await? {
-            if self.revoke_device(user_id, &device.id).await? {
-                revoked += 1;
-            }
-        }
+    /// does one, and withdraws their unredeemed codes so none pairs another.
+    /// Returns how many devices it unpaired.
+    pub async fn revoke_all_devices(&self, user_id: &str) -> Result<u64, PairingError> {
+        let revoked = self.codes.revoke_paired_access(user_id).await?;
+        info!(user_id = %user_id, revoked, "Unpaired every device");
         Ok(revoked)
     }
 }
@@ -240,7 +244,10 @@ pub fn device_pairing_over(
     code: Option<PairingCode>,
     api_keys: Arc<dyn PairedDeviceKeys>,
 ) -> DevicePairing {
-    struct CannedCode(Option<PairingCode>);
+    struct CannedCode {
+        code: Option<PairingCode>,
+        api_keys: Arc<dyn PairedDeviceKeys>,
+    }
 
     #[async_trait]
     impl super::pairing_dao::PairingCodeDao for CannedCode {
@@ -248,13 +255,14 @@ pub fn device_pairing_over(
             Ok(())
         }
 
-        async fn consume_pairing_code(
+        async fn redeem_pairing_code(
             &self,
             code_hash: &str,
             _now: DateTime<Utc>,
+            _key_for: &(dyn for<'code> Fn(&'code PairingCode) -> ApiKey + Send + Sync),
         ) -> Result<Option<PairingCode>, sqlx::Error> {
             Ok(self
-                .0
+                .code
                 .as_ref()
                 .filter(|code| code.code_hash == code_hash)
                 .cloned())
@@ -273,7 +281,7 @@ pub fn device_pairing_over(
             _now: DateTime<Utc>,
         ) -> Result<Vec<PairingCode>, sqlx::Error> {
             Ok(self
-                .0
+                .code
                 .iter()
                 .filter(|code| code.user_id == user_id)
                 .cloned()
@@ -286,13 +294,25 @@ pub fn device_pairing_over(
             code_id: &str,
         ) -> Result<bool, sqlx::Error> {
             Ok(self
-                .0
+                .code
                 .as_ref()
                 .is_some_and(|code| code.user_id == user_id && code.id == code_id))
         }
+
+        async fn revoke_paired_access(&self, user_id: &str) -> Result<u64, sqlx::Error> {
+            self.api_keys
+                .list_paired_keys(user_id, Utc::now())
+                .await
+                .map(|keys| keys.len() as u64)
+                .map_err(|error| sqlx::Error::Protocol(error.to_string()))
+        }
     }
 
-    DevicePairing::new(Arc::new(CannedCode(code)), api_keys)
+    let codes = CannedCode {
+        code,
+        api_keys: api_keys.clone(),
+    };
+    DevicePairing::new(Arc::new(codes), api_keys)
 }
 
 fn key_name(code: &PairingCode, client: &PairingClient) -> String {
