@@ -25,7 +25,11 @@ use super::ingress::{IngressError, Outcome};
     path = "/api/v1/adapters/linear/webhook",
     tag = "adapters",
     request_body(content = String),
-    responses((status = 200, description = "Webhook processed"))
+    responses(
+        (status = 200, description = "Webhook processed"),
+        (status = 400, description = "Linear not configured, or a delivery with no identity"),
+        (status = "5XX", description = "The delivery failed before it was admitted; Linear sends it again")
+    )
 )]
 pub async fn linear_webhook(
     State(linear_provider): State<Option<Arc<LinearAdapter>>>,
@@ -89,8 +93,14 @@ pub async fn linear_webhook(
                     ))
                     .into());
                 }
-                // Everything else keeps the long-standing behaviour: log it,
-                // meter it, and acknowledge.
+                // A failed read: nothing was admitted, so Linear must send the
+                // delivery again.
+                IngressError::Ingress(e) if e.is_retryable() => {
+                    record_webhook("linear", "error", "delivery_failed", &event_type, "", "");
+                    warn!(error = %e, "Linear webhook failed before admission; asking Linear to redeliver");
+                    return Err(e);
+                }
+                // The delivery itself is bad: log it, meter it, acknowledge.
                 IngressError::Ingress(e) => {
                     record_webhook("linear", "error", "delivery_failed", &event_type, "", "");
                     warn!(error = %e, "Linear webhook processing error");

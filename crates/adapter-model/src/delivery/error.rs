@@ -93,48 +93,70 @@ impl From<AdmitError> for AdapterError {
 }
 
 /// Classify an adapter failure into the seam's retry policy.
-///
-/// Deliberately asymmetric: calling a transient failure permanent abandons work
-/// the backend already told the sender it owns, so anything not clearly a
-/// rejected or missing input is retried.
 impl From<AdapterError> for AdapterDeliveryFailure {
     fn from(error: AdapterError) -> Self {
         match error {
             AdapterError::Shared(SharedAdapterError::RateLimited { retry_at, .. }) => {
                 Self::throttled(error, retry_at)
             }
+            error if error.is_retryable() => Self::retryable(error),
+            error => Self::permanent(error),
+        }
+    }
+}
+
+impl AdapterError {
+    /// The failure to report for several pieces of work on one event: `first`,
+    /// unless only `next` is worth a retry. Reporting a permanent one instead
+    /// abandons the work a retry would have done.
+    pub fn retryable_first(first: Option<Self>, next: Self) -> Self {
+        match first {
+            Some(first) if first.is_retryable() || !next.is_retryable() => first,
+            _ => next,
+        }
+    }
+
+    /// Whether redoing the identical work later can succeed.
+    ///
+    /// Deliberately asymmetric: calling a transient failure permanent abandons
+    /// work the backend already told the sender it owns, so anything not
+    /// clearly a rejected or missing input is retried.
+    pub fn is_retryable(&self) -> bool {
+        match self {
             // Transient: resolving a credential failed (the token may be
             // refreshed or the installation repaired between attempts), or a
             // task-flow storage failure the call site already decided is worth
             // redelivering — a preflight refusal is handled there and never
             // reaches here.
-            AdapterError::UpstreamCredential { .. }
-            | AdapterError::TaskHandoff { .. }
+            Self::UpstreamCredential { .. }
+            | Self::TaskHandoff { .. }
             // Not a failure at all: another delivery won the creation claim for
-            // this subject. The retry is the mechanism, not a recovery — it is
-            // how this event reaches the task the winner made.
-            | AdapterError::CreationClaimed { .. }
-            | AdapterError::Store(_) => Self::retryable(error),
+            // this subject, or is delivering this event. The retry is the
+            // mechanism, not a recovery.
+            | Self::CreationClaimed { .. }
+            | Self::DeliveryClaimed { .. }
+            | Self::Store(_) => true,
             // Transient: infrastructure, the upstream sender, our own capacity,
             // a message this process synthesized for a condition it could not
             // classify, or a provider we never reached / could not decode —
             // the latter two sit on the same 502 path as `AdapterApi` and a
             // later attempt can genuinely see a different answer.
-            AdapterError::Shared(
+            Self::Shared(
                 SharedAdapterError::Store(_)
                 | SharedAdapterError::AdapterApi(_)
                 | SharedAdapterError::Unauthorized(_)
+                | SharedAdapterError::RateLimited { .. }
                 | SharedAdapterError::Overloaded
                 | SharedAdapterError::AdapterNotConfigured(_)
                 | SharedAdapterError::Internal(_)
                 | SharedAdapterError::ProviderUnreachable { .. }
                 | SharedAdapterError::ProviderResponseInvalid { .. },
-            ) => Self::retryable(error),
+            ) => true,
             // Permanent: the input, or the thing it names, is wrong — redoing
             // the identical work cannot change that. `ConfigSerialization` is
             // the one arm where futility is provable rather than merely likely:
             // serializing a config we already hold is deterministic.
-            AdapterError::Shared(
+            Self::Shared(
                 SharedAdapterError::ConfigNotFound(_)
                 | SharedAdapterError::NotFound(_)
                 | SharedAdapterError::BadRequest(_)
@@ -143,7 +165,7 @@ impl From<AdapterError> for AdapterDeliveryFailure {
                 | SharedAdapterError::AccessDenied(_)
                 | SharedAdapterError::MultipleTargets { .. }
                 | SharedAdapterError::ConfigSerialization(_),
-            ) => Self::permanent(error),
+            ) => false,
         }
     }
 }
@@ -164,6 +186,19 @@ mod tests {
             "persist the Adapter delivery record",
             sqlx::Error::PoolTimedOut,
         ))
+    }
+
+    /// A permanent failure must not hide one a retry would fix, on either side.
+    #[test]
+    fn the_retryable_failure_of_several_is_reported() {
+        let permanent = || AdapterError::from(SharedAdapterError::AccessDenied("no".into()));
+        let retryable = || AdapterError::from(SharedAdapterError::Overloaded);
+        let first = AdapterError::retryable_first;
+
+        assert!(first(Some(permanent()), retryable()).is_retryable());
+        assert!(first(Some(retryable()), permanent()).is_retryable());
+        assert!(!first(Some(permanent()), permanent()).is_retryable());
+        assert!(first(None, retryable()).is_retryable());
     }
 
     /// Every variant's retry class is pinned, so a later change cannot silently

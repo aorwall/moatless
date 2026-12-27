@@ -198,6 +198,11 @@ pub enum AdapterError {
         subject_key: String,
     },
 
+    /// Another delivery is handing this event to the same Task right now. Not a
+    /// fault: the retry finds it delivered, or delivers it when that one failed.
+    #[error("Another delivery of this event to task {task_id} is under way")]
+    DeliveryClaimed { task_id: String },
+
     /// A read or write through a published store seam failed. The port already
     /// names the operation and carries its own source.
     #[error(transparent)]
@@ -273,7 +278,7 @@ impl IntoResponse for AdapterError {
                 );
                 internal_error()
             }
-            AdapterError::CreationClaimed { .. } => {
+            AdapterError::CreationClaimed { .. } | AdapterError::DeliveryClaimed { .. } => {
                 // 409 rather than 5xx: the request is well-formed and the
                 // system is behaving. A sender that redelivers on conflict
                 // gets exactly the retry this wants.
@@ -464,6 +469,24 @@ mod tests {
 
         let (status, _) = response_snapshot(err.into_response()).await;
         assert_eq!(status, StatusCode::BAD_GATEWAY);
+    }
+
+    #[tokio::test]
+    async fn a_task_handoff_failure_keeps_its_cause_and_redacts() {
+        let err = AdapterError::task_handoff(
+            "open a task from a provider event",
+            sqlx::Error::PoolClosed,
+        );
+
+        let chain = source_chain(&err);
+        assert!(
+            chain.iter().any(|link| link.contains("closed pool")),
+            "sqlx cause must stay reachable: {chain:?}"
+        );
+
+        let (status, body) = response_snapshot(err.into_response()).await;
+        assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR);
+        assert_eq!(body, r#"{"error":"Internal server error"}"#);
     }
 
     /// A message the adapter layer writes itself has nothing to carry.

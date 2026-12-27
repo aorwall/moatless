@@ -16,7 +16,7 @@ use crate::bindings::recipients::{EventProvenance, resolve_recipients};
 use crate::bindings::refusal_notice::{RefusalNotices, RefusedSubject};
 use crate::loops::dao::LoopDao;
 use crate::loops::firing::inbound;
-use crate::loops::firing::receipts_dao::EventReceipts;
+use crate::loops::firing::receipts_dao::{Claim, EventReceipts, Receipt};
 use moatless_adapter_model::binding::{BindScope, binding_context, hears_only_replies};
 use moatless_adapter_model::connections::ConnectionRouting;
 use moatless_adapter_model::delivery::AdapterDeliveryFailure;
@@ -450,9 +450,9 @@ impl RoutingService {
     /// Deliver one event to the bindings on its subject that should receive it.
     ///
     /// The single delivery decision point, via [`resolve_recipients`]. Fails
-    /// loudly when a subject with bindings reaches no task; returns the last
-    /// task reached, or `None` when every binding only commented and this
-    /// answers none.
+    /// when it reaches no task, or when one binding failed, after trying them
+    /// all. Returns the last task reached; `None` when every binding only
+    /// commented and this answers none.
     pub(crate) async fn fan_out(
         &self,
         connection: &AdapterConnection,
@@ -497,6 +497,7 @@ impl RoutingService {
         let active_bindings = bindings.len();
         let mut passed_over: Vec<(String, &'static str)> = Vec::new();
         let mut delivered_task_id = None;
+        let mut failure = None;
         let receipts = self.event_receipts.clone();
         for binding in bindings {
             // Provenance is the only thing asked. Do not also match the sender
@@ -554,20 +555,24 @@ impl RoutingService {
                 continue;
             }
 
-            if let Some(external_event_id) = msg.external_event_id.as_deref() {
-                let is_first_delivery = receipts
-                    .record_once(
-                        binding_provider,
-                        external_event_id,
-                        subject_kind,
-                        subject_key,
-                        &binding.task_id,
-                    )
-                    .await?;
-                if !is_first_delivery {
+            let receipt = msg
+                .external_event_id
+                .as_deref()
+                .map(|external_event_id| Receipt {
+                    provider: binding_provider,
+                    external_event_id,
+                    task_id: &binding.task_id,
+                });
+            let claim = match &receipt {
+                Some(receipt) => receipts.claim(receipt, subject_kind, subject_key).await?,
+                None => Claim::Won,
+            };
+            match claim {
+                Claim::Won => {}
+                Claim::Delivered => {
                     debug!(
                         task_id = %binding.task_id,
-                        external_event_id,
+                        external_event_id = msg.external_event_id.as_deref().unwrap_or_default(),
                         provider = adapter_label,
                         "Skipping duplicate external event receipt"
                     );
@@ -582,11 +587,32 @@ impl RoutingService {
                     passed_over.push((binding.task_id, inbound_reason::DUPLICATE_RECEIPT));
                     continue;
                 }
+                Claim::Held => {
+                    record_inbound(
+                        adapter_label,
+                        "retry",
+                        inbound_reason::DELIVERY_CLAIMED,
+                        &subscription.id,
+                        &connection.id,
+                    );
+                    let held = AdapterError::DeliveryClaimed {
+                        task_id: binding.task_id,
+                    };
+                    failure = Some(AdapterError::retryable_first(failure, held));
+                    continue;
+                }
             }
 
             let this_is_new = new_task_binding_id == Some(binding.id.as_str());
             match self
-                .deliver_to_binding(subscription, &binding, msg, adapter_label, this_is_new)
+                .deliver_to_binding(
+                    subscription,
+                    &binding,
+                    msg,
+                    adapter_label,
+                    this_is_new,
+                    receipt.as_ref(),
+                )
                 .await
             {
                 Ok(()) => {
@@ -603,6 +629,8 @@ impl RoutingService {
                         &connection.id,
                     );
                 }
+                // The other Bindings still get the event: a retry skips those
+                // it reached.
                 Err(e) => {
                     record_inbound(
                         adapter_label,
@@ -611,12 +639,21 @@ impl RoutingService {
                         &subscription.id,
                         &connection.id,
                     );
-                    return Err(e);
+                    if let Some(receipt) = &receipt
+                        && let Err(error) = receipts.release(receipt).await
+                    {
+                        warn!(task_id = %binding.task_id, %error, "Failed to release an event receipt; its lease will");
+                    }
+                    failure = Some(AdapterError::retryable_first(failure, e));
+                    continue;
                 }
             }
             delivered_task_id = Some(binding.task_id);
         }
 
+        if let Some(failure) = failure {
+            return Err(failure);
+        }
         if delivered_task_id.is_some() {
             return Ok(delivered_task_id);
         }
@@ -832,6 +869,19 @@ impl RoutingService {
             .await?)
     }
 
+    /// The Task a claim on the subject produced; `None` while none has.
+    pub async fn claimed_task(
+        &self,
+        loop_id: &str,
+        subject_kind: &str,
+        subject_key: &str,
+    ) -> Result<Option<String>, AdapterError> {
+        Ok(self
+            .event_receipts
+            .claimed_task(loop_id, subject_kind, subject_key)
+            .await?)
+    }
+
     /// Hand back a held claim no Task came of, or every later event for the
     /// subject loses a claim held by nothing and retries until its budget runs
     /// out.
@@ -943,7 +993,7 @@ impl RoutingService {
     /// The seam every Adapter's inbound events pass through. A brand-new Task
     /// is never buffered: it has no first turn, so holding its only event would
     /// idle a fresh sandbox for the window. An event with no window of its own
-    /// joins one already open on the Binding.
+    /// joins one already open on the Binding. `receipt` is marked delivered.
     async fn deliver_to_binding(
         &self,
         subscription: &SubscriptionMatch,
@@ -951,6 +1001,7 @@ impl RoutingService {
         msg: &InboundMessage,
         adapter_label: &str,
         is_new_task: bool,
+        receipt: Option<&Receipt<'_>>,
     ) -> Result<(), AdapterError> {
         let window = buffer_window(
             subscription,
@@ -962,27 +1013,41 @@ impl RoutingService {
             if !is_new_task
                 && self
                     .message_buffer
-                    .join_open_window(&binding.id, &subscription.id, adapter_label, msg)
+                    .join_open_window(&binding.id, &subscription.id, adapter_label, msg, receipt)
                     .await?
             {
                 return Ok(());
             }
-            return self
-                .deliver_now(
-                    subscription,
-                    binding,
-                    std::slice::from_ref(msg),
-                    adapter_label,
-                    is_new_task,
-                    Vec::new(),
-                )
-                .await;
+            self.deliver_now(
+                subscription,
+                binding,
+                std::slice::from_ref(msg),
+                adapter_label,
+                is_new_task,
+                Vec::new(),
+            )
+            .await?;
+            // Logged rather than returned: the Task has the turn, and a retry
+            // could buffer the event as a second one.
+            if let Some(receipt) = receipt
+                && let Err(error) = self.event_receipts.delivered(receipt).await
+            {
+                warn!(task_id = %binding.task_id, %error, "Failed to record an event receipt as delivered");
+            }
+            return Ok(());
         }
 
         // A delivery-only id resolves to no Loop; `flush_route` derives its
         // Subscription from the Binding's connection again.
         self.message_buffer
-            .push(&binding.id, &subscription.id, adapter_label, msg, window)
+            .push(
+                &binding.id,
+                &subscription.id,
+                adapter_label,
+                msg,
+                window,
+                receipt,
+            )
             .await?;
         debug!(
             task_id = %binding.task_id,
@@ -1210,9 +1275,15 @@ impl RoutingService {
             .await
             .map_err(|e| AdapterError::task_handoff("deliver a provider turn to a task", e))?;
 
-        self.task_bindings
+        // Logged rather than returned: a retry would send the turn again, with
+        // whatever joined the batch since.
+        if let Err(error) = self
+            .task_bindings
             .record_inbound_event(binding, last.external_event_id.as_deref())
-            .await?;
+            .await
+        {
+            warn!(task_id = %binding.task_id, %error, "Failed to advance a binding's event cursor");
+        }
 
         if !is_new_task
             && let Some(e) = wake_for_message(self.sandbox_waker.as_ref(), &binding.task_id).await
@@ -1510,44 +1581,6 @@ mod tests {
         let rendered = source.to_string();
         assert!(rendered.contains("Loop"), "{rendered}");
         assert!(rendered.contains("tt_gone"), "{rendered}");
-    }
-}
-
-#[cfg(test)]
-mod error_source_tests {
-    use std::error::Error as _;
-
-    use axum::http::StatusCode;
-    use axum::response::IntoResponse as _;
-
-    use moatless_adapter_model::error::AdapterError;
-    use moatless_adapter_model::test_support::{response_snapshot, source_chain};
-
-    /// These assert *reachability* of the causal error, not the depth of the
-    /// chain. `TaskHandoff` boxes its source, so what has to keep working is
-    /// reaching the cause through `Error::source` while the HTTP body stays
-    /// redacted.
-    #[tokio::test]
-    async fn a_task_handoff_failure_keeps_its_cause_and_redacts() {
-        let err = AdapterError::task_handoff(
-            "open a task from a provider event",
-            sqlx::Error::PoolClosed,
-        );
-
-        assert!(
-            err.source()
-                .and_then(|s| s.downcast_ref::<sqlx::Error>())
-                .is_some()
-        );
-        let chain = source_chain(&err);
-        assert!(
-            chain.iter().any(|link| link.contains("closed pool")),
-            "sqlx cause must stay reachable: {chain:?}"
-        );
-
-        let (status, body) = response_snapshot(err.into_response()).await;
-        assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR);
-        assert_eq!(body, r#"{"error":"Internal server error"}"#);
     }
 }
 

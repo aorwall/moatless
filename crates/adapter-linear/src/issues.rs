@@ -18,9 +18,9 @@ use moatless_adapter_model::error::{AdapterError, SharedAdapterError};
 use moatless_loops::bindings::operations::Bindings;
 use moatless_loops::bindings::runtime::RoutingService;
 use moatless_ports::sandbox::SandboxWaker;
-use moatless_ports::task::TaskFinisher;
 use moatless_ports::task::TaskOpener;
 use moatless_ports::task::TaskReader;
+use moatless_ports::task::{CloseReason, TaskFinisher};
 use moatless_ports::task::{EventSubject, InboundTurn, MessageAcceptor, TurnOrigin};
 use moatless_types::adapter::{AdapterConnection, TaskBinding};
 use moatless_types::loops::{RoutingMode, SubscriptionMatch};
@@ -107,8 +107,7 @@ pub(super) async fn handle_issue_update(
         .clone()
         .unwrap_or_else(|| update.delivered_at.to_string());
 
-    // Forward a state-change notification to every bound task (best-effort).
-    notify_bindings_of_state_change(
+    let notified = notify_bindings_of_state_change(
         ports,
         connection,
         rules,
@@ -135,14 +134,19 @@ pub(super) async fn handle_issue_update(
 
     // Independent of the notify/close paths above, which only touch
     // already-bound tasks.
-    create_tasks_for_status_entry(ports, api, connection, rules, issue, &transition_id).await
+    let created =
+        create_tasks_for_status_entry(ports, api, connection, rules, issue, &transition_id).await;
+    match (notified, created) {
+        (Err(notify), Err(create)) => Err(AdapterError::retryable_first(Some(notify), create)),
+        (notified, created) => notified.and(created),
+    }
 }
 
 /// Act on labels added to an issue, or an issue created with labels: fire every
 /// rule whose `trigger_labels` names one of them.
 ///
 /// Fails, so the record retries, only when the label names can't be read or
-/// [`must_retry`]; other per-rule failures are logged.
+/// [`must_fail`]; other per-rule failures are logged.
 pub(super) async fn handle_issue_labeled(
     ports: &IssuePorts<'_>,
     api: &LinearAgentApi,
@@ -174,6 +178,7 @@ pub(super) async fn handle_issue_labeled(
         .collect();
 
     let state_name = issue.state_name();
+    let mut failure = None;
     for (rule, cfg) in candidates {
         let Some(label) = cfg.trigger_label_in(&added) else {
             continue;
@@ -220,7 +225,9 @@ pub(super) async fn handle_issue_labeled(
         .await
         {
             Ok(()) => {}
-            Err(e) if must_retry(rule, &e) => return Err(e),
+            Err(e) if must_fail(rule, &e) => {
+                failure = Some(AdapterError::retryable_first(failure, e));
+            }
             Err(e) => warn!(
                 issue = %issue.identifier,
                 subscription_id = %rule.id,
@@ -229,7 +236,7 @@ pub(super) async fn handle_issue_labeled(
             ),
         }
     }
-    Ok(())
+    failure.map_or(Ok(()), Err)
 }
 
 /// The issue's project and labels, as the rule filters read them.
@@ -339,11 +346,12 @@ async fn fire_rule(
     Ok(())
 }
 
-/// Whether a failed [`fire_rule`] must fail the record so it retries, rather
-/// than be logged. An ongoing Loop's event reaches no Task otherwise: the retry
-/// finds the Task through `open_ongoing_task_id` and repeats the same event id.
-fn must_retry(rule: &SubscriptionMatch, e: &AdapterError) -> bool {
-    rule.routing_mode == RoutingMode::Ongoing || matches!(e, AdapterError::CreationClaimed { .. })
+/// Whether a failed [`fire_rule`] must fail the record rather than be logged:
+/// one a retry can fix, and any on an ongoing Loop, whose event reaches no Task
+/// otherwise. The retry finds the Task the failed attempt opened and repeats the
+/// same event id.
+fn must_fail(rule: &SubscriptionMatch, e: &AdapterError) -> bool {
+    rule.routing_mode == RoutingMode::Ongoing || e.is_retryable()
 }
 
 /// The message a Loop's ongoing Task gets for one issue event.
@@ -459,7 +467,7 @@ async fn deliver_to_ongoing_task(
 /// include the new state, applying project/label/exclude filters.
 ///
 /// Fetches the issue once a rule filters on labels or a project the webhook
-/// omits, else uses the payload. Best-effort per rule, except [`must_retry`].
+/// omits, else uses the payload. Best-effort per rule, except [`must_fail`].
 async fn create_tasks_for_status_entry(
     ports: &IssuePorts<'_>,
     api: &LinearAgentApi,
@@ -505,6 +513,7 @@ async fn create_tasks_for_status_entry(
 
     let reason = format!("entered \"{state_name}\"");
     let event_id = super::external_id::issue_state(&issue.id, transition_id);
+    let mut failure = None;
     for (rule, cfg) in candidates {
         if let Some(refusal) = facts.refusal(&cfg) {
             debug!(
@@ -521,7 +530,9 @@ async fn create_tasks_for_status_entry(
         .await
         {
             Ok(()) => {}
-            Err(e) if must_retry(rule, &e) => return Err(e),
+            Err(e) if must_fail(rule, &e) => {
+                failure = Some(AdapterError::retryable_first(failure, e));
+            }
             Err(e) => warn!(
                 issue = %issue.identifier,
                 subscription_id = %rule.id,
@@ -530,7 +541,7 @@ async fn create_tasks_for_status_entry(
             ),
         }
     }
-    Ok(())
+    failure.map_or(Ok(()), Err)
 }
 
 /// Whether `binding` is a live Task `rule` already started on this connection.
@@ -538,6 +549,12 @@ fn is_open_for_rule(binding: &TaskBinding, connection_id: &str, rule_id: &str) -
     binding.is_active()
         && binding.connection_id == connection_id
         && binding.loop_id.as_deref() == Some(rule_id)
+}
+
+/// Whether the event `event_id` opened `binding`'s Task, which
+/// [`provision_issue_task`] records on the Binding.
+fn opened_by(binding: &TaskBinding, event_id: &str) -> bool {
+    binding.last_external_event_id.as_deref() == Some(event_id)
 }
 
 /// Create a task for `issue` under `rule`, bind it unless `cfg.bind_issue` is
@@ -567,16 +584,33 @@ async fn provision_issue_task(
             )
             .await?;
         if !claimed {
+            let Some(task_id) = ports
+                .routing
+                .claimed_task(&rule.id, UNBOUND_SUBJECT_KIND, firing)
+                .await?
+            else {
+                return Err(AdapterError::CreationClaimed {
+                    subject_kind: UNBOUND_SUBJECT_KIND.to_string(),
+                    subject_key: firing.to_string(),
+                });
+            };
+            forward_issue_prompt(ports, rule, issue, &task_id, &issue.id).await?;
             return Ok(Provisioned::Existing);
         }
     } else {
-        let has_active = ports
+        let active = ports
             .task_bindings
             .by_destination_field(ADAPTER, super::SUBJECT_KIND_ISSUE, "issue_id", &issue.id)
             .await?
             .into_iter()
-            .any(|b| is_open_for_rule(&b, &connection.id, &rule.id));
-        if has_active {
+            .find(|b| is_open_for_rule(b, &connection.id, &rule.id));
+        if let Some(binding) = active {
+            // This firing opened it, so the attempt that did may have failed to
+            // forward the prompt.
+            if opened_by(&binding, event_id) {
+                let (task_id, subject_key) = (&binding.task_id, &binding.subject_key);
+                forward_issue_prompt(ports, rule, issue, task_id, subject_key).await?;
+            }
             return Ok(Provisioned::Existing);
         }
     }
@@ -633,7 +667,7 @@ async fn provision_issue_task(
         issue.id.clone()
     } else {
         let destination_config = super::subject::issue_destination_config(issue, &team_id);
-        ports
+        let bound = ports
             .task_bindings
             .bind(
                 connection,
@@ -644,11 +678,18 @@ async fn provision_issue_task(
                 &issue.id,
                 destination_config,
                 ADAPTER_EVENT_BINDING_ORIGIN,
-                None,
+                Some(event_id.to_string()),
                 &BindScope::default(),
             )
-            .await?
-            .subject_key
+            .await;
+        match bound {
+            Ok(binding) => binding.subject_key,
+            Err(e) => {
+                // The retry finds no Binding and opens another Task.
+                close_unbound_task(ports.task_closer, issue, &task_id).await;
+                return Err(e);
+            }
+        }
     };
 
     let task_url = super::text::task_url(ports.config, &task_id);
@@ -669,35 +710,7 @@ async fn provision_issue_task(
         );
     }
 
-    let external_event_id = super::external_id::issue_created(&issue.id);
-    if let Err(e) = ports
-        .message_send
-        .accept(InboundTurn {
-            task_id: task_id.clone(),
-            text: inbound_text,
-            file_ids: Vec::new(),
-            resume: false,
-            origin: TurnOrigin {
-                event_id: Some(external_event_id),
-                adapter: Some(ADAPTER_LABEL.to_string()),
-                subject_key: Some(subject_key),
-                source_name: Some(rule.source_matcher.clone()),
-                author: None,
-                sender_id: None,
-            },
-            sent_by: None,
-            skills: Vec::new(),
-            output_schema: rule.output_schema.clone(),
-        })
-        .await
-    {
-        warn!(
-            task_id = %task_id,
-            issue = %issue.identifier,
-            error = %e,
-            "Failed to forward Linear issue prompt to task"
-        );
-    }
+    let forwarded = forward_issue_prompt(ports, rule, issue, &task_id, &subject_key).await;
 
     // Move the issue to the configured "started" state so the board reflects
     // pickup. Best-effort and safe against self-retrigger: the resulting
@@ -710,7 +723,54 @@ async fn provision_issue_task(
         transition_issue_state(api, &team_id, &issue.id, &issue.identifier, start_state).await;
     }
 
-    Ok(Provisioned::Created(task_id))
+    forwarded.map(|()| Provisioned::Created(task_id))
+}
+
+/// Close the Task opened for `issue` that no Binding could be written for, and
+/// that no event can reach.
+async fn close_unbound_task(task_closer: &dyn TaskFinisher, issue: &IssuePayload, task_id: &str) {
+    let reason = CloseReason {
+        actor: ADAPTER_LABEL.to_string(),
+        payload: serde_json::json!({
+            "reason": "linear_bind_failed",
+            "issue_identifier": issue.identifier,
+        }),
+    };
+    if let Err(e) = task_closer.close(task_id, reason).await {
+        warn!(task_id, error = %e, "Failed to close a Task that was never bound to its Linear issue");
+    }
+}
+
+/// Forward the "read the ticket" prompt to the Task `rule` opened for `issue`.
+/// A Task that has it ignores a repeat.
+async fn forward_issue_prompt(
+    ports: &IssuePorts<'_>,
+    rule: &SubscriptionMatch,
+    issue: &IssuePayload,
+    task_id: &str,
+    subject_key: &str,
+) -> Result<(), AdapterError> {
+    ports
+        .message_send
+        .accept(InboundTurn {
+            task_id: task_id.to_string(),
+            text: super::text::build_issue_inbound_text(issue),
+            file_ids: Vec::new(),
+            resume: false,
+            origin: TurnOrigin {
+                event_id: Some(super::external_id::issue_created(&issue.id)),
+                adapter: Some(ADAPTER_LABEL.to_string()),
+                subject_key: Some(subject_key.to_string()),
+                source_name: Some(rule.source_matcher.clone()),
+                author: None,
+                sender_id: None,
+            },
+            sent_by: None,
+            skills: Vec::new(),
+            output_schema: rule.output_schema.clone(),
+        })
+        .await
+        .map_err(|e| AdapterError::task_handoff("forward a Linear issue's prompt", e))
 }
 
 /// The issue plus the `updatedAt` of the mutation that fired, so a state entry
@@ -835,7 +895,7 @@ async fn persist_issue_status(
 ///
 /// A Task bound under a rule whose trigger states include the new state hears
 /// the issue *re-entered* it, as [`provision_issue_task`] starts no second
-/// Task. Failures are logged so the close path still runs.
+/// Task. Every bound Task is tried before a failure is returned.
 async fn notify_bindings_of_state_change(
     ports: &IssuePorts<'_>,
     connection: &AdapterConnection,
@@ -843,10 +903,11 @@ async fn notify_bindings_of_state_change(
     issue: &IssuePayload,
     transition_id: &str,
     actor: Option<&LinearActor>,
-) {
+) -> Result<(), AdapterError> {
     let new_state = issue.state_name();
     let external_event_id = super::external_id::issue_state(&issue.id, transition_id);
     let mut notified = HashSet::new();
+    let mut failure = None;
     // The Task that moved the issue is passed over, as `fan_out` passes over a
     // maker. A failed lookup delivers: hearing its own move costs a turn, and
     // missing someone else's move costs the work.
@@ -889,6 +950,7 @@ async fn notify_bindings_of_state_change(
                     error = %e,
                     "Failed to look up bindings for Linear state-change notification"
                 );
+                failure = Some(AdapterError::retryable_first(failure, e));
                 continue;
             }
         };
@@ -896,10 +958,12 @@ async fn notify_bindings_of_state_change(
         // A Binding that hears only replies to its Task's comments
         // (`comments::hears_comment`) is not told of a state change.
         // A closed Task's Binding is inactive, and the closed Task would answer
-        // the message with a conflict.
+        // the message with a conflict. A Task an earlier attempt opened for
+        // this very change started on it.
         for binding in bindings
             .into_iter()
             .filter(|b| b.is_active() && !super::subject::hears_only_replies_on_issue(b))
+            .filter(|b| !opened_by(b, &external_event_id))
         {
             if !notified.insert(binding.task_id.clone()) {
                 continue;
@@ -938,6 +1002,8 @@ async fn notify_bindings_of_state_change(
                     error = %e,
                     "Failed to forward Linear state change to task"
                 );
+                let e = AdapterError::task_handoff("forward a Linear state change", e);
+                failure = Some(AdapterError::retryable_first(failure, e));
                 continue;
             }
 
@@ -951,6 +1017,7 @@ async fn notify_bindings_of_state_change(
             }
         }
     }
+    failure.map_or(Ok(()), Err)
 }
 
 /// The state-change message: "moved to", or "re-entered" for a Task that state

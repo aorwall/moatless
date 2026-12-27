@@ -69,7 +69,7 @@ impl Outcome {
 /// The three variants get three different transport treatments; getting the
 /// class wrong loses a delivery. Each Adapter keeps its own match on the
 /// shared type — e.g. Slack answers [`Self::Ingress`] with its own status,
-/// GitHub PR meters it and returns `200`.
+/// GitHub PR answers `200` when `AdapterError::is_retryable` says no.
 #[derive(Debug, thiserror::Error)]
 pub enum IngressError {
     /// Durable admission did not commit, so the backend owns nothing and a

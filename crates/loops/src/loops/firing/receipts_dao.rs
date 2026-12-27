@@ -1,6 +1,50 @@
 //! Durable adapter-event deduplication.
 
+use std::time::Duration;
+
 use moatless_core::db::DbPool;
+
+/// How long an attempt may hold a claim. Must outlast
+/// `AdapterDeliveryPolicy::execution_timeout`, or a slow attempt's event is
+/// delivered a second time beside it.
+pub(crate) const CLAIM_LEASE: Duration = Duration::from_mins(3);
+
+/// One event's delivery to one Task.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Receipt<'a> {
+    pub(crate) provider: &'a str,
+    pub(crate) external_event_id: &'a str,
+    pub(crate) task_id: &'a str,
+}
+
+/// What [`EventReceipts::claim`] found.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Claim {
+    /// This attempt delivers the event.
+    Won,
+    /// An earlier attempt delivered it.
+    Delivered,
+    /// Another attempt is delivering it now, and may still fail.
+    Held,
+}
+
+/// Record that `receipt`'s event reached its Task, on `executor` so a caller
+/// can commit it with the write that delivered it.
+pub(crate) async fn mark_delivered(
+    executor: impl sqlx::PgExecutor<'_>,
+    receipt: &Receipt<'_>,
+) -> Result<(), sqlx::Error> {
+    sqlx::query(
+        r#"UPDATE adapter_event_receipts SET delivered_at = now()
+           WHERE adapter_kind = $1 AND external_event_id = $2 AND task_id = $3"#,
+    )
+    .bind(receipt.provider)
+    .bind(receipt.external_event_id)
+    .bind(receipt.task_id)
+    .execute(executor)
+    .await?;
+    Ok(())
+}
 
 pub(crate) struct EventReceipts(DbPool);
 
@@ -9,38 +53,76 @@ impl EventReceipts {
         Self(pool)
     }
 
-    /// Insert an event receipt.
+    /// Claim `receipt`'s delivery for one attempt, or answer why not.
     ///
-    /// Returns `true` the first time the event is seen for the task, `false`
-    /// when a unique-key conflict proves it was already delivered.
-    pub(crate) async fn record_once(
+    /// End a won claim with [`mark_delivered`] or [`Self::release`]; one left
+    /// by an attempt that died is claimed again after [`CLAIM_LEASE`].
+    pub(crate) async fn claim(
         &self,
-        provider: &str,
-        external_event_id: &str,
+        receipt: &Receipt<'_>,
         subject_kind: &str,
         subject_key: &str,
-        task_id: &str,
-    ) -> Result<bool, sqlx::Error> {
-        let result = sqlx::query(
-            r#"INSERT INTO adapter_event_receipts
-               (adapter_kind, external_event_id, subject_kind, subject_key, task_id)
-               VALUES ($1, $2, $3, $4, $5)
-               ON CONFLICT (adapter_kind, external_event_id, task_id) DO NOTHING"#,
+    ) -> Result<Claim, sqlx::Error> {
+        let claimed = sqlx::query(
+            r#"INSERT INTO adapter_event_receipts AS r
+               (adapter_kind, external_event_id, subject_kind, subject_key, task_id, delivered_at)
+               VALUES ($1, $2, $3, $4, $5, NULL)
+               ON CONFLICT (adapter_kind, external_event_id, task_id)
+               DO UPDATE SET claimed_at = now()
+               WHERE r.delivered_at IS NULL
+                 AND r.claimed_at < now() - make_interval(secs => $6)"#,
         )
-        .bind(provider)
-        .bind(external_event_id)
+        .bind(receipt.provider)
+        .bind(receipt.external_event_id)
         .bind(subject_kind)
         .bind(subject_key)
-        .bind(task_id)
+        .bind(receipt.task_id)
+        .bind(CLAIM_LEASE.as_secs_f64())
         .execute(&self.0)
         .await?;
+        if claimed.rows_affected() == 1 {
+            return Ok(Claim::Won);
+        }
+        let delivered: Option<bool> = sqlx::query_scalar(
+            r#"SELECT delivered_at IS NOT NULL FROM adapter_event_receipts
+               WHERE adapter_kind = $1 AND external_event_id = $2 AND task_id = $3"#,
+        )
+        .bind(receipt.provider)
+        .bind(receipt.external_event_id)
+        .bind(receipt.task_id)
+        .fetch_optional(&self.0)
+        .await?;
+        // No row: its holder released it between the two statements.
+        Ok(if delivered == Some(true) {
+            Claim::Delivered
+        } else {
+            Claim::Held
+        })
+    }
 
-        Ok(result.rows_affected() == 1)
+    /// Hand back a claim whose delivery failed, so the event's retry wins it.
+    pub(crate) async fn release(&self, receipt: &Receipt<'_>) -> Result<(), sqlx::Error> {
+        sqlx::query(
+            r#"DELETE FROM adapter_event_receipts
+               WHERE adapter_kind = $1 AND external_event_id = $2 AND task_id = $3
+                 AND delivered_at IS NULL"#,
+        )
+        .bind(receipt.provider)
+        .bind(receipt.external_event_id)
+        .bind(receipt.task_id)
+        .execute(&self.0)
+        .await?;
+        Ok(())
+    }
+
+    /// [`mark_delivered`] on its own connection.
+    pub(crate) async fn delivered(&self, receipt: &Receipt<'_>) -> Result<(), sqlx::Error> {
+        mark_delivered(&self.0, receipt).await
     }
 
     /// Claim the right to create the task for a subject.
     ///
-    /// Unlike [`Self::record_once`], which keys on an existing `task_id`, the
+    /// Unlike [`Self::claim`], which keys on an existing `task_id`, the
     /// insert here *is* the decision — no read precedes it, so racing replicas
     /// cannot both come away believing they should create; the winner gets
     /// `true`.
@@ -175,6 +257,70 @@ mod tests {
 
     fn dao(pool: PgPool) -> EventReceipts {
         EventReceipts::new(pool)
+    }
+
+    const RECEIPT: Receipt<'static> = Receipt {
+        provider: "slack",
+        external_event_id: "slack:ts:1",
+        task_id: "task-1",
+    };
+
+    async fn claim(dao: &EventReceipts) -> Claim {
+        dao.claim(&RECEIPT, KIND, SUBJECT).await.unwrap()
+    }
+
+    #[test]
+    fn a_claim_outlasts_the_attempt_holding_it() {
+        let policy = crate::adapters::delivery::AdapterDeliveryPolicy::default();
+        assert!(policy.execution_timeout < CLAIM_LEASE);
+    }
+
+    #[sqlx::test]
+    async fn a_receipt_is_claimed_once_until_it_is_released(pool: PgPool) {
+        let dao = dao(pool);
+
+        assert_eq!(claim(&dao).await, Claim::Won);
+        assert_eq!(claim(&dao).await, Claim::Held);
+        dao.release(&RECEIPT).await.unwrap();
+        assert_eq!(claim(&dao).await, Claim::Won);
+        dao.delivered(&RECEIPT).await.unwrap();
+        dao.release(&RECEIPT).await.unwrap();
+        assert_eq!(claim(&dao).await, Claim::Delivered);
+    }
+
+    #[sqlx::test]
+    async fn a_claim_past_its_lease_is_won_again_unless_delivered(pool: PgPool) {
+        let dao = dao(pool.clone());
+        let age = async || {
+            sqlx::query("UPDATE adapter_event_receipts SET claimed_at = now() - interval '1 hour'")
+                .execute(&pool)
+                .await
+                .unwrap();
+        };
+
+        claim(&dao).await;
+        age().await;
+        assert_eq!(claim(&dao).await, Claim::Won);
+        dao.delivered(&RECEIPT).await.unwrap();
+        age().await;
+        assert_eq!(claim(&dao).await, Claim::Delivered);
+    }
+
+    /// The row the previous release writes, naming neither new column.
+    #[sqlx::test]
+    async fn a_receipt_the_previous_release_wrote_is_delivered(pool: PgPool) {
+        sqlx::query(
+            "INSERT INTO adapter_event_receipts \
+             (adapter_kind, external_event_id, subject_kind, subject_key, task_id) \
+             VALUES ('slack', 'slack:ts:1', $1, $2, 'task-1')",
+        )
+        .bind(KIND)
+        .bind(SUBJECT)
+        .execute(&pool)
+        .await
+        .unwrap();
+
+        assert_eq!(claim(&dao(pool)).await, Claim::Delivered);
     }
 
     /// Verification: the incident this table exists for.

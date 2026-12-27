@@ -14,6 +14,7 @@ use moatless_types::adapter::InboundMessage;
 
 use super::combine::MAX_PARTS_PER_MESSAGE;
 use super::policy::QUIET_PERIOD;
+use crate::loops::firing::receipts_dao::{Receipt, mark_delivered};
 
 /// Attempts a buffered event gets before it is abandoned. Spent per flush of the
 /// whole binding, so a poison event cannot hold a subject's later events back
@@ -78,6 +79,7 @@ impl MessageBufferStore {
     /// Moves every unclaimed row to one deadline: [`QUIET_PERIOD`] from now,
     /// capped at `window` after the window opened so a steady stream cannot
     /// starve the flush. Never moves earlier, so a [`RETRY_BACKOFF`] holds.
+    /// `receipt` commits with the row, so a retry cannot hold the event twice.
     pub(crate) async fn push(
         &self,
         binding_id: &str,
@@ -85,8 +87,10 @@ impl MessageBufferStore {
         adapter_label: &str,
         message: &InboundMessage,
         window: Duration,
+        receipt: Option<&Receipt<'_>>,
     ) -> Result<(), sqlx::Error> {
         let quiet = QUIET_PERIOD.min(window);
+        let mut tx = self.pool.begin().await?;
         sqlx::query(
             r#"WITH open_window AS (
                    SELECT MIN(flush_at) AS flush_at, MIN(created_at) AS opened_at
@@ -120,21 +124,27 @@ impl MessageBufferStore {
         .bind(sqlx::types::Json(message))
         .bind(quiet.as_secs_f64())
         .bind(window.as_secs_f64())
-        .execute(&self.pool)
+        .execute(&mut *tx)
         .await?;
-        Ok(())
+        if let Some(receipt) = receipt {
+            mark_delivered(&mut *tx, receipt).await?;
+        }
+        tx.commit().await
     }
 
     /// Hold `message` in the window already open on `binding_id`, keeping its
     /// deadline; `false`, writing nothing, when none is open. An event that is
     /// not held on its own still lands after, and with, the burst ahead of it.
+    /// `receipt` is [`Self::push`]'s.
     pub(crate) async fn join_open_window(
         &self,
         binding_id: &str,
         loop_id: &str,
         adapter_label: &str,
         message: &InboundMessage,
+        receipt: Option<&Receipt<'_>>,
     ) -> Result<bool, sqlx::Error> {
+        let mut tx = self.pool.begin().await?;
         let joined = sqlx::query(
             r#"INSERT INTO inbound_message_buffer
                    (id, binding_id, loop_id, adapter_label, message, flush_at)
@@ -148,9 +158,14 @@ impl MessageBufferStore {
         .bind(loop_id)
         .bind(adapter_label)
         .bind(sqlx::types::Json(message))
-        .execute(&self.pool)
+        .execute(&mut *tx)
         .await?;
-        Ok(joined.rows_affected() > 0)
+        let joined = joined.rows_affected() > 0;
+        if joined && let Some(receipt) = receipt {
+            mark_delivered(&mut *tx, receipt).await?;
+        }
+        tx.commit().await?;
+        Ok(joined)
     }
 
     /// Claim the buffered events of up to `bindings` due bindings, counting the
@@ -367,9 +382,54 @@ mod tests {
 
     async fn push(store: &MessageBufferStore, binding: &str, text: &str, window: Duration) {
         store
-            .push(binding, LOOP_ID, "pull_request", &message(text), window)
+            .push(
+                binding,
+                LOOP_ID,
+                "pull_request",
+                &message(text),
+                window,
+                None,
+            )
             .await
             .expect("push admits the event");
+    }
+
+    /// A buffered event is delivered as far as its sender's retry goes: the
+    /// buffer owns it from the commit on, and a write that failed owns nothing.
+    #[sqlx::test]
+    async fn a_receipt_is_delivered_with_the_row_and_only_with_it(pool: PgPool) {
+        use crate::loops::firing::receipts_dao::{Claim, EventReceipts};
+
+        let store = store(pool.clone()).await;
+        let receipts = EventReceipts::new(pool);
+        let receipt = Receipt {
+            provider: "pull_request",
+            external_event_id: "gh:held",
+            task_id: "task-1",
+        };
+        let claim = async || receipts.claim(&receipt, "pull_request", BINDING).await;
+        let window = Duration::from_mins(1);
+        let push = async |binding| {
+            let held = message("held");
+            store
+                .push(
+                    binding,
+                    LOOP_ID,
+                    "pull_request",
+                    &held,
+                    window,
+                    Some(&receipt),
+                )
+                .await
+        };
+
+        assert_eq!(claim().await.unwrap(), Claim::Won);
+        push("tb_gone")
+            .await
+            .expect_err("no such Binding to hold it for");
+        assert_eq!(claim().await.unwrap(), Claim::Held);
+        push(BINDING).await.unwrap();
+        assert_eq!(claim().await.unwrap(), Claim::Delivered);
     }
 
     fn texts(batch: &BufferedBatch) -> Vec<&str> {

@@ -238,6 +238,7 @@ pub(super) async fn handle_session_prompted(
         warn!(session_id, error = %e, "Failed to emit Linear prompted heartbeat");
     }
 
+    let mut failure = None;
     for binding in bindings {
         let rule = super::subject::rule_for_binding(loops, &binding).await?;
         // Re-open the Linear turn gate for this follow-up prompt so the
@@ -272,6 +273,7 @@ pub(super) async fn handle_session_prompted(
                 error = %e,
                 "Failed to forward Linear prompted message"
             );
+            failure.get_or_insert(e);
             continue;
         }
 
@@ -284,7 +286,11 @@ pub(super) async fn handle_session_prompted(
         }
     }
 
-    Ok(())
+    // The retry repeats the event id, which a Task that has it ignores.
+    match failure {
+        Some(e) => Err(AdapterError::task_handoff("forward a Linear prompt", e)),
+        None => Ok(()),
+    }
 }
 
 /// The Moatless user who started a session: the one linked to its Linear id,
@@ -359,7 +365,8 @@ async fn provision_session_task(
                 task_id = %existing[0].task_id,
                 "Linear AgentSession already provisioned — skipping duplicate task creation"
             );
-            return Ok(());
+            // The attempt that bound it may have failed to forward this.
+            return forward_created_prompt(message_send, rule, session, &existing[0]).await;
         }
         Ok(_) => {}
         Err(e) => {
@@ -388,7 +395,12 @@ async fn provision_session_task(
             session_id = %session.id,
             "Linear AgentSession task already being created — skipping duplicate task creation"
         );
-        return Ok(());
+        // Retried until the holder's Binding is there, so a holder that failed
+        // after opening its Task leaves a failed record rather than silence.
+        return Err(AdapterError::CreationClaimed {
+            subject_kind: SESSION_TASK_SUBJECT_KIND.to_string(),
+            subject_key: session.id.clone(),
+        });
     }
 
     // Find an earlier task already bound to this Linear issue, if any. The
@@ -535,38 +547,7 @@ async fn provision_session_task(
         );
     }
 
-    // Forward the inbound prompt: issue link + instructions to read the
-    // ticket and its comments via the `moat` CLI.
-    let inbound_text = super::text::build_inbound_text(session);
-    let external_event_id = super::external_id::session_created(&session.id);
-    let creator_handle = super::webhook_payloads::actor_handle(session.creator.as_ref());
-    if let Err(e) = message_send
-        .accept(InboundTurn {
-            task_id: task_id.clone(),
-            text: inbound_text.clone(),
-            file_ids: Vec::new(),
-            resume: false,
-            origin: TurnOrigin {
-                event_id: Some(external_event_id.clone()),
-                adapter: Some(ADAPTER_LABEL.to_string()),
-                subject_key: Some(binding.subject_key.clone()),
-                source_name: Some(rule.source_matcher.clone()),
-                author: creator_handle.clone(),
-                sender_id: super::webhook_payloads::actor_id(session.creator.as_ref()),
-            },
-            sent_by: session.creator.as_ref().map(|c| c.id.clone()),
-            skills: Vec::new(),
-            output_schema: rule.output_schema.clone(),
-        })
-        .await
-    {
-        warn!(
-            task_id = %task_id,
-            session_id = %session.id,
-            error = %e,
-            "Failed to forward Linear prompt to task"
-        );
-    }
+    let forwarded = forward_created_prompt(message_send, rule, session, &binding).await;
 
     // Move the issue into the rule's "started" state on mention/assignment
     // pickup, so the board reflects it — same team-scoped transition as the
@@ -587,7 +568,38 @@ async fn provision_session_task(
         }
     }
 
-    Ok(())
+    forwarded
+}
+
+/// Forward a created session's prompt to the Task bound to it: the issue link
+/// and instructions to read the ticket with the `moat` CLI. A Task that has it
+/// ignores a repeat.
+async fn forward_created_prompt(
+    message_send: &dyn MessageAcceptor,
+    rule: &SubscriptionMatch,
+    session: &AgentSession,
+    binding: &TaskBinding,
+) -> Result<(), AdapterError> {
+    message_send
+        .accept(InboundTurn {
+            task_id: binding.task_id.clone(),
+            text: super::text::build_inbound_text(session),
+            file_ids: Vec::new(),
+            resume: false,
+            origin: TurnOrigin {
+                event_id: Some(super::external_id::session_created(&session.id)),
+                adapter: Some(ADAPTER_LABEL.to_string()),
+                subject_key: Some(binding.subject_key.clone()),
+                source_name: Some(rule.source_matcher.clone()),
+                author: super::webhook_payloads::actor_handle(session.creator.as_ref()),
+                sender_id: super::webhook_payloads::actor_id(session.creator.as_ref()),
+            },
+            sent_by: session.creator.as_ref().map(|c| c.id.clone()),
+            skills: Vec::new(),
+            output_schema: rule.output_schema.clone(),
+        })
+        .await
+        .map_err(|e| AdapterError::task_handoff("forward a Linear session's prompt", e))
 }
 
 /// Subject kind of the creation claim on one agent session, keyed by its id.

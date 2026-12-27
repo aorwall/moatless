@@ -3,7 +3,7 @@
 //! claims and bindings [`RoutingService::route_inbound_message`] makes for an
 //! Ongoing Loop.
 
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 use chrono::Utc;
 use sqlx::PgPool;
@@ -20,9 +20,11 @@ use moatless_types::adapter::{
 };
 use moatless_types::agent::AgentProfile;
 use moatless_types::loops::{RoutingMode, SubscriptionMatch};
+use moatless_types::store::StoreError;
 use moatless_types::task::TaskStatus;
 
 use super::RoutingService;
+use crate::loops::firing::receipts_dao::{EventReceipts, Receipt};
 
 const KIND: &str = "pull_request";
 const SUBJECT: &str = "soaplabs/repo#42";
@@ -111,12 +113,37 @@ fn router_with(
 ) -> Arc<RoutingService> {
     let mut message_send = MockMessageAcceptor::new();
     message_send.expect_accept().returning(|_| Ok(()));
+    router_sending(
+        pool,
+        tasks,
+        task_creation,
+        sandbox_waker,
+        adapters,
+        message_send,
+    )
+}
+
+fn router_sending(
+    pool: PgPool,
+    tasks: MockTaskReader,
+    task_creation: MockTaskOpener,
+    sandbox_waker: Arc<dyn SandboxWaker>,
+    adapters: Option<Arc<moatless_adapter_model::registry::Adapters>>,
+    message_send: MockMessageAcceptor,
+) -> Arc<RoutingService> {
+    let mut transcript = MockTranscriptAppend::new();
+    transcript
+        .expect_find_author_on_subject()
+        .returning(|_, _| Ok(None));
+    transcript
+        .expect_find_comment_author()
+        .returning(|_| Ok(None));
     let connections =
         moatless_adapter_model::compose::adapter_connections(pool.clone(), &declared());
     crate::compose::loop_graph(pool).routing(crate::compose::RoutingInputs {
         adapter_connections: connections.routing(),
         own_events: Arc::new(crate::bindings::own_events::OwnEvents::new(
-            Arc::new(MockTranscriptAppend::new()),
+            Arc::new(transcript),
             None,
         )),
         tasks: Arc::new(tasks),
@@ -398,6 +425,137 @@ async fn the_ongoing_task_joins_a_thread_another_user_holds(pool: PgPool) {
         bound_after_an_event_on_a_held_thread(pool, by_task).await,
         ["task-a", "task-ongoing"]
     );
+}
+
+/// A router delivering to open Tasks, whose first turn to `failing_task` fails,
+/// and the Tasks it handed a turn to, in order.
+fn router_failing_once(
+    pool: PgPool,
+    failing_task: &'static str,
+) -> (Arc<RoutingService>, Arc<Mutex<Vec<String>>>) {
+    let accepted = Arc::new(Mutex::new(Vec::new()));
+    let (log, mut failed) = (accepted.clone(), false);
+    let mut message_send = MockMessageAcceptor::new();
+    message_send.expect_accept().returning_st(move |turn| {
+        if turn.task_id == failing_task && !failed {
+            failed = true;
+            return Err(StoreError::new("accept a turn"));
+        }
+        log.lock().unwrap().push(turn.task_id);
+        Ok(())
+    });
+    let routing = router_sending(
+        pool,
+        tasks(TaskStatus::Open, |_| "alice"),
+        MockTaskOpener::new(),
+        Arc::new(AcceptingWaker),
+        None,
+        message_send,
+    );
+    (routing, accepted)
+}
+
+/// Deliver event `e1` to the Tasks bound to [`THREAD_A`].
+async fn deliver_event(routing: &RoutingService) -> Result<Option<String>, AdapterError> {
+    let event = InboundMessage {
+        external_event_id: Some("e1".into()),
+        ..message("alert")
+    };
+    routing
+        .route_inbound_message(
+            &connection(),
+            &subscription(),
+            event,
+            "slack",
+            "thread",
+            THREAD_A,
+            serde_json::json!({}),
+        )
+        .await
+}
+
+async fn bind_thread(routing: &RoutingService, task_id: &str) {
+    routing
+        .task_bindings
+        .bind(
+            &connection(),
+            Some(&subscription()),
+            task_id,
+            "slack",
+            "thread",
+            THREAD_A,
+            serde_json::json!({}),
+            super::ORIGIN_ADAPTER_EVENT,
+            None,
+            &Default::default(),
+        )
+        .await
+        .unwrap();
+}
+
+#[sqlx::test]
+async fn an_event_whose_delivery_failed_is_delivered_once_by_its_retries(pool: PgPool) {
+    let (routing, accepted) = router_failing_once(pool, "task-a");
+    seed(&routing).await;
+    bind_thread(&routing, "task-a").await;
+
+    let failure = deliver_event(&routing).await.unwrap_err();
+    assert!(failure.is_retryable(), "{failure}");
+    deliver_event(&routing).await.expect("the retry delivers");
+    deliver_event(&routing).await.expect("a repeat is skipped");
+
+    assert_eq!(*accepted.lock().unwrap(), ["task-a"]);
+}
+
+/// Whichever Binding is walked first, the one that failed neither keeps the
+/// event from the other nor makes the retry give it to the other twice.
+#[sqlx::test]
+async fn one_bindings_failure_neither_starves_nor_repeats_the_other(pool: PgPool) {
+    let (routing, accepted) = router_failing_once(pool, "task-a");
+    seed(&routing).await;
+    for task_id in ["task-b", "task-a", "task-c"] {
+        bind_thread(&routing, task_id).await;
+    }
+
+    deliver_event(&routing)
+        .await
+        .expect_err("a failed Binding fails the event, so it is retried");
+    let mut reached = accepted.lock().unwrap().clone();
+    reached.sort();
+    assert_eq!(reached, ["task-b", "task-c"]);
+
+    deliver_event(&routing).await.expect("the retry delivers");
+    let mut reached = accepted.lock().unwrap().clone();
+    reached.sort();
+    assert_eq!(reached, ["task-a", "task-b", "task-c"]);
+}
+
+/// Answering success here would drop the event if the attempt holding it fails.
+#[sqlx::test]
+async fn an_event_another_attempt_is_delivering_is_retried(pool: PgPool) {
+    let (routing, accepted) = router_failing_once(pool.clone(), "none");
+    seed(&routing).await;
+    bind_thread(&routing, "task-a").await;
+    let receipt = Receipt {
+        provider: "slack",
+        external_event_id: "e1",
+        task_id: "task-a",
+    };
+    let other_attempt = EventReceipts::new(pool);
+    other_attempt
+        .claim(&receipt, "thread", THREAD_A)
+        .await
+        .unwrap();
+
+    let held = deliver_event(&routing).await.unwrap_err();
+    assert!(
+        matches!(held, AdapterError::DeliveryClaimed { .. }) && held.is_retryable(),
+        "{held}"
+    );
+    other_attempt.release(&receipt).await.unwrap();
+    deliver_event(&routing).await.expect("the retry delivers");
+
+    assert_eq!(*accepted.lock().unwrap(), ["task-a"]);
 }
 
 /// A comment body can name any Task in a footer link; only what `OwnEvents`

@@ -54,9 +54,9 @@ impl<'a> WebhookRequest<'a> {
 
 /// Wrap one ingress-path failure as [`IngressError::Ingress`].
 ///
-/// `handlers.rs` logs and meters this variant, then acknowledges the
-/// delivery with `200` (`401` for `SignatureInvalid`) — GitHub never
-/// redelivers it.
+/// `handlers.rs` logs and meters this variant. It answers `401` for
+/// `SignatureInvalid`, `5xx` for a retryable failure, and acknowledges the rest
+/// with `200`.
 fn ingress(e: AdapterError) -> IngressError {
     IngressError::Ingress(e)
 }

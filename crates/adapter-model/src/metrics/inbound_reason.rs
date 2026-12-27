@@ -12,6 +12,9 @@ pub const INACTIVE_RULE: &str = "inactive_rule";
 pub const SELF_ECHO: &str = "self_echo";
 /// The binding already received this event.
 pub const DUPLICATE_RECEIPT: &str = "duplicate_receipt";
+/// Another delivery of this event to the binding's task is under way, so this
+/// one retries to learn whether it landed.
+pub const DELIVERY_CLAIMED: &str = "delivery_claimed";
 /// Another delivery holds the creation claim for this subject, so this one
 /// retries into the task that claim produces. Expected whenever a sender emits
 /// one message as two events.

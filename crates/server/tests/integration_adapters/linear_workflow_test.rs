@@ -28,6 +28,7 @@ use sha2::Sha256;
 use sqlx::PgPool;
 use sqlx::Row;
 
+use moatless_adapter_model::error::AdapterError;
 use moatless_adapter_model::test_support::ProviderStub;
 use moatless_backend::adapters::providers::linear::handlers::linear_webhook;
 use moatless_backend::state::AppState;
@@ -127,6 +128,10 @@ pub(super) fn replica(pool: &PgPool, stub: &ProviderStub) -> AppState {
 // =========================================================================
 
 pub(super) async fn deliver(state: &AppState, envelope: &serde_json::Value) -> StatusCode {
+    post(state, envelope).await.expect("Linear is acknowledged")
+}
+
+async fn post(state: &AppState, envelope: &serde_json::Value) -> Result<StatusCode, AdapterError> {
     let body = serde_json::to_vec(envelope).expect("serialize envelope");
     let mut mac = HmacSha256::new_from_slice(SECRET.as_bytes()).expect("hmac key");
     mac.update(&body);
@@ -145,7 +150,6 @@ pub(super) async fn deliver(state: &AppState, envelope: &serde_json::Value) -> S
         Bytes::from(body),
     )
     .await
-    .expect("Linear is acknowledged")
 }
 
 /// Run the real worker until every admitted record is terminal.
@@ -789,6 +793,12 @@ async fn a_session_claimed_by_a_concurrent_attempt_creates_no_task(pool: PgPool)
     .expect("hold the session claim");
 
     deliver(&state, &session_created()).await;
+    // The held claim is retried until its holder's Binding is there: leave the
+    // record one attempt, so the drain ends.
+    sqlx::query("UPDATE adapter_delivery SET attempts = max_attempts - 1")
+        .execute(&pool)
+        .await
+        .expect("spend the retries");
     drain(&pool, &stub).await;
 
     let tasks: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM tasks")
@@ -799,6 +809,184 @@ async fn a_session_claimed_by_a_concurrent_attempt_creates_no_task(pool: PgPool)
         tasks, 0,
         "the claim holder creates the task, not this attempt"
     );
+}
+
+// =========================================================================
+// A Task that cannot take the event yet
+// =========================================================================
+
+/// Fail the first write of a message to a Task.
+async fn fail_the_first_forward(pool: &PgPool) {
+    fail_the_first_insert(pool, "task_inbox").await;
+}
+
+/// Fail the first insert into `table`. A sequence counts across the rollback
+/// the failure causes, where a table would forget it.
+async fn fail_the_first_insert(pool: &PgPool, table: &'static str) {
+    sqlx::raw_sql(sqlx::AssertSqlSafe(format!(
+        "CREATE SEQUENCE insert_attempts; \
+         CREATE FUNCTION fail_first_insert() RETURNS trigger LANGUAGE plpgsql AS $$ \
+         BEGIN \
+           IF nextval('insert_attempts') = 1 THEN RAISE EXCEPTION 'unavailable'; END IF; \
+           RETURN NEW; \
+         END $$; \
+         CREATE TRIGGER fail_first_insert BEFORE INSERT ON {table} \
+         FOR EACH ROW EXECUTE FUNCTION fail_first_insert();",
+    )))
+    .execute(pool)
+    .await
+    .expect("install the failing trigger");
+}
+
+/// Every Linear event is forwarded by the retry of the attempt that could not,
+/// once, whichever workflow carries it.
+#[sqlx::test]
+async fn a_prompt_that_was_not_forwarded_is_retried(pool: PgPool) {
+    let stub = linear_stub().await;
+    let state = replica(&pool, &stub);
+    seed_workspace_token(&pool).await;
+    seed_local_repository(&pool).await;
+    seed_rule_then_session(&state, &pool, None).await;
+    fail_the_first_forward(&pool).await;
+
+    deliver(&state, &session_prompted("activity-1", "try again")).await;
+    drain(&pool, &stub).await;
+
+    assert_eq!(forwarded_ids(&pool).await, ["linear:prompt:activity-1"]);
+}
+
+#[sqlx::test]
+async fn a_comment_that_was_not_forwarded_is_retried(pool: PgPool) {
+    let stub = linear_stub().await;
+    let state = replica(&pool, &stub);
+    seed_workspace_token(&pool).await;
+    seed_local_repository(&pool).await;
+    seed_rule(&state, None).await;
+    seed_binding(
+        &state,
+        &pool,
+        "tb-issue-1",
+        TASK,
+        "linear_issue",
+        ISSUE,
+        serde_json::json!({"issue_id": ISSUE}),
+        Some(RULE),
+        moatless_adapter_model::binding::ADAPTER_EVENT_BINDING_ORIGIN,
+    )
+    .await;
+    fail_the_first_forward(&pool).await;
+
+    deliver(&state, &comment_created("comment-1", None, "any news?")).await;
+    drain(&pool, &stub).await;
+
+    assert_eq!(forwarded_ids(&pool).await, ["linear:comment:comment-1"]);
+}
+
+#[sqlx::test]
+async fn a_state_change_that_was_not_forwarded_is_retried(pool: PgPool) {
+    let stub = linear_stub().await;
+    let state = replica(&pool, &stub);
+    seed_workspace_token(&pool).await;
+    seed_local_repository(&pool).await;
+    seed_rule_then_session(&state, &pool, None).await;
+    fail_the_first_forward(&pool).await;
+
+    deliver(&state, &issue_updated("s0", "s1", "In Progress", "started")).await;
+    drain(&pool, &stub).await;
+
+    assert_eq!(forwarded_ids(&pool).await.len(), 1);
+}
+
+#[sqlx::test]
+async fn a_new_sessions_prompt_that_was_not_forwarded_is_retried(pool: PgPool) {
+    let stub = linear_stub().await;
+    let state = replica(&pool, &stub);
+    seed_workspace_token(&pool).await;
+    seed_local_repository(&pool).await;
+    seed_rule(&state, None).await;
+    fail_the_first_forward(&pool).await;
+
+    deliver(&state, &session_created()).await;
+    drain(&pool, &stub).await;
+
+    assert_eq!(count_tasks(&pool).await, 1);
+    assert_eq!(forwarded_ids(&pool).await.len(), 1);
+}
+
+/// The retry finds the Task the failed attempt opened, forwards its prompt, and
+/// does not also tell it of the very state change that opened it.
+#[sqlx::test]
+async fn a_new_issue_tasks_prompt_that_was_not_forwarded_is_retried(pool: PgPool) {
+    let stub = linear_stub().await;
+    let state = replica(&pool, &stub);
+    seed_workspace_token(&pool).await;
+    seed_local_repository(&pool).await;
+    seed_rule(
+        &state,
+        Some(serde_json::json!({
+            "create_on_status_entry": true,
+            "trigger_states": ["In Progress"],
+        })),
+    )
+    .await;
+    fail_the_first_forward(&pool).await;
+
+    deliver(&state, &issue_updated("s0", "s1", "In Progress", "started")).await;
+    drain(&pool, &stub).await;
+
+    assert_eq!(count_tasks(&pool).await, 1);
+    assert_eq!(
+        forwarded_ids(&pool).await,
+        [format!("linear:issue:created:{ISSUE}")]
+    );
+}
+
+/// A Task no Binding was written for hears no event, so the retry opens another
+/// and only that one is left open.
+#[sqlx::test]
+async fn a_task_that_was_not_bound_to_its_issue_is_closed(pool: PgPool) {
+    let stub = linear_stub().await;
+    let state = replica(&pool, &stub);
+    seed_workspace_token(&pool).await;
+    seed_local_repository(&pool).await;
+    let trigger = serde_json::json!({
+        "create_on_status_entry": true,
+        "trigger_states": ["In Progress"],
+    });
+    seed_rule(&state, Some(trigger)).await;
+    fail_the_first_insert(&pool, "task_bindings").await;
+
+    deliver(&state, &issue_updated("s0", "s1", "In Progress", "started")).await;
+    drain(&pool, &stub).await;
+
+    let closed: Vec<(bool, bool)> = sqlx::query_as(
+        "SELECT t.status = 'closed', EXISTS (SELECT 1 FROM task_bindings b WHERE b.task_id = t.task_id) \
+         FROM tasks t ORDER BY t.created_at",
+    )
+    .fetch_all(&pool)
+    .await
+    .expect("read the tasks");
+    assert_eq!(closed, [(true, false), (false, true)]);
+}
+
+async fn count_tasks(pool: &PgPool) -> i64 {
+    sqlx::query_scalar("SELECT COUNT(*) FROM tasks")
+        .fetch_one(pool)
+        .await
+        .expect("count tasks")
+}
+
+/// Nothing was admitted, so an acknowledgement would lose the event.
+#[sqlx::test]
+async fn a_webhook_that_failed_on_a_read_is_not_acknowledged(pool: PgPool) {
+    let stub = linear_stub().await;
+    let state = replica(&pool, &stub);
+    seed_rule(&state, None).await;
+    pool.close().await;
+
+    let refused = post(&state, &session_created()).await;
+
+    assert!(refused.is_err_and(|e| e.is_retryable()));
 }
 
 // =========================================================================

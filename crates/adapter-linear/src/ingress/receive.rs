@@ -51,8 +51,8 @@ pub enum Outcome {
 /// Why a Linear webhook did not reach a normal outcome.
 ///
 /// [`Self::NotAdmitted`]/[`Self::Unidentifiable`] mean nothing was written, so
-/// Linear must not be told the delivery is ours; [`Self::Ingress`] still
-/// returns a logged, metered `200`.
+/// Linear must not be told the delivery is ours. [`Self::Ingress`] answers `5xx`
+/// for a retryable failure, else a logged, metered `200`.
 #[derive(Debug, thiserror::Error)]
 pub enum IngressError {
     /// Durable admission did not commit.

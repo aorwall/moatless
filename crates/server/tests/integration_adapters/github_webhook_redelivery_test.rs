@@ -37,6 +37,7 @@ use common::{make_repository_row, make_task_row, test_app_state_with_adapters, t
 
 mod checks_rollup;
 mod merge_queue;
+mod unadmitted;
 
 const CONNECTION_ID: &str = "conn-github-redelivery";
 const OWNER: &str = "acme";

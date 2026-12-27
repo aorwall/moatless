@@ -105,6 +105,7 @@ pub(super) async fn handle_comment_created(
     let author = super::webhook_payloads::actor_handle(comment.user.as_ref());
     let sender_id = super::webhook_payloads::actor_id(comment.user.as_ref());
 
+    let mut failure = None;
     for binding in recipients {
         let rule = super::subject::rule_for_binding(loops, binding).await?;
         // Best-effort heartbeat into the bound agent session so Linear's
@@ -156,6 +157,7 @@ pub(super) async fn handle_comment_created(
                 error = %e,
                 "Failed to forward Linear comment to task"
             );
+            failure.get_or_insert(e);
             continue;
         }
 
@@ -168,7 +170,11 @@ pub(super) async fn handle_comment_created(
         }
     }
 
-    Ok(())
+    // The retry repeats the event id, which a Task that has it ignores.
+    match failure {
+        Some(e) => Err(AdapterError::task_handoff("forward a Linear comment", e)),
+        None => Ok(()),
+    }
 }
 
 /// [`super::text::comment_inbound_text`] for `comment`. A reply costs one
