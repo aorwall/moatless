@@ -1,6 +1,5 @@
 //! Which turns become a checkpoint, and what each one names.
 
-use super::contract::*;
 use super::fixtures::*;
 use super::*;
 
@@ -22,14 +21,6 @@ fn a_checkpoint_per_turn_captured_at_its_closing_bubble() {
     let detail = quiet_detail(&transcript(messages, Vec::new()));
     let checkpoints = detail["checkpoints"].as_array().unwrap();
     assert_eq!(checkpoints.len(), 3);
-    for checkpoint in checkpoints {
-        assert_keys(
-            checkpoint,
-            "checkpoint",
-            CHECKPOINT_REQUIRED,
-            CHECKPOINT_OPTIONAL,
-        );
-    }
     assert_eq!(checkpoints[0]["runId"], Value::Null);
     assert_eq!(checkpoints[0]["ordinalWithinScope"], json!(0));
     assert_eq!(checkpoints[1]["runId"], "task-a:1");
@@ -91,7 +82,6 @@ fn a_queued_message_is_no_checkpoint() {
 #[test]
 fn an_empty_conversation_still_decodes() {
     let detail = detail(&transcript(Vec::new(), Vec::new()));
-    assert_keys(&detail, "projection", PROJECTION_REQUIRED, &[]);
     assert_eq!(detail["messages"], json!([]));
     assert_eq!(detail["turnItems"], json!([]));
     assert_eq!(detail["plans"], json!([]));

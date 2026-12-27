@@ -13,6 +13,11 @@ checkout's scripts and proxy configuration before starting another dev server.
 Backend protocol behavior belongs to [crates/t3code](../../../crates/t3code), with
 composition in [server t3code](../../../crates/server/src/t3code). Client contracts
 live in the separate T3 checkout; verify them there before changing wire shapes.
+The thread row and thread projection are also checked in as
+`crates/t3code/contract/t3-thread.schema.json`, which the crate's tests validate
+against. When the client's contracts change, or a wire change needs a field they
+added, regenerate it from an up-to-date T3 checkout and commit the result:
+`node packages/contracts/scripts/exportMoatlessSchemas.mjs <this repo>/crates/t3code/contract/t3-thread.schema.json`.
 Use [shadow-dev](../shadow-dev/SKILL.md) for workspace setup and isolation.
 
 ## Establish backend readiness

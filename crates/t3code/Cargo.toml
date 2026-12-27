@@ -51,8 +51,11 @@ moatless-sandbox-runtime = { workspace = true }
 # T3 names stay in this crate; an owner never sees one.
 moatless-tasks = { workspace = true }
 moatless-workspaces = { workspace = true }
+# Checks a projected thread against the T3 client's schema, in tests only.
+jsonschema = { version = "0.67", default-features = false, optional = true }
 
 [dev-dependencies]
+jsonschema = { version = "0.67", default-features = false }
 http-body-util = { workspace = true }
 mockall = { workspace = true }
 tempfile = { workspace = true }
@@ -82,7 +85,7 @@ db-tests = []
 live-sandbox-tests = []
 # Expose the read handles a caller outside this crate builds a failure case
 # from. No shipping build enables it.
-test-support = []
+test-support = ["dep:jsonschema"]
 
 [lints]
 workspace = true

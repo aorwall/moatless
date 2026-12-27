@@ -5,6 +5,8 @@
 //! row, the output is `serde_json::Value` on the wire.
 
 mod bounded;
+#[cfg(test)]
+mod checked;
 mod compact;
 mod find;
 mod issue;

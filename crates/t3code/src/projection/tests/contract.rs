@@ -1,8 +1,9 @@
-//! The client's own schema, transcribed from `orchestrationV2.ts`, and the rows
-//! checked against it field for field.
+//! What the projected shapes owe the client: a thread against the client's
+//! exported schema, everything around it against keys transcribed below.
 
 use super::fixtures::*;
 use super::*;
+use crate::contract::assert_thread_shell;
 
 // The contract, transcribed from `packages/contracts/src/orchestrationV2.ts`
 // and `orchestration.ts` (`soaplabs/t3code@moatless-adapter`):
@@ -53,126 +54,11 @@ const SCRIPT_NON_EMPTY: &[&str] = &["id", "name", "command"];
 
 const SCRIPT_ICONS: &[&str] = &["play", "test", "lint", "configure", "build", "debug"];
 
-// `OrchestrationV2ThreadShell`: the shell's conversation row.
-//
-// "Optional" means `Schema.optional` or `withDecodingDefault`; everything
-// else must be on the wire, `null` included, or the whole snapshot fails.
-const THREAD_REQUIRED: &[&str] = &[
-    "createdBy",
-    "creationSource",
-    "id",
-    "projectId",
-    "title",
-    "providerInstanceId",
-    "modelSelection",
-    "runtimeMode",
-    "interactionMode",
-    "branch",
-    "worktreePath",
-    "lineage",
-    "forkedFrom",
-    "activeProviderThreadId",
-    "latestRunId",
-    "activeRunId",
-    "status",
-    "pendingRuntimeRequest",
-    "latestVisibleMessage",
-    "latestUserMessageAt",
-    "hasActionableProposedPlan",
-    "itemCount",
-    "visibleItemCount",
-    "createdAt",
-    "updatedAt",
-    "archivedAt",
-    "settledOverride",
-    "settledAt",
-    "deletedAt",
-];
-const THREAD_OPTIONAL: &[&str] = &[
-    "linkedPullRequest",
-    "pullRequests",
-    "branchPullRequest",
-    "issues",
-    "historyOrigin",
-    "linkOrigin",
-    "delegatedFrom",
-    "workflowRun",
-    "latestRunRequestedAt",
-    "latestRunStartedAt",
-    "latestRunCompletedAt",
-    "latestRunStopRequested",
-    "latestRunBackgroundWake",
-    "activityRunStartedAt",
-    "activityRunStatus",
-    "blockedOnThreadWait",
-    "lastError",
-    "lastErrorClass",
-    "lastErrorCode",
-    "usageLimitResetAt",
-    "pendingGuestMessageCount",
-    "latestUserAuthoredMessageAt",
-    "pendingBackgroundTasks",
-    "providerInstanceHistory",
-    "goal",
-    "unsettledAt",
-    "snoozedUntil",
-    "snoozedAt",
-    "limitRecovery",
-    "pinnedAt",
-    "autoSettleDisabledAt",
-    "pinOrderKey",
-    "activeOrderKey",
-    "activeOrderAt",
-    "tags",
-    "group",
-    "lastVisitedAt",
-    "opens",
-    "titleRegeneration",
-    "lastTitleRegeneration",
-    "visibility",
-    "ownerName",
-    "childCount",
-];
 const THREAD_NON_EMPTY: &[&str] = &["id", "projectId", "title"];
 
-/// Keys the shell row and the projection's `thread` emit that neither V2
-/// schema declares. The decoder drops an undeclared key rather than failing,
-/// so these cost bytes, not the render; listed so a new one still fails here.
-const UNDECLARED_CARRYOVER: &[&str] = &["latestTurn", "session"];
-
-// `ModelSelection` (`modelSelection.ts`), after the wire transform. `provider`
-// is the legacy shape the transform absorbs, not something to emit.
-const MODEL_SELECTION_REQUIRED: &[&str] = &["instanceId", "model"];
-const MODEL_SELECTION_OPTIONAL: &[&str] = &["options"];
+/// Asserted here because the exported schema cannot: the client's transform
+/// makes them required and trimmed only while it decodes.
 const MODEL_SELECTION_NON_EMPTY: &[&str] = &["instanceId", "model"];
-
-// `OrchestrationV2AppThreadLineage`.
-const LINEAGE_REQUIRED: &[&str] = &["parentThreadId", "relationshipToParent", "rootThreadId"];
-const LINEAGE_OPTIONAL: &[&str] = &["sideChat", "workflowStep"];
-
-/// `OrchestrationV2ShellThreadStatus`: `idle` or an `OrchestrationV2RunStatus`.
-const SHELL_STATUSES: &[&str] = &[
-    "idle",
-    "preparing",
-    "queued",
-    "starting",
-    "running",
-    "waiting",
-    "completed",
-    "interrupted",
-    "failed",
-    "cancelled",
-    "rolled_back",
-];
-/// `RuntimeMode` (`providerPolicy.ts`).
-const RUNTIME_MODES: &[&str] = &[
-    "approval-required",
-    "auto-accept-edits",
-    "auto",
-    "full-access",
-];
-/// `ProviderInteractionMode` (`providerPolicy.ts`).
-const INTERACTION_MODES: &[&str] = &["default", "plan"];
 
 pub(super) fn assert_keys(value: &Value, what: &str, required: &[&str], optional: &[&str]) {
     let object = value
@@ -200,51 +86,35 @@ pub(super) fn assert_non_empty(value: &Value, what: &str, keys: &[&str]) {
 }
 
 #[test]
-fn the_conversation_wire_shape_matches_the_contract_field_for_field() {
+fn the_widest_conversation_row_matches_the_clients_schema() {
     let thread = one_thread(&running_conversation("task-a", "ws-a"));
 
-    assert_keys(
-        &thread,
-        "thread",
-        THREAD_REQUIRED,
-        &[THREAD_OPTIONAL, UNDECLARED_CARRYOVER].concat(),
-    );
+    assert_thread_shell(&thread);
     assert_non_empty(&thread, "thread", THREAD_NON_EMPTY);
-    assert!(
-        RUNTIME_MODES.contains(&thread["runtimeMode"].as_str().unwrap()),
-        "thread.runtimeMode must be one of the contract's literals"
-    );
-    assert!(
-        INTERACTION_MODES.contains(&thread["interactionMode"].as_str().unwrap()),
-        "thread.interactionMode must be one of the contract's literals"
-    );
-    assert!(
-        SHELL_STATUSES.contains(&thread["status"].as_str().unwrap()),
-        "thread.status must be one of the contract's literals"
-    );
-    assert!(thread["hasActionableProposedPlan"].is_boolean());
-    for key in ["itemCount", "visibleItemCount"] {
-        assert!(
-            thread[key].as_u64().is_some(),
-            "thread.{key} must be a non-negative integer"
-        );
-    }
-
-    let model = &thread["modelSelection"];
-    assert_keys(
-        model,
+    assert_non_empty(
+        &thread["modelSelection"],
         "modelSelection",
-        MODEL_SELECTION_REQUIRED,
-        MODEL_SELECTION_OPTIONAL,
+        MODEL_SELECTION_NON_EMPTY,
     );
-    assert_non_empty(model, "modelSelection", MODEL_SELECTION_NON_EMPTY);
+}
 
-    assert_keys(
-        &thread["lineage"],
-        "lineage",
-        LINEAGE_REQUIRED,
-        LINEAGE_OPTIONAL,
-    );
+/// The check itself: each way a row can break the client is reported.
+#[test]
+fn a_row_the_client_cannot_decode_is_refused() {
+    let row = one_thread(&running_conversation("task-a", "ws-a"));
+    let refused = |edit: &dyn Fn(&mut Value)| {
+        let mut row = row.clone();
+        edit(&mut row);
+        std::panic::catch_unwind(|| assert_thread_shell(&row)).is_err()
+    };
+
+    assert!(refused(&|row| {
+        row.as_object_mut().unwrap().remove("itemCount");
+    }));
+    assert!(refused(&|row| row["status"] = json!("busy")));
+    assert!(refused(&|row| row["branch"] = json!(7)));
+    assert!(refused(&|row| row["someNewKey"] = json!(true)));
+    assert!(refused(&|row| row["lineage"]["someNewKey"] = json!(true)));
 }
 
 #[test]
@@ -283,181 +153,17 @@ fn the_wire_shape_matches_the_contract_field_for_field() {
     assert!(script["runOnWorktreeCreate"].is_boolean());
 }
 
-// `OrchestrationV2ThreadProjection`: the whole conversation a thread
-// subscription delivers.
-
-pub(super) const PROJECTION_REQUIRED: &[&str] = &[
-    "thread",
-    "runs",
-    "attempts",
-    "nodes",
-    "subagents",
-    "providerSessions",
-    "providerThreads",
-    "providerTurns",
-    "runtimeRequests",
-    "messages",
-    "plans",
-    "turnItems",
-    "checkpointScopes",
-    "checkpoints",
-    "contextHandoffs",
-    "contextTransfers",
-    "visibleTurnItems",
-    "updatedAt",
-];
-
-// `OrchestrationV2AppThread`: the projection's `thread`.
-pub(super) const DETAIL_REQUIRED: &[&str] = &[
-    "createdBy",
-    "creationSource",
-    "id",
-    "projectId",
-    "title",
-    "providerInstanceId",
-    "modelSelection",
-    "runtimeMode",
-    "interactionMode",
-    "branch",
-    "worktreePath",
-    "activeProviderThreadId",
-    "lineage",
-    "forkedFrom",
-    "createdAt",
-    "updatedAt",
-    "archivedAt",
-    "deletedAt",
-];
-pub(super) const DETAIL_OPTIONAL: &[&str] = &[
-    "linkedPullRequest",
-    "pullRequests",
-    "branchPullRequest",
-    "issues",
-    "historyOrigin",
-    "linkOrigin",
-    "delegatedFrom",
-    "workflowRun",
-    "settledOverride",
-    "settledAt",
-    "unsettledAt",
-    "snoozedUntil",
-    "snoozedAt",
-    "lastSnoozeWakeAt",
-    "limitRecovery",
-    "guestShare",
-    "pinnedAt",
-    "autoSettleDisabledAt",
-    "pinOrderKey",
-    "activeOrderKey",
-    "activeOrderAt",
-    "tags",
-    "group",
-    "lastVisitedAt",
-    "opens",
-    "titleRegeneration",
-    "lastTitleRegeneration",
-    "titleRenamed",
-    "rollbackRequestId",
-    "rollbackFailure",
-    "rollbackUnrestored",
-    "visibility",
-];
-
-// `OrchestrationV2ConversationMessage`.
-pub(super) const MESSAGE_REQUIRED: &[&str] = &[
-    "createdBy",
-    "creationSource",
-    "id",
-    "threadId",
-    "runId",
-    "nodeId",
-    "role",
-    "text",
-    "attachments",
-    "streaming",
-    "createdAt",
-    "updatedAt",
-];
-pub(super) const MESSAGE_OPTIONAL: &[&str] = &[
-    "notification",
-    "scheduledTaskId",
-    "followsThreadSelection",
-    "senderThreadId",
-    "linkedSender",
-    "idleCompaction",
-    "workflowScript",
-    "context",
-    "origin",
-    "delegatedCompletion",
-];
-const MESSAGE_ROLES: &[&str] = &["user", "assistant", "system"];
-
-/// `OrchestrationV2Checkpoint`.
-pub(super) const CHECKPOINT_REQUIRED: &[&str] = &[
-    "id",
-    "threadId",
-    "scopeId",
-    "runId",
-    "nodeId",
-    "parentCheckpointId",
-    "ordinalWithinScope",
-    "appRunOrdinal",
-    "ref",
-    "status",
-    "files",
-    "capturedAt",
-];
-pub(super) const CHECKPOINT_OPTIONAL: &[&str] = &["filesTotal"];
-pub(super) const CHECKPOINT_STATUSES: &[&str] = &["ready", "missing", "error", "stale"];
-
 #[test]
-fn the_detail_wire_shape_matches_the_contract_field_for_field() {
+fn a_projected_message_belongs_to_its_thread() {
     let projection = detail(&a_conversation());
-    assert_keys(&projection, "projection", PROJECTION_REQUIRED, &[]);
-
     let thread = &projection["thread"];
-    assert_keys(
-        thread,
-        "thread",
-        DETAIL_REQUIRED,
-        &[DETAIL_OPTIONAL, UNDECLARED_CARRYOVER].concat(),
-    );
     assert_non_empty(thread, "thread", THREAD_NON_EMPTY);
-    assert_keys(
-        &thread["lineage"],
-        "lineage",
-        LINEAGE_REQUIRED,
-        LINEAGE_OPTIONAL,
-    );
 
     let messages = projection["messages"].as_array().unwrap();
     assert!(!messages.is_empty(), "the fixture's messages must project");
     for message in messages {
-        assert_keys(message, "message", MESSAGE_REQUIRED, MESSAGE_OPTIONAL);
-        assert!(
-            MESSAGE_ROLES.contains(&message["role"].as_str().unwrap()),
-            "message.role must be one of the contract's three literals"
-        );
-        assert!(message["streaming"].is_boolean());
-        assert!(message["attachments"].is_array());
         assert_eq!(message["threadId"], thread["id"]);
-        assert!(
-            !message["id"].as_str().unwrap().is_empty(),
-            "message.id must not be empty"
-        );
-    }
-
-    for checkpoint in projection["checkpoints"].as_array().unwrap() {
-        assert_keys(
-            checkpoint,
-            "checkpoint",
-            CHECKPOINT_REQUIRED,
-            CHECKPOINT_OPTIONAL,
-        );
-        assert!(
-            CHECKPOINT_STATUSES.contains(&checkpoint["status"].as_str().unwrap()),
-            "checkpoint.status must be one of the contract's literals"
-        );
+        assert_non_empty(message, "message", &["id"]);
     }
 }
 

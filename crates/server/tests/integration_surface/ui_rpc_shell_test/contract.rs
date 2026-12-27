@@ -1,124 +1,15 @@
-//! The contract, transcribed.
-//!
-//! See the comment below for what `OrchestrationV2ThreadShell` copies from
-//! `packages/contracts/src/orchestrationV2.ts` and what "Optional" means here.
+//! What a delivered row owes the client, asserted against real database rows: a
+//! thread against the client's exported schema, the frames around it against
+//! keys transcribed from the T3 fork's `packages/contracts/src`.
 
+use moatless_t3code::contract::assert_thread_shell;
 use serde_json::Value;
-
-// `OrchestrationV2ThreadShell` and its nested types, copied from
-// `packages/contracts/src/orchestrationV2.ts`. "Optional" means the contract
-// can fill it (`Schema.optional` or a decoding default); everything else
-// must be on the wire, `null` included, or the snapshot fails to decode.
-// Asserted here against real database rows, not hand-built ones.
-
-const THREAD_REQUIRED: &[&str] = &[
-    "createdBy",
-    "creationSource",
-    "id",
-    "projectId",
-    "title",
-    "providerInstanceId",
-    "modelSelection",
-    "runtimeMode",
-    "interactionMode",
-    "branch",
-    "worktreePath",
-    "lineage",
-    "forkedFrom",
-    "activeProviderThreadId",
-    "latestRunId",
-    "activeRunId",
-    "status",
-    "pendingRuntimeRequest",
-    "latestVisibleMessage",
-    "latestUserMessageAt",
-    "hasActionableProposedPlan",
-    "itemCount",
-    "visibleItemCount",
-    "createdAt",
-    "updatedAt",
-    "archivedAt",
-    "settledOverride",
-    "settledAt",
-    "deletedAt",
-];
-
-const THREAD_OPTIONAL: &[&str] = &[
-    "linkedPullRequest",
-    "pullRequests",
-    "branchPullRequest",
-    "issues",
-    "historyOrigin",
-    "linkOrigin",
-    "delegatedFrom",
-    "workflowRun",
-    "latestRunRequestedAt",
-    "latestRunStartedAt",
-    "latestRunCompletedAt",
-    "latestRunStopRequested",
-    "latestRunBackgroundWake",
-    "activityRunStartedAt",
-    "activityRunStatus",
-    "blockedOnThreadWait",
-    "lastError",
-    "lastErrorClass",
-    "lastErrorCode",
-    "usageLimitResetAt",
-    "pendingGuestMessageCount",
-    "latestUserAuthoredMessageAt",
-    "pendingBackgroundTasks",
-    "providerInstanceHistory",
-    "goal",
-    "unsettledAt",
-    "snoozedUntil",
-    "snoozedAt",
-    "limitRecovery",
-    "pinnedAt",
-    "autoSettleDisabledAt",
-    "pinOrderKey",
-    "activeOrderKey",
-    "activeOrderAt",
-    "tags",
-    "group",
-    "lastVisitedAt",
-    "opens",
-    "titleRegeneration",
-    "lastTitleRegeneration",
-    "visibility",
-    "ownerName",
-    "childCount",
-];
-
-/// Keys the row emits that the V2 schema does not declare; the decoder drops
-/// them. Listed so a new undeclared key still fails here.
-const UNDECLARED_CARRYOVER: &[&str] = &["latestTurn", "session"];
 
 const THREAD_NON_EMPTY: &[&str] = &["id", "projectId", "title"];
 
-/// `ModelSelection` (`modelSelection.ts`), after the wire transform.
-const MODEL_SELECTION_REQUIRED: &[&str] = &["instanceId", "model"];
-
-const MODEL_SELECTION_OPTIONAL: &[&str] = &["options"];
-
-/// `OrchestrationV2AppThreadLineage`.
-const LINEAGE_REQUIRED: &[&str] = &["parentThreadId", "relationshipToParent", "rootThreadId"];
-
-const LINEAGE_OPTIONAL: &[&str] = &["sideChat", "workflowStep"];
-
-/// `OrchestrationV2ShellThreadStatus`: `idle` or an `OrchestrationV2RunStatus`.
-const SHELL_STATUSES: &[&str] = &[
-    "idle",
-    "preparing",
-    "queued",
-    "starting",
-    "running",
-    "waiting",
-    "completed",
-    "interrupted",
-    "failed",
-    "cancelled",
-    "rolled_back",
-];
+/// Asserted here because the exported schema cannot: the client's transform
+/// makes them required and trimmed only while it decodes.
+const MODEL_SELECTION_NON_EMPTY: &[&str] = &["instanceId", "model"];
 
 pub(super) fn assert_keys(value: &Value, what: &str, required: &[&str], optional: &[&str]) {
     let object = value
@@ -145,40 +36,15 @@ fn assert_non_empty(value: &Value, what: &str, keys: &[&str]) {
     }
 }
 
-/// Every key the client reads off one conversation row, asserted against the
-/// contract. Nested objects are checked too — an undeclared key one level down
-/// fails the decode just as surely as one at the top.
+/// One conversation row, down to its nested objects: an undeclared key one
+/// level down fails the decode just as surely as one at the top.
 pub(super) fn assert_decodable_thread(thread: &Value) {
-    let optional: Vec<&str> = THREAD_OPTIONAL
-        .iter()
-        .chain(UNDECLARED_CARRYOVER)
-        .copied()
-        .collect();
-    assert_keys(thread, "thread", THREAD_REQUIRED, &optional);
+    assert_thread_shell(thread);
     assert_non_empty(thread, "thread", THREAD_NON_EMPTY);
-    assert_keys(
-        &thread["modelSelection"],
-        "modelSelection",
-        MODEL_SELECTION_REQUIRED,
-        MODEL_SELECTION_OPTIONAL,
-    );
     assert_non_empty(
         &thread["modelSelection"],
         "modelSelection",
-        MODEL_SELECTION_REQUIRED,
-    );
-    assert_keys(
-        &thread["lineage"],
-        "lineage",
-        LINEAGE_REQUIRED,
-        LINEAGE_OPTIONAL,
-    );
-    let status = thread["status"]
-        .as_str()
-        .expect("thread.status must be a string");
-    assert!(
-        SHELL_STATUSES.contains(&status),
-        "`{status}` is not an `OrchestrationV2ShellThreadStatus`"
+        MODEL_SELECTION_NON_EMPTY,
     );
 }
 

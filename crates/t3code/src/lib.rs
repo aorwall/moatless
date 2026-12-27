@@ -23,6 +23,8 @@ mod checkout;
 mod commands;
 mod compose;
 mod config;
+#[cfg(any(test, feature = "test-support"))]
+pub mod contract;
 pub(crate) mod dao;
 mod diagnose;
 mod feed;

@@ -2,6 +2,8 @@
 //! and the two readers that project one.
 
 use super::*;
+use crate::contract::assert_thread_shell;
+use crate::projection::checked::thread_projection;
 
 pub(super) fn conversation(task_id: &str, workspace_id: &str) -> Conversation {
     Conversation {
@@ -86,7 +88,7 @@ pub(super) fn threads(
     workspaces: &[ListedWorkspace],
     conversations: &[Conversation],
 ) -> Vec<Value> {
-    shell_snapshot_v2(
+    let listed = shell_snapshot_v2(
         workspaces,
         conversations,
         &[],
@@ -95,7 +97,9 @@ pub(super) fn threads(
     )["threads"]
         .as_array()
         .cloned()
-        .unwrap_or_default()
+        .unwrap_or_default();
+    listed.iter().for_each(assert_thread_shell);
+    listed
 }
 
 pub(super) fn one_thread(conversation: &Conversation) -> Value {
