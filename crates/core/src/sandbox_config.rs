@@ -223,8 +223,8 @@ pub struct SandboxConfig {
     /// `SANDBOX_COLD_AFTER_HOURS` (default 24); `tasks.cold_after_hours` overrides.
     pub cold_after_hours: u64,
     /// Whether the reaper's orphan-GC pass is enabled (default: true). When on,
-    /// the reaper deletes labeled sandbox K8s resources whose Task row no
-    /// longer exists. Env: `SANDBOX_ORPHAN_GC_ENABLED`.
+    /// the reaper deletes labeled sandbox K8s resources whose Sandbox row
+    /// no longer exists. Env: `SANDBOX_ORPHAN_GC_ENABLED`.
     pub orphan_gc_enabled: bool,
     /// How often the background Codex refresher sweeps `provider_tokens`.
     ///

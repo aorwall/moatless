@@ -719,18 +719,3 @@ fn a_turn_resumed_after_a_long_question_is_not_silent_until_the_threshold_passes
         Some(last_seen_parked)
     );
 }
-
-#[test]
-fn orphan_deleted_task_is_gc_immediately() {
-    assert_eq!(decide_orphan(false), OrphanDecision::Delete);
-}
-
-#[test]
-fn orphan_open_task_is_never_gc() {
-    assert_eq!(decide_orphan(true), OrphanDecision::Keep);
-}
-
-#[test]
-fn existing_closed_task_is_left_to_lifecycle() {
-    assert_eq!(decide_orphan(true), OrphanDecision::Keep);
-}

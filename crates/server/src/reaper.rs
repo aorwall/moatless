@@ -158,44 +158,23 @@ impl TaskReaper {
     }
 
     /// Orphan-GC pass: LIST labeled sandbox resources, then delete only the
-    /// ones whose Task row no longer exists. Fully best-effort.
+    /// ones whose Sandbox row no longer exists. Fully best-effort.
     async fn gc_orphaned_resources(&self) {
-        let task_ids =
+        // The `moatless.io/task-id` label carries the Sandbox's id.
+        let labeled =
             moatless_sandbox_k8s::sandbox_resources::collect_labeled_task_ids(&self.k8s).await;
-        if task_ids.is_empty() {
-            return;
-        }
-
-        #[expect(
-            clippy::disallowed_methods,
-            reason = "orphan GC checks tasks across all owners"
-        )]
-        let sys_ctx = ScopeContext::system();
         let mut gc_count = 0u32;
-        for task_id in task_ids {
-            let task_exists = match self.tasks.find_by_id(&task_id, &sys_ctx).await {
-                Ok(Some(_)) => true,
-                Ok(None) => false,
-                Err(e) => {
-                    // A transient DB error must not be mistaken for a deleted task —
-                    // skip this task-id this cycle rather than risk deleting live
-                    // resources.
-                    warn!(task_id = %task_id, error = %e, "orphan-gc: task lookup failed, skipping");
-                    continue;
-                }
-            };
-
-            if decide_orphan(task_exists) == OrphanDecision::Delete {
-                info!(
-                    task_id = %task_id,
-                    "orphan-gc: deleting taskless sandbox resources"
-                );
-                moatless_sandbox_k8s::sandbox_resources::delete_orphaned_task_resources(
-                    &self.k8s, &task_id,
-                )
-                .await;
-                gc_count += 1;
-            }
+        for sandbox_id in orphaned_sandbox_ids(&self.tasks, labeled).await {
+            info!(
+                sandbox_id,
+                "orphan-gc: deleting resources of a deleted sandbox"
+            );
+            moatless_sandbox_k8s::sandbox_resources::delete_orphaned_task_resources(
+                &self.k8s,
+                &sandbox_id,
+            )
+            .await;
+            gc_count += 1;
         }
 
         if gc_count > 0 {
@@ -359,8 +338,8 @@ impl TaskReaper {
                 .await;
         }
 
-        // Orphan-GC deletes only taskless resources. Desired Removed convergence
-        // for existing Tasks belongs to the Sandbox reconciler.
+        // Orphan-GC deletes only resources of a deleted Sandbox. Desired Removed
+        // convergence for an existing one belongs to the Sandbox reconciler.
         if defaults.orphan_gc_enabled {
             self.gc_orphaned_resources().await;
         }
@@ -1254,22 +1233,24 @@ pub(crate) async fn agent_status_snapshot(
         .map_err(|e| format!("get_agent_status failed: {e}"))
 }
 
-/// Outcome of evaluating a labeled sandbox resource for orphan GC.
-#[derive(Debug, PartialEq, Eq)]
-enum OrphanDecision {
-    /// The resource's Task row is gone, so lifecycle cannot express removal.
-    Delete,
-    /// An existing Task's desired-state convergence belongs to lifecycle.
-    Keep,
-}
-
-/// Pure decision function: decide whether a task's leftover sandbox resources
-/// are orphans safe to GC.
-fn decide_orphan(task_exists: bool) -> OrphanDecision {
-    if task_exists {
-        OrphanDecision::Keep
-    } else {
-        OrphanDecision::Delete
+/// The `labeled` Sandbox ids whose resources nothing can need: the Sandbox row,
+/// which outlives the Task that created it while another Member remains, is gone.
+///
+/// Empty when the lookup fails: an unread row must not pass for a deleted one.
+pub async fn orphaned_sandbox_ids(tasks: &TaskCommands, labeled: HashSet<String>) -> Vec<String> {
+    let mut labeled: Vec<String> = labeled.into_iter().collect();
+    if labeled.is_empty() {
+        return labeled;
+    }
+    match tasks.existing_sandbox_ids(&labeled).await {
+        Ok(existing) => {
+            labeled.retain(|sandbox_id| !existing.contains(sandbox_id));
+            labeled
+        }
+        Err(e) => {
+            warn!(error = %e, "orphan-gc: sandbox lookup failed, skipping this cycle");
+            Vec::new()
+        }
     }
 }
 

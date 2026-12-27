@@ -1,6 +1,6 @@
 //! Task DAO — queries for task data access.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use async_trait::async_trait;
 use chrono::{DateTime, Utc};
@@ -112,6 +112,14 @@ pub(crate) trait TaskDao: Send + Sync {
     /// Delete a task. Returns `true` when a row was deleted, `false` when the
     /// task was not found or the caller does not own it (existence hiding).
     async fn delete_task(&self, task_id: &str, ctx: &ScopeContext) -> Result<bool, sqlx::Error>;
+
+    /// Which of `sandbox_ids` still have a Sandbox row. [`Self::delete_task`]
+    /// drops the row with the Sandbox's last Member, so an id missing here has
+    /// no Member left.
+    async fn existing_sandbox_ids(
+        &self,
+        sandbox_ids: &[String],
+    ) -> Result<HashSet<String>, sqlx::Error>;
 
     /// Claim an unused Task for deletion; inherited conversation does not count as use.
     async fn close_if_unused(&self, task_id: &str, ctx: &ScopeContext)
@@ -330,7 +338,7 @@ pub(crate) trait TaskDao: Send + Sync {
         &self,
         user_id: &str,
         task_ids: &[String],
-    ) -> Result<std::collections::HashSet<String>, sqlx::Error>;
+    ) -> Result<HashSet<String>, sqlx::Error>;
 }
 
 /// PostgreSQL implementation of [`TaskDao`].
@@ -1136,6 +1144,19 @@ impl TaskDao for PgTaskDao {
         Ok(did_delete)
     }
 
+    async fn existing_sandbox_ids(
+        &self,
+        sandbox_ids: &[String],
+    ) -> Result<HashSet<String>, sqlx::Error> {
+        let existing = sqlx::query_scalar!(
+            "SELECT sandbox_id FROM sandboxes WHERE sandbox_id = ANY($1)",
+            sandbox_ids,
+        )
+        .fetch_all(&self.pool)
+        .await?;
+        Ok(existing.into_iter().collect())
+    }
+
     async fn exists_by_short_id(&self, short_id: &str) -> Result<bool, sqlx::Error> {
         let row: (bool,) = sqlx::query_as("SELECT EXISTS(SELECT 1 FROM tasks WHERE short_id = $1)")
             .bind(short_id)
@@ -1491,9 +1512,9 @@ impl TaskDao for PgTaskDao {
         &self,
         user_id: &str,
         task_ids: &[String],
-    ) -> Result<std::collections::HashSet<String>, sqlx::Error> {
+    ) -> Result<HashSet<String>, sqlx::Error> {
         if task_ids.is_empty() {
-            return Ok(std::collections::HashSet::new());
+            return Ok(HashSet::new());
         }
 
         let rows: Vec<(String,)> = sqlx::query_as(

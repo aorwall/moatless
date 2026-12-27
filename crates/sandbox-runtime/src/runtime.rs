@@ -6,8 +6,8 @@
 //!
 //! Held only by the lifecycle module — a task-scoped mutation that bypasses
 //! lifecycle is a compile error. The one exception is the orphan resource sweep
-//! (label-based deletion of taskless resources), which lifecycle cannot
-//! express.
+//! (label-based deletion of a deleted Sandbox's resources), which lifecycle
+//! cannot express.
 
 use async_trait::async_trait;
 

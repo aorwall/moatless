@@ -258,6 +258,14 @@ impl TaskCommands {
         self.store.delete_task(task_id, ctx).await
     }
 
+    /// See [`TaskDao::existing_sandbox_ids`].
+    pub async fn existing_sandbox_ids(
+        &self,
+        sandbox_ids: &[String],
+    ) -> Result<HashSet<String>, sqlx::Error> {
+        self.store.existing_sandbox_ids(sandbox_ids).await
+    }
+
     /// See [`TaskDao::get_created_times`].
     pub async fn get_created_times(
         &self,
