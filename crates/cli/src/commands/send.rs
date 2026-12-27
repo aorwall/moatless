@@ -2,10 +2,15 @@
 //! pass-through-sends through any adapter destination. Replies to specific
 //! inbound messages live under `moat messages reply --message <id>`.
 
+use std::time::Duration;
+
 use clap::{ArgGroup, Args};
+use moatless_api_client::{ApiError, WithRaw};
 use moatless_api_schemas::adapters::AdapterSendRequest;
 use moatless_api_schemas::enums::AdapterKind;
-use moatless_api_schemas::message::SendMessageRequest;
+use moatless_api_schemas::message::{
+    MESSAGE_ALREADY_SENT, SendMessageRequest, SendMessageResponse,
+};
 use moatless_api_schemas::user::SendDmRequest;
 use moatless_types::agent::AgentMode;
 
@@ -80,6 +85,43 @@ pub struct SendArgs {
     pub effort: Option<String>,
 }
 
+/// How long to wait before each retry of a send that got no answer.
+const RETRY_DELAYS: [Duration; 2] = [Duration::from_secs(1), Duration::from_secs(3)];
+
+/// Post `req`, repeating it when no answer says whether it was queued. Safe
+/// because every attempt carries the same `idempotency_key`.
+async fn send_to_task(
+    moat: &MoatClient,
+    task_id: &str,
+    req: &SendMessageRequest,
+) -> Result<WithRaw<SendMessageResponse>, ApiError> {
+    let mut delays = RETRY_DELAYS.into_iter();
+    loop {
+        match moat.api().send_message(task_id, req).await {
+            Err(error) if is_unanswered(&error) => {
+                let Some(delay) = delays.next() else {
+                    eprintln!(
+                        "The message may still have been sent, and sending it again would be a \
+                         second message: check `moat messages list {task_id}` first."
+                    );
+                    return Err(error);
+                };
+                tokio::time::sleep(delay).await;
+            }
+            answered => return answered,
+        }
+    }
+}
+
+/// Whether `error` leaves open if the backend took the request.
+fn is_unanswered(error: &ApiError) -> bool {
+    match error {
+        ApiError::Http(_) => true,
+        ApiError::Api { status, .. } => matches!(status, 502..=504),
+        ApiError::Unauthorized | ApiError::InvalidJson(_) => false,
+    }
+}
+
 pub async fn run(
     moat: &MoatClient,
     args: SendArgs,
@@ -113,9 +155,18 @@ pub async fn run(
             start_fresh: None,
             skills: Vec::new(),
             queue: args.queue,
+            idempotency_key: Some(uuid::Uuid::new_v4().to_string()),
         };
-        let resp = moat.api().send_message(&id, &req).await?;
-        output::emit(json, &resp, || println!("Message sent to task {id}."));
+        let resp = send_to_task(moat, &id, &req).await?;
+        output::emit(json, &resp, || {
+            if resp.status == MESSAGE_ALREADY_SENT {
+                println!(
+                    "Message sent to task {id} by an earlier attempt; the retry added nothing."
+                );
+            } else {
+                println!("Message sent to task {id}.");
+            }
+        });
         return Ok(());
     }
 

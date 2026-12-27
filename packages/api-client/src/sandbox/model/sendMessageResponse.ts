@@ -7,12 +7,16 @@
  */
 
 export interface SendMessageResponse {
+  /**
+     * `sent`, or `alreadySent` when this repeated an `idempotencyKey` and
+     * queued nothing.
+     */
   status: string;
   timestamp: string;
   /**
      * Persisted `uuid` of the user Message, so the client can reconcile its
-     * optimistic entry with the later `message.upsert`. `None` on the
-     * tool-response branch, which produces no single user Message.
+     * optimistic entry with the later `message.upsert`. `None` for a tool
+     * response, which produces no single user Message, and for `alreadySent`.
      * @nullable
      */
   uuid?: string | null;

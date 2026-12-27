@@ -22,6 +22,14 @@ export interface SendMessageRequest {
      */
   effort?: string | null;
   fileIds?: string[];
+  /**
+     * Names this send, so a repeat of the request with the same key queues
+     * nothing and is answered `alreadySent`. Reuse a key only to retry; omit
+     * it and every request is a new message. An answer to a question ignores
+     * it.
+     * @nullable
+     */
+  idempotencyKey?: string | null;
   message: string;
   /** @nullable */
   model?: string | null;

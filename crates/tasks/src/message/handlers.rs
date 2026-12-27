@@ -6,10 +6,11 @@ use super::service;
 use super::summary::strip_heavy_fields;
 use super::transform;
 use crate::message::operations::Messages;
-use crate::message::send::MessageSendService;
+use crate::message::send::{MessageSendService, idempotent_message_id};
 use crate::task::operations::TaskCommands;
 use axum::Json;
 use axum::extract::{Path, Query, State};
+use moatless_api_schemas::message::MESSAGE_ALREADY_SENT;
 use moatless_core::file_storage::Files;
 use moatless_core::http_auth::AuthUser;
 use moatless_ports::sandbox::SandboxWaker;
@@ -56,6 +57,11 @@ pub async fn send_message(
     };
 
     let user_id = auth.user_id.to_string();
+    let is_answer = tool_response.is_some();
+    let idempotent_id = req.idempotency_key.as_deref().map(|key| {
+        let sender = source_task_id.as_deref().unwrap_or(&user_id);
+        idempotent_message_id(sender, &task_id, key)
+    });
     let message_uuid = service::send_user_message(
         tasks.as_ref(),
         message_send.as_ref(),
@@ -77,7 +83,7 @@ pub async fn send_message(
             source_task_id,
             start_fresh: req.start_fresh.unwrap_or(false),
             skills: req.skills,
-            message_uuid: None,
+            message_uuid: idempotent_id,
             tool_response,
             queue: req.queue,
             output_schema: None,
@@ -86,8 +92,14 @@ pub async fn send_message(
     .await?;
 
     let now = chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
+    // Without an adapter event, only a replayed id queues nothing.
+    let status = if message_uuid.is_some() || is_answer {
+        "sent"
+    } else {
+        MESSAGE_ALREADY_SENT
+    };
     Ok(Json(SendMessageResponse {
-        status: "sent".to_string(),
+        status: status.to_string(),
         timestamp: now,
         uuid: message_uuid,
     }))

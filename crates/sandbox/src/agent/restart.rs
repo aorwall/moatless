@@ -116,10 +116,15 @@ async fn report_wake_notes(
     lost: Vec<crate::commands::JournaledCommand>,
     stop_cause: &str,
 ) {
+    let recorded: BTreeMap<String, i64> = notes
+        .iter()
+        .map(|(task_id, note)| (task_id.clone(), note.recorded_at_unix_ms))
+        .collect();
     for (task_id, text) in wake_messages(&state.config.task_id, notes, &lost, stop_cause) {
-        // No idempotency key: each Member is owed one wake, and its text is what
-        // distinguishes it.
-        crate::agent::dispatcher::queue_and_dispatch(state, &task_id, text, None).await;
+        // Two restarts leave the same words, so a note is keyed on when it was
+        // recorded too. A lost command's text carries its id and needs no key.
+        let key = recorded.get(&task_id).map(|at| format!("{at}\n{text}"));
+        crate::agent::dispatcher::queue_and_dispatch(state, &task_id, text, key.as_deref()).await;
     }
 }
 

@@ -170,3 +170,34 @@ async fn send_message_success(pool: PgPool) {
     assert_eq!(body["status"], "sent");
     assert!(body["timestamp"].as_str().is_some());
 }
+
+/// A sender without a key, such as an older `moat` in a running sandbox, may
+/// say the same thing twice; one with a key is retrying.
+#[sqlx::test]
+async fn only_a_repeated_key_is_a_replay(pool: PgPool) {
+    seed_task(&pool, "task-1", USER_1).await;
+    let send = |key: Option<&'static str>| {
+        let app = build_router(pool.clone());
+        async move {
+            let body = serde_json::json!({
+                "message": "continue", "sourceTaskId": "parent", "idempotencyKey": key,
+            });
+            let req = authed_json_request("POST", "/api/v1/tasks/task-1/messages", USER_1, body);
+            let resp = app.oneshot(req).await.unwrap();
+            assert_eq!(resp.status(), StatusCode::OK);
+            body_json(resp).await["status"].clone()
+        }
+    };
+
+    assert_eq!(send(None).await, "sent");
+    assert_eq!(send(None).await, "sent");
+    assert_eq!(send(Some("run-1")).await, "sent");
+    assert_eq!(send(Some("run-1")).await, "alreadySent");
+    assert_eq!(send(Some("run-2")).await, "sent");
+
+    let queued: i64 = sqlx::query_scalar("SELECT count(*) FROM task_inbox")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(queued, 4);
+}

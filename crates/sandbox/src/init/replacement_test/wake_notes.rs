@@ -102,6 +102,29 @@ async fn the_wake_fires_once_across_repeated_restarts() {
     );
 }
 
+/// `moat tasks restart` always leaves the same words, so a second restart is
+/// told apart by when its note was recorded.
+#[tokio::test]
+async fn a_second_restart_with_the_same_note_wakes_the_agent_again() {
+    let backend = ReplayBackend::new(Ok(vec![]), None);
+    for restart in 1..=2 {
+        let tmp = tempfile::TempDir::new().expect("tmp");
+        let config = tmp_config("claude-code", &tmp);
+        seed_note(&config.workspace_dir, &config.task_id, "you restarted me").await;
+        let (state, recorder) =
+            recording_state_with_config(config, InitPhase::Starting, backend.clone());
+
+        open_for_work(
+            &state,
+            WorkspaceOrigin::RestoredFromSnapshot { taken_at: None },
+        )
+        .await;
+
+        let inputs = recorded_inputs(&recorder, 1).await;
+        assert_eq!(inputs.len(), 1, "restart {restart} woke nobody");
+    }
+}
+
 /// One restart opens one turn: an agent that restarted its own pod with a
 /// command still running hears both facts at once.
 #[tokio::test]

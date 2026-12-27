@@ -36,9 +36,9 @@ serde_json = { workspace = true }
 tempfile = { workspace = true }
 thiserror = { workspace = true }
 tonic = { workspace = true }
-tokio = { workspace = true, features = ["io-std", "io-util", "macros", "process", "rt-multi-thread", "net", "signal"] }
+tokio = { workspace = true, features = ["io-std", "io-util", "macros", "process", "rt-multi-thread", "net", "signal", "time"] }
 urlencoding = { workspace = true }
-uuid = { workspace = true, features = ["serde"] }
+uuid = { workspace = true, features = ["serde", "v4"] }
 
 [dev-dependencies]
 axum = { workspace = true }

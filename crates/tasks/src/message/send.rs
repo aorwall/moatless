@@ -119,18 +119,18 @@ impl MessageSendService {
     }
 }
 
-/// Fixed namespace for agent→task send idempotency uuids. Arbitrary but stable
-/// — changing it would stop old rows from deduping against new resends.
+/// Fixed namespace for [`idempotent_message_id`]. Arbitrary but stable —
+/// changing it would stop queued rows from deduping against their retries.
 const AGENT_SEND_NAMESPACE: uuid::Uuid =
     uuid::Uuid::from_u128(0x9b1e_5c0e_4a7d_4f21_8f3a_2c6b_0d5e_7a91);
 
-/// Deterministic uuid for an agent→task send, so an identical resend from the
-/// same source task dedups on the `message_uuid` guard.
+/// The message id every attempt at one send shares, so a retry lands on the
+/// `message_uuid` guard of [`MessageSendService::send_message_flow`].
 ///
-/// Keyed on source + destination + text (unit-separated so fields can't run
-/// together), unique to this (child, parent, message) triple.
-fn agent_send_idempotency_uuid(source_task_id: &str, task_id: &str, text: &str) -> String {
-    let name = format!("{source_task_id}\u{1f}{task_id}\u{1f}{text}");
+/// `key` names the send, never its text: a sender may say the same thing twice.
+/// Hashed with sender and destination, so no key can claim another's message.
+pub(super) fn idempotent_message_id(sender: &str, task_id: &str, key: &str) -> String {
+    let name = format!("{sender}\u{1f}{task_id}\u{1f}{key}");
     uuid::Uuid::new_v5(&AGENT_SEND_NAMESPACE, name.as_bytes()).to_string()
 }
 
@@ -215,7 +215,7 @@ pub async fn enqueue_sandbox_message(
         Err(e) => return Err(MessageError::Db(e)),
     }
 
-    let uuid = agent_send_idempotency_uuid(task_id, task_id, idempotency_key.unwrap_or(text));
+    let uuid = idempotent_message_id(task_id, task_id, idempotency_key.unwrap_or(text));
     let item = NewInboxItem {
         id: parse_message_id(&uuid)?,
         task_id: task_id.to_string(),
@@ -485,8 +485,8 @@ impl MessageSendService {
         skills: &[String],
         // The Message's uuid, when the caller owns it (T3 mints one before
         // sending and keys its optimistic copy on it — a server-minted uuid
-        // would leave that copy stranded). Other callers pass `None` for a
-        // fresh uuid. A client-supplied id is checked against the whole
+        // would leave that copy stranded), or an `idempotent_message_id` when
+        // it retries. Other callers pass `None` for a fresh uuid. A client-supplied id is checked against the whole
         // table before any write — see the guard below.
         message_uuid: Option<String>,
         // Hold the Message until the active turn ends rather than steering it
@@ -527,17 +527,6 @@ impl MessageSendService {
             return Err(MessageError::TaskClosed(task_id.to_string()));
         }
         self.check_spend(task_id, &origin).await?;
-
-        // Agent→task sends (e.g. a child reporting to its parent) carry
-        // `source_task_id`; derive a uuid from (source, destination, text) so
-        // a retried resend collapses onto the first row via the uuid guard
-        // below instead of duplicating. Human sends keep a fresh random
-        // uuid; an explicit caller-owned uuid (T3) always wins over this.
-        let message_uuid = message_uuid.or_else(|| {
-            origin
-                .source_task_id
-                .map(|source| agent_send_idempotency_uuid(source, task_id, message))
-        });
 
         // Dedup: skip the insert if this external message was already
         // persisted, or is racing an outbound send's webhook — covers Slack
@@ -1009,37 +998,22 @@ mod tests {
     }
 
     #[test]
-    fn idempotency_uuid_is_stable_for_identical_agent_send() {
-        // The same child reporting the same text to the same parent twice must
-        // produce the same uuid, so the resend dedups onto the first row.
-        let a = agent_send_idempotency_uuid("child", "parent", "phase 1 done");
-        let b = agent_send_idempotency_uuid("child", "parent", "phase 1 done");
-        assert_eq!(a, b);
-        assert!(uuid::Uuid::parse_str(&a).is_ok());
+    fn a_retry_keeps_its_message_id() {
+        let first = idempotent_message_id("child", "parent", "run-1");
+        assert_eq!(first, idempotent_message_id("child", "parent", "run-1"));
+        assert!(uuid::Uuid::parse_str(&first).is_ok());
     }
 
     #[test]
-    fn idempotency_uuid_differs_on_text_source_or_destination() {
-        let base = agent_send_idempotency_uuid("child", "parent", "phase 1 done");
-        // A reworded resend (e.g. corrupted vs clean) is a distinct message and
-        // must not collapse onto the first.
-        assert_ne!(
-            base,
-            agent_send_idempotency_uuid("child", "parent", "phase 1 done.")
-        );
-        // Different sender or recipient can never collide.
-        assert_ne!(
-            base,
-            agent_send_idempotency_uuid("other", "parent", "phase 1 done")
-        );
-        assert_ne!(
-            base,
-            agent_send_idempotency_uuid("child", "elsewhere", "phase 1 done")
-        );
+    fn a_message_id_differs_by_key_sender_and_destination() {
+        let base = idempotent_message_id("child", "parent", "run-1");
+        assert_ne!(base, idempotent_message_id("child", "parent", "run-2"));
+        assert_ne!(base, idempotent_message_id("other", "parent", "run-1"));
+        assert_ne!(base, idempotent_message_id("child", "elsewhere", "run-1"));
         // The unit separator keeps field boundaries unambiguous.
         assert_ne!(
-            agent_send_idempotency_uuid("a", "bc", "d"),
-            agent_send_idempotency_uuid("ab", "c", "d")
+            idempotent_message_id("a", "bc", "d"),
+            idempotent_message_id("ab", "c", "d")
         );
     }
 
@@ -1230,6 +1204,81 @@ mod db_tests {
         }
     }
 
+    fn sender(pool: &PgPool) -> MessageSendService {
+        MessageSendService::new(
+            Arc::new(crate::message::dao::PgMessageDao(pool.clone())),
+            Arc::new(crate::task::dao::store_over(pool)),
+            Arc::new(crate::task_turn::dao::PgTaskTurnDao(pool.clone())),
+            moatless_core::file_storage::test_support::files_from(vec![]),
+            Arc::new(NoEcho),
+            InboxService::new(pool.clone()),
+            None,
+        )
+    }
+
+    /// `parent` telling `child` to "continue", under the id a retry would reuse.
+    async fn send_continue(
+        send: &MessageSendService,
+        message_uuid: Option<String>,
+    ) -> Option<String> {
+        send.send_message_flow(
+            "child",
+            "continue",
+            None,
+            None,
+            None,
+            &[],
+            &[],
+            true,
+            ExternalOrigin {
+                source_task_id: Some("parent"),
+                ..ExternalOrigin::none()
+            },
+            false,
+            Some("user-1"),
+            &[],
+            message_uuid,
+            false,
+            None,
+            None,
+            None,
+        )
+        .await
+        .expect("send")
+    }
+
+    /// An agent says "continue" again after the first one was answered.
+    #[sqlx::test]
+    async fn an_agent_can_send_the_same_text_twice(pool: PgPool) {
+        for task in ["parent", "child"] {
+            seed_bare_task(&pool, task, "open").await;
+        }
+        let send = sender(&pool);
+
+        let first = send_continue(&send, None).await;
+        sqlx::query(
+            "UPDATE task_inbox SET status = 'delivered', delivered_at = now(), turn_number = 1",
+        )
+        .execute(&pool)
+        .await
+        .expect("deliver the first");
+        let second = send_continue(&send, None).await;
+
+        assert!(first.is_some() && second.is_some() && first != second);
+    }
+
+    #[sqlx::test]
+    async fn a_retried_agent_send_queues_once(pool: PgPool) {
+        for task in ["parent", "child"] {
+            seed_bare_task(&pool, task, "open").await;
+        }
+        let send = sender(&pool);
+        let id = || Some(idempotent_message_id("parent", "child", "run-1"));
+
+        assert!(send_continue(&send, id()).await.is_some());
+        assert!(send_continue(&send, id()).await.is_none());
+    }
+
     /// The loss this closes: a pod that wakes its agent through the agent
     /// handle alone leaves no row, so a replacement never sees the turn it
     /// opened.
@@ -1303,15 +1352,7 @@ mod db_tests {
         for task in ["asker", "answerer"] {
             seed_bare_task(&pool, task, "open").await;
         }
-        let send = MessageSendService::new(
-            Arc::new(crate::message::dao::PgMessageDao(pool.clone())),
-            Arc::new(crate::task::dao::store_over(&pool)),
-            Arc::new(crate::task_turn::dao::PgTaskTurnDao(pool.clone())),
-            moatless_core::file_storage::test_support::files_from(vec![]),
-            Arc::new(NoEcho),
-            InboxService::new(pool.clone()),
-            None,
-        );
+        let send = sender(&pool);
         for (call, source) in [("by-task", Some("answerer")), ("by-person", None)] {
             send.send_tool_response_flow(
                 "asker",

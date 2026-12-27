@@ -16779,6 +16779,13 @@
               "type": "string"
             }
           },
+          "idempotencyKey": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Names this send, so a repeat of the request with the same key queues\nnothing and is answered `alreadySent`. Reuse a key only to retry; omit\nit and every request is a new message. An answer to a question ignores\nit."
+          },
           "message": {
             "type": "string"
           },
@@ -16847,7 +16854,8 @@
         ],
         "properties": {
           "status": {
-            "type": "string"
+            "type": "string",
+            "description": "`sent`, or `alreadySent` when this repeated an `idempotencyKey` and\nqueued nothing."
           },
           "timestamp": {
             "type": "string"
@@ -16857,7 +16865,7 @@
               "string",
               "null"
             ],
-            "description": "Persisted `uuid` of the user Message, so the client can reconcile its\noptimistic entry with the later `message.upsert`. `None` on the\ntool-response branch, which produces no single user Message."
+            "description": "Persisted `uuid` of the user Message, so the client can reconcile its\noptimistic entry with the later `message.upsert`. `None` for a tool\nresponse, which produces no single user Message, and for `alreadySent`."
           }
         }
       },

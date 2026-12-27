@@ -318,17 +318,29 @@ pub struct SendMessageRequest {
     /// next one. Omit or false to steer it into the active turn.
     #[serde(default)]
     pub queue: bool,
+    /// Names this send, so a repeat of the request with the same key queues
+    /// nothing and is answered `alreadySent`. Reuse a key only to retry; omit
+    /// it and every request is a new message. An answer to a question ignores
+    /// it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub idempotency_key: Option<String>,
 }
+
+/// [`SendMessageResponse::status`] when an earlier request with the same
+/// `idempotencyKey` already queued the message.
+pub const MESSAGE_ALREADY_SENT: &str = "alreadySent";
 
 #[derive(Debug, Serialize, Deserialize)]
 #[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct SendMessageResponse {
+    /// `sent`, or `alreadySent` when this repeated an `idempotencyKey` and
+    /// queued nothing.
     pub status: String,
     pub timestamp: String,
     /// Persisted `uuid` of the user Message, so the client can reconcile its
-    /// optimistic entry with the later `message.upsert`. `None` on the
-    /// tool-response branch, which produces no single user Message.
+    /// optimistic entry with the later `message.upsert`. `None` for a tool
+    /// response, which produces no single user Message, and for `alreadySent`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub uuid: Option<String>,
 }
