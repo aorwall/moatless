@@ -4,7 +4,7 @@
 //! background-watch scheduling, credential-recovery retry, and `AgentState`
 //! transitions. The seam mapping itself is [`super::seam`].
 
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -28,7 +28,7 @@ use crate::agent::harness::{
 use crate::agent::heartbeat::{HEARTBEAT_TICK_INTERVAL, Heartbeat};
 use crate::agent::retry::{MAX_RETRIES, compute_backoff, is_retryable_harness_error};
 use crate::agent::scheduled_job::{JobKind, ScheduledJobRegistry};
-use crate::agent::types::{ForkSource, ResumeSession, StopSource};
+use crate::agent::types::{AgentStatus, ForkSource, ResumeSession, StopSource};
 use crate::agent::wakeup_job::WakeupJob;
 use crate::backend_client::BackendClient;
 use crate::commands::CommandRegistry;
@@ -56,45 +56,21 @@ pub(crate) struct CoordinatorService {
     run_cancel: CancellationToken,
 
     // ── Retry bookkeeping ────────────────────────────────────────────────────
-    /// The text submitted with the most recent `AgentCommand::Send`, for
-    /// rebuilding the `Input` on a retry.
-    last_text: Option<String>,
-    /// The model submitted with the most recent `AgentCommand::Send`.
+    /// The model of the most recent `AgentCommand::Send` that named one, which
+    /// a Send naming none runs on.
     last_model: Option<String>,
-    /// The agent mode submitted with the most recent `AgentCommand::Send`.
-    last_agent_mode: Option<String>,
-    /// The reasoning effort submitted with the most recent
-    /// `AgentCommand::Send`.
-    last_effort: Option<String>,
-    /// The resume session id submitted with the most recent
-    /// `AgentCommand::Send`.
-    last_resume_session_id: Option<String>,
-    /// The `start_fresh` flag from the most recent `AgentCommand::Send`.
-    last_start_fresh: bool,
-    /// The fork anchors from the most recent `AgentCommand::Send`.
-    ///
-    /// Kept so a retried first turn of a fork branches from the same cut,
-    /// rather than falling back to an empty session.
-    last_fork: Option<ForkSource>,
-    /// The `switch_harness` flag from the most recent `AgentCommand::Send`,
-    /// kept for the same reason as `last_fork`.
-    last_switch_harness: bool,
-    /// The `max_budget_usd` from the most recent `AgentCommand::Send`.
-    last_max_budget_usd: Option<f64>,
-    /// The `runtime_mode` from the most recent `AgentCommand::Send`.
+    /// The `runtime_mode` of the most recent `AgentCommand::Send` that named one.
     last_runtime_mode: Option<RuntimeMode>,
-    /// The `prompt_suggestions` from the most recent `AgentCommand::Send`.
-    last_prompt_suggestions: bool,
-    /// The `background_compaction` from the most recent `AgentCommand::Send`.
-    last_background_compaction: bool,
     /// Builds the harness for another Agent profile; `None` keeps the one
     /// the service was built with.
     harness_factory: Option<HarnessFactory>,
     /// Number of the pending retry attempt (0-indexed; 0 = no retry pending).
     retry_attempt: u32,
-    /// When the pending retry should fire. `None` = no retry scheduled. A
-    /// `tokio::time::Instant` so the service `select!` can `sleep_until` it.
-    retry_at: Option<tokio::time::Instant>,
+    /// The failed turn waiting out its backoff. `None` = no retry scheduled.
+    retry: Option<PendingRetry>,
+    /// Sends that arrived during that backoff, submitted right after the retry
+    /// so they join its turn. A Send that ran first would take its place.
+    held_sends: VecDeque<SendCommand>,
 
     // ── Circuit breaker ──────────────────────────────────────────────────────
     /// Consecutive terminal failures without a successful idle transition.
@@ -150,6 +126,13 @@ pub(crate) struct CoordinatorService {
     /// Cloned into a background task rather than awaited, since this loop
     /// also drains messages, stops, and command wakes.
     workspace_sync: WorkspaceSyncTracker,
+}
+
+/// A turn that failed transiently and re-drives under its own Run.
+struct PendingRetry {
+    at: tokio::time::Instant,
+    run_id: String,
+    input: Input,
 }
 
 struct SendCommand {
@@ -208,21 +191,12 @@ impl CoordinatorService {
             backend_client,
             system_prompt_cache,
             run_cancel,
-            last_text: None,
             last_model: None,
-            last_agent_mode: None,
-            last_effort: None,
-            last_resume_session_id: None,
-            last_start_fresh: false,
-            last_fork: None,
-            last_switch_harness: false,
-            last_max_budget_usd: None,
             last_runtime_mode: None,
-            last_prompt_suggestions: false,
-            last_background_compaction: false,
             harness_factory: None,
             retry_attempt: 0,
-            retry_at: None,
+            retry: None,
+            held_sends: VecDeque::new(),
             consecutive_errors: 0,
             credential_failures,
             credential_dispatcher,
@@ -293,6 +267,7 @@ impl CoordinatorService {
 
         loop {
             heartbeat.beat();
+            let retry_at = self.next_retry_at().unwrap_or(far_future);
 
             tokio::select! {
                 _ = heartbeat_tick.tick() => {
@@ -336,7 +311,13 @@ impl CoordinatorService {
                         let mut credential_recovery_handled = false;
                         if let Some(Outcome::Failed(err)) = &outcome_ref {
                             let flagged = self.credential_failures.take_all();
-                            if !flagged.is_empty() {
+                            if self.stopping {
+                                // The Stop closes this turn: neither a retry nor
+                                // an `error` beside its `stopped`.
+                                self.coordinator.suppress_next_failure_event();
+                                self.agent_state.set_error(err.diagnostic.clone()).await;
+                                self.agent_state.undo_error_increment().await;
+                            } else if !flagged.is_empty() {
                                 // Recovery schedules a retry or publishes its own
                                 // reconnect error; the coordinator's terminal
                                 // error is suppressed either way.
@@ -344,7 +325,7 @@ impl CoordinatorService {
                                 self.try_credential_recovery(flagged, err, &task_id).await;
                                 credential_recovery_handled = true;
                             } else if is_retryable_harness_error(err)
-                                && self.retry_attempt < MAX_RETRIES
+                                && self.can_retry()
                             {
                                 self.coordinator.suppress_next_failure_event();
                                 // Record last_error but undo set_error's +1 to
@@ -366,6 +347,7 @@ impl CoordinatorService {
                         // over the same set `arm_scheduled_jobs` then watches.
                         if matches!(outcome_ref, Some(Outcome::Completed { .. }))
                             && !self.config.use_tmux
+                            && !self.stopping
                         {
                             let owed = self.commands.unreported().await.len();
                             self.coordinator
@@ -377,8 +359,15 @@ impl CoordinatorService {
                         // turn and the agent's reported turn the same turn.
                         // What's left here is service-owned: retry budget,
                         // breaker, scheduled jobs, workspace sync.
+                        let ended = outcome_ref.is_some() || rejection_ref.is_some();
+                        let completed = matches!(outcome_ref, Some(Outcome::Completed { .. }));
                         if let Some(opened) = self.coordinator.handle_signal(signal).await {
                             turn_cancel = opened;
+                            if self.stopping {
+                                // The Stop's cancel came before there was an
+                                // execution to end.
+                                self.coordinator.cancel();
+                            }
                             if self.turn_deadline.is_none() {
                                 self.turn_deadline = self
                                     .config
@@ -392,10 +381,13 @@ impl CoordinatorService {
                                 Outcome::Completed { .. } => {
                                     self.turn_deadline = None;
                                     self.retry_attempt = 0;
-                                    self.retry_at = None;
                                     self.consecutive_errors = 0;
                                     self.credential_recovery_attempts = 0;
-                                    self.arm_scheduled_jobs(&task_id).await;
+                                    if self.stopping {
+                                        self.pending_wakeup = None;
+                                    } else {
+                                        self.arm_scheduled_jobs(&task_id).await;
+                                    }
                                     workspace_sync::spawn_after_turn(
                                         self.config.clone(),
                                         self.backend_client.clone(),
@@ -405,44 +397,26 @@ impl CoordinatorService {
                                 Outcome::Cancelled => {
                                     self.turn_deadline = None;
                                     self.retry_attempt = 0;
-                                    self.retry_at = None;
                                     self.consecutive_errors = 0;
                                     // A cancelled Turn arms nothing; drop any buffered wakeup.
                                     self.pending_wakeup = None;
                                     // Source decides closure: `Stop` closes
                                     // Run+Turn with one `Stopped`; a shutdown
-                                    // self-cancel (no source) leaves the Turn
+                                    // self-cancel (no Stop) leaves the Turn
                                     // open via `turn_interrupted` to resume.
-                                    let run_events = self
-                                        .coordinator
-                                        .events
-                                        .for_run(self.coordinator.current_run_id());
-                                    match self.pending_stop_source.take() {
-                                        Some(source) => {
-                                            run_events
-                                                .publish_agent_event(
-                                                    &task_id,
-                                                    AgentSubType::Stopped,
-                                                    json!({"source": source.as_str()}),
-                                                )
-                                                .await;
-                                        }
-                                        None => {
-                                            run_events
-                                                .publish_task_turn_event(
-                                                    &task_id,
-                                                    TaskTurnSubType::Interrupted,
-                                                    interrupted_turn_payload(),
-                                                )
-                                                .await;
-                                        }
+                                    if self.stopping {
+                                        self.settle_stop(&task_id).await;
+                                    } else {
+                                        self.coordinator
+                                            .events
+                                            .for_run(self.coordinator.current_run_id())
+                                            .publish_task_turn_event(
+                                                &task_id,
+                                                TaskTurnSubType::Interrupted,
+                                                interrupted_turn_payload(),
+                                            )
+                                            .await;
                                     }
-                                    // Resolve a waiting gRPC stop only after the
-                                    // terminal event is enqueued.
-                                    if let Some(ack) = self.pending_stop_ack.take() {
-                                        let _ = ack.send(());
-                                    }
-                                    self.stopping = false;
                                     workspace_sync::spawn_after_turn(
                                         self.config.clone(),
                                         self.backend_client.clone(),
@@ -453,12 +427,19 @@ impl CoordinatorService {
                                     // A failed Turn arms no wakeup; a retry re-emits
                                     // the block if it recurs.
                                     self.pending_wakeup = None;
-                                    if credential_recovery_handled {
+                                    if self.stopping {
+                                        // Settled as `stopped`, below.
+                                        workspace_sync::spawn_after_turn(
+                                            self.config.clone(),
+                                            self.backend_client.clone(),
+                                            self.workspace_sync.clone(),
+                                        );
+                                    } else if credential_recovery_handled {
                                         // Credential recovery already owns this
                                         // failure's retry, reconnect error, and
                                         // error accounting (decided before publish).
                                     } else if is_retryable_harness_error(&err)
-                                        && self.retry_attempt < MAX_RETRIES
+                                        && self.can_retry()
                                     {
                                         let attempt = self.retry_attempt;
                                         self.retry_attempt = attempt + 1;
@@ -470,7 +451,7 @@ impl CoordinatorService {
                                             backoff_secs = backoff.as_secs_f64(),
                                             "Scheduling retry for transient error"
                                         );
-                                        self.retry_at = Some(tokio::time::Instant::now() + backoff);
+                                        self.schedule_retry(backoff);
 
                                         self.coordinator
                                             .events
@@ -490,7 +471,6 @@ impl CoordinatorService {
                                         // The status and the breaker count were
                                         // settled before the publish, above.
                                         self.turn_deadline = None;
-                                        self.retry_at = None;
                                         self.retry_attempt = 0;
                                         workspace_sync::spawn_after_turn(
                                             self.config.clone(),
@@ -515,10 +495,23 @@ impl CoordinatorService {
                                     self.agent_state.set_error(err.diagnostic.clone()).await;
                                 }
                                 Rejection::Failed(_) => {}
+                                // An open turn's own terminal sets the status,
+                                // and a stopped agent stays stopped.
                                 Rejection::Cancelled => {
-                                    self.agent_state.set_idle().await;
+                                    if !self.coordinator.turn_active()
+                                        && !matches!(
+                                            self.agent_state.status().await,
+                                            AgentStatus::Stopped
+                                        )
+                                    {
+                                        self.agent_state.set_idle().await;
+                                    }
                                 }
                             }
+                        }
+
+                        if self.stopping && ended && !self.coordinator.turn_active() {
+                            self.finish_stop(&task_id, completed).await;
                         }
                     } else {
                         info!(task_id = %task_id, "HarnessRuntime signal stream closed; CoordinatorService exiting");
@@ -551,39 +544,13 @@ impl CoordinatorService {
                 }
 
                 // Retry timer: fires when a scheduled retry is due, never fires
-                // when no retry is pending (sleep_until(far_future)).
-                () = tokio::time::sleep_until(self.retry_at.unwrap_or(far_future)) => {
-                    if self.retry_at.take().is_some() {
+                // when none is pending or another input is running.
+                () = tokio::time::sleep_until(retry_at) => {
+                    if let Some(retry) = self.retry.take() {
                         info!(attempt = self.retry_attempt, "Retry timer fired, re-driving turn");
-
-                        // Tell the coordinator to keep the current Run id so the
-                        // retried attempt's events join the same Turn.
-                        self.coordinator.reuse_run_on_next_start();
-
-                        let text = self.last_text.clone().unwrap_or_default();
-                        let model = self.last_model.clone();
-                        let agent_mode = self.last_agent_mode.clone();
-                        let effort = self.last_effort.clone();
-                        let resume_session_id = self.last_resume_session_id.clone();
-                        let start_fresh = self.last_start_fresh;
-                        let fork = self.last_fork.clone();
-                        let switch_harness = self.last_switch_harness;
-
-                        match self.build_input(text, model, agent_mode, effort, resume_session_id, start_fresh, fork, switch_harness).await {
-                            Ok(mut input) => {
-                                input.max_budget_usd = self.last_max_budget_usd;
-                                input.runtime_mode = self.last_runtime_mode;
-                                input.prompt_suggestions = self.last_prompt_suggestions;
-                                input.background_compaction = self.last_background_compaction;
-                                let (throwaway_tx, _throwaway_rx) = oneshot::channel();
-                                if self.coordinator.submit(input, throwaway_tx).await.is_err() {
-                                    // HarnessClosed — signal loop will see None next.
-                                }
-                            }
-                            Err(err) => {
-                                warn!(error = %err, "Failed to build retry input; aborting retry");
-                                self.retry_attempt = 0;
-                            }
+                        self.resubmit(retry).await;
+                        for send in std::mem::take(&mut self.held_sends) {
+                            self.handle_send_command(&task_id, send).await;
                         }
                     }
                 }
@@ -622,7 +589,14 @@ impl CoordinatorService {
                                 background_compaction,
                                 ack,
                             };
-                            self.handle_send_command(&task_id, send).await;
+                            if self.retry.is_none() {
+                                self.handle_send_command(&task_id, send).await;
+                            } else if self.changes_profile(send.agent_profile.as_deref()) {
+                                self.give_up_retry(&task_id).await;
+                                self.handle_send_command(&task_id, send).await;
+                            } else {
+                                self.held_sends.push_back(send);
+                            }
                         }
                         Some(AgentCommand::Recover {
                             text,
@@ -686,36 +660,19 @@ impl CoordinatorService {
                             self.pending_wakeup = None;
                             self.scheduled_jobs.cancel_all().await;
 
-                            if self.coordinator.turn_active() {
+                            if self.coordinator.in_flight() {
                                 // Active stop: interrupt the harness, keep
-                                // driving signals. The terminal `Cancelled`
-                                // above publishes `Stopped` and resolves the
-                                // ack — do NOT break; the pod serves later turns.
+                                // driving signals. The turn's terminal, or the
+                                // rejection of an input still opening one,
+                                // publishes `Stopped` and resolves the ack — do
+                                // NOT break; the pod serves later turns.
                                 info!(task_id = %task_id, "CoordinatorService: active stop");
                                 self.coordinator.cancel();
                             } else {
-                                // Idle stop: no execution in flight, so no
-                                // `Cancelled` will arrive — publish the single
-                                // `Stopped` directly and resolve the ack.
+                                // Idle stop: no signal will arrive, so publish
+                                // the single `Stopped` directly.
                                 info!(task_id = %task_id, "CoordinatorService: idle stop");
-                                self.agent_state.set_stopped().await;
-                                let source = self
-                                    .pending_stop_source
-                                    .take()
-                                    .unwrap_or(StopSource::System);
-                                self.coordinator
-                                    .events
-                                    .for_run(self.coordinator.current_run_id())
-                                    .publish_agent_event(
-                                        &task_id,
-                                        AgentSubType::Stopped,
-                                        json!({"source": source.as_str()}),
-                                    )
-                                    .await;
-                                if let Some(ack) = self.pending_stop_ack.take() {
-                                    let _ = ack.send(());
-                                }
-                                self.stopping = false;
+                                self.settle_stop(&task_id).await;
                             }
                         }
                         None => {
@@ -732,6 +689,141 @@ impl CoordinatorService {
         }
 
         info!(task_id = %task_id, "CoordinatorService exited");
+    }
+
+    /// Close the Stop in progress with one `stopped` under the current Run, then
+    /// resolve its ack.
+    async fn settle_stop(&mut self, task_id: &str) {
+        self.retry = None;
+        self.retry_attempt = 0;
+        self.turn_deadline = None;
+        self.agent_state.set_stopped().await;
+        let source = self
+            .pending_stop_source
+            .take()
+            .unwrap_or(StopSource::System);
+        self.coordinator
+            .events
+            .for_run(self.coordinator.current_run_id())
+            .publish_agent_event(
+                task_id,
+                AgentSubType::Stopped,
+                json!({"source": source.as_str()}),
+            )
+            .await;
+        // Resolve a waiting gRPC stop only after the terminal event is enqueued.
+        if let Some(ack) = self.pending_stop_ack.take() {
+            let _ = ack.send(());
+        }
+        self.stopping = false;
+        // Their dropped acks leave the rows pending for the next send.
+        self.held_sends.clear();
+    }
+
+    /// Settle a Stop whose turn ended by itself, or never opened.
+    async fn finish_stop(&mut self, task_id: &str, completed: bool) {
+        if self.coordinator.in_flight() && !completed {
+            // Another input is opening: a context recovery, or one queued
+            // behind the rejected one.
+            self.coordinator.cancel();
+        } else if completed && self.pending_stop_source == Some(StopSource::TimeLimit) {
+            // The turn beat its limit; there is nothing to report.
+            self.pending_stop_source = None;
+            self.stopping = false;
+        } else {
+            self.settle_stop(task_id).await;
+        }
+    }
+
+    /// Whether a transient failure still has a retry left. One turn waits at a
+    /// time; a second one failing meanwhile is terminal.
+    fn can_retry(&self) -> bool {
+        self.retry_attempt < MAX_RETRIES
+            && self.retry.is_none()
+            && self.coordinator.turn_input().is_some()
+    }
+
+    /// Re-drive the turn that just failed once `backoff` has passed.
+    fn schedule_retry(&mut self, backoff: Duration) {
+        self.retry = self.coordinator.turn_input().map(|input| PendingRetry {
+            at: tokio::time::Instant::now() + backoff,
+            run_id: self.coordinator.current_run_id().to_string(),
+            input: input.clone(),
+        });
+    }
+
+    /// When the pending retry is due, unless another input is in flight.
+    fn next_retry_at(&self) -> Option<tokio::time::Instant> {
+        self.retry
+            .as_ref()
+            .filter(|_| !self.coordinator.in_flight())
+            .map(|retry| retry.at)
+    }
+
+    /// Submit a failed turn again, under its own Run and with this moment's
+    /// credentials and session.
+    async fn resubmit(&mut self, retry: PendingRetry) {
+        let PendingRetry { run_id, input, .. } = retry;
+        self.coordinator.resume_run(run_id);
+        let resume_session_id = match input.resume {
+            Some(ResumeSession::WithId(id)) => Some(id),
+            Some(ResumeSession::Last) | None => None,
+        };
+        match self
+            .build_input(
+                input.text,
+                input.model,
+                input.mode,
+                input.effort,
+                resume_session_id,
+                input.start_fresh,
+                input.fork,
+                input.switch_harness,
+            )
+            .await
+        {
+            Ok(built) => {
+                let input = Input {
+                    max_budget_usd: input.max_budget_usd,
+                    runtime_mode: input.runtime_mode,
+                    prompt_suggestions: input.prompt_suggestions,
+                    background_compaction: input.background_compaction,
+                    ..built
+                };
+                let (throwaway_tx, _throwaway_rx) = oneshot::channel();
+                if self.coordinator.submit(input, throwaway_tx).await.is_err() {
+                    // HarnessClosed — signal loop will see None next.
+                }
+            }
+            Err(err) => {
+                warn!(error = %err, "Failed to build retry input; aborting retry");
+                self.retry_attempt = 0;
+            }
+        }
+    }
+
+    /// End a turn waiting on a retry that its harness will not get.
+    ///
+    /// The error names no `reason`: the backend would fall back on one, and the
+    /// Task has already moved to another Agent profile.
+    async fn give_up_retry(&mut self, task_id: &str) {
+        let Some(retry) = self.retry.take() else {
+            return;
+        };
+        // Their dropped acks leave the rows pending for the next send.
+        self.held_sends.clear();
+        self.retry_attempt = 0;
+        self.turn_deadline = None;
+        let last_error = self.agent_state.last_error().await.unwrap_or_default();
+        self.coordinator
+            .events
+            .for_run(&retry.run_id)
+            .publish_agent_event(
+                task_id,
+                AgentSubType::Error,
+                json!({ "error": format!("Not retried, the agent changed: {last_error}") }),
+            )
+            .await;
     }
 
     /// Arm the self-scheduled jobs a just-completed Turn requested: a buffered
@@ -767,7 +859,7 @@ impl CoordinatorService {
 
         // Background-completion watch: subprocess mode only, and never while a
         // retry is pending (the Turn is not truly done).
-        if !self.config.use_tmux && self.retry_at.is_none() {
+        if !self.config.use_tmux && self.retry.is_none() {
             let armed = BackgroundWatchJob::arm(Arc::clone(&self.commands)).await;
             if let Some(job) = armed {
                 let count = job.command_count();
@@ -796,8 +888,11 @@ impl CoordinatorService {
 
     async fn handle_send_command(&mut self, task_id: &str, send: SendCommand) {
         // A fresh user Send gets a fresh credential-recovery budget: the
-        // per-prompt cap is scoped to one prompt.
-        self.credential_recovery_attempts = 0;
+        // per-prompt cap is scoped to one prompt, and one that joins a turn in
+        // flight leaves that turn's budget alone.
+        if !self.coordinator.in_flight() {
+            self.credential_recovery_attempts = 0;
+        }
 
         const MAX_CONSECUTIVE_ERRORS: u32 = 3;
         if self.consecutive_errors >= MAX_CONSECUTIVE_ERRORS {
@@ -832,24 +927,12 @@ impl CoordinatorService {
             return;
         }
 
-        // Capture last-Send fields for retry rebuilding before moving text into
-        // build_input.
-        self.last_text = Some(send.text.clone());
         if send.model.is_some() {
-            self.last_model = send.model.clone();
+            self.last_model = send.model;
         }
-        self.last_agent_mode = send.agent_mode.clone();
-        self.last_effort = send.effort.clone();
-        self.last_resume_session_id = send.resume_session_id.clone();
-        self.last_start_fresh = send.start_fresh;
-        self.last_fork = send.fork.clone();
-        self.last_switch_harness = send.switch_harness;
-        self.last_max_budget_usd = send.max_budget_usd;
         // `None` only on a send that bypassed the backend (`send_directly`),
         // which must not drop a supervised Task to full access.
         self.last_runtime_mode = send.runtime_mode.or(self.last_runtime_mode);
-        self.last_prompt_suggestions = send.prompt_suggestions;
-        self.last_background_compaction = send.background_compaction;
 
         let input = match self
             .build_input(
@@ -882,21 +965,27 @@ impl CoordinatorService {
         }
     }
 
+    /// Whether a Send naming `agent_profile` needs another harness than the
+    /// running one.
+    fn changes_profile(&self, agent_profile: Option<&str>) -> bool {
+        self.harness_factory.is_some()
+            && agent_profile.is_some_and(|profile| {
+                !profile.is_empty() && self.config.agent_profile.as_deref() != Some(profile)
+            })
+    }
+
     /// Run `agent_profile` from the next turn on, rebuilding the harness when
     /// it differs from the running one. False while a turn is open, which the
     /// harness must finish first; a profile this Sandbox cannot build keeps
     /// the running harness.
     pub(super) async fn ensure_profile(&mut self, agent_profile: Option<&str>) -> bool {
-        let Some(profile) = agent_profile.filter(|p| !p.is_empty()) else {
-            return true;
-        };
-        if self.config.agent_profile.as_deref() == Some(profile) {
+        if !self.changes_profile(agent_profile) {
             return true;
         }
-        let Some(factory) = self.harness_factory.as_ref() else {
+        let (Some(profile), Some(factory)) = (agent_profile, self.harness_factory.as_ref()) else {
             return true;
         };
-        if self.coordinator.turn_active() {
+        if self.coordinator.in_flight() {
             info!(
                 agent_profile = profile,
                 "Agent profile changed mid-turn; redelivering after it"
@@ -951,18 +1040,19 @@ impl CoordinatorService {
 
         // A cap-reached or prompt-less failure can never be re-driven, so skip the
         // (side-effecting) backend pull and go straight to the terminal error.
-        let recovered = if cap_reached || self.last_text.is_none() {
-            Vec::new()
-        } else {
-            try_recover_credentials(
-                self.backend_client.as_ref(),
-                &self.credential_dispatcher,
-                task_id,
-                &flagged,
-                &self.config,
-            )
-            .await
-        };
+        let recovered =
+            if cap_reached || self.retry.is_some() || self.coordinator.turn_input().is_none() {
+                Vec::new()
+            } else {
+                try_recover_credentials(
+                    self.backend_client.as_ref(),
+                    &self.credential_dispatcher,
+                    task_id,
+                    &flagged,
+                    &self.config,
+                )
+                .await
+            };
 
         let run_id = self.coordinator.current_run_id().to_string();
 
@@ -1006,7 +1096,7 @@ impl CoordinatorService {
             backoff_secs = backoff.as_secs_f64(),
             "Scheduling credential-recovery retry"
         );
-        self.retry_at = Some(tokio::time::Instant::now() + backoff);
+        self.schedule_retry(backoff);
         // Record the diagnostic for observability, but a scheduled retry must not
         // count toward the breaker (mirrors the transient-retry path).
         self.agent_state.set_error(err.diagnostic.clone()).await;

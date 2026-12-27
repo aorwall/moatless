@@ -50,5 +50,6 @@ mod service_retry;
 mod service_stop;
 mod service_turns;
 mod service_wakeup;
+mod stop_and_retry;
 mod system_prompt;
 mod turn_events;

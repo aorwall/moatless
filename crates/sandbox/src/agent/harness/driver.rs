@@ -46,6 +46,7 @@ pub(crate) async fn run<P, F>(
             &mut cancel_rx,
             &mut commands_open,
             &mut cancel_open,
+            &signal_tx,
         )
         .await
         else {
@@ -361,13 +362,15 @@ async fn emit_terminal(
 
 /// Obtain the next input that should open an execution: a queued input first,
 /// otherwise the next submitted command. Cancellation while idle is a no-op.
-/// Returns `None` when the command side is closed and nothing is queued.
+/// Returns `None` when the command side is closed and nothing is queued, or the
+/// signal receiver is dropped.
 async fn next_input(
     queue: &mut VecDeque<Input>,
     submit_rx: &mut mpsc::Receiver<Input>,
     cancel_rx: &mut mpsc::Receiver<()>,
     commands_open: &mut bool,
     cancel_open: &mut bool,
+    signal_tx: &mpsc::Sender<Signal>,
 ) -> Option<Input> {
     if let Some(input) = queue.pop_front() {
         return Some(input);
@@ -380,8 +383,20 @@ async fn next_input(
             biased;
             cancelled = cancel_rx.recv(), if *cancel_open => {
                 match cancelled {
-                    // Cancel while idle is a no-op: loop and keep waiting.
-                    Some(()) => {}
+                    // An input already submitted is what the cancel is for:
+                    // the two channels carry no order between them, and this
+                    // branch is polled first.
+                    Some(()) => {
+                        if let Ok(input) = submit_rx.try_recv() {
+                            let rejected = Signal::InputRejected {
+                                input: input.id,
+                                reason: Rejection::Cancelled,
+                            };
+                            if emit(signal_tx, rejected).await.is_err() {
+                                return None;
+                            }
+                        }
+                    }
                     // Cancel side closed; disable the branch. A closed command
                     // side is the real stop signal.
                     None => *cancel_open = false,
@@ -610,7 +625,8 @@ async fn run_execution<P: AgentProcess>(
                         // Release buffered source only if acceptance was actually
                         // emitted; a terminal never synthesizes it.
                         flush_early(signal_tx, started, accepted, &mut early).await?;
-                        settle_unconsumed(&mut injected_inputs, queue, signal_tx, cancel_requested).await?;
+                        let failed = matches!(termination, ProcessTermination::Failed(_));
+                        settle_unconsumed(&mut injected_inputs, queue, signal_tx, cancel_requested, failed).await?;
                         let trails = started
                             && !cancel_requested
                             && termination == ProcessTermination::Completed
@@ -635,7 +651,7 @@ async fn run_execution<P: AgentProcess>(
                     None => {
                         // EOF with no prior Terminated: an unexpected exit.
                         flush_early(signal_tx, started, accepted, &mut early).await?;
-                        settle_unconsumed(&mut injected_inputs, queue, signal_tx, cancel_requested).await?;
+                        settle_unconsumed(&mut injected_inputs, queue, signal_tx, cancel_requested, true).await?;
                         return finalize(
                             signal_tx,
                             started,
@@ -690,13 +706,22 @@ async fn trail_prompt_suggestion<P: AgentProcess>(
     }
 }
 
+/// Queue the inputs an execution never consumed for the next one, or reject
+/// them when it was cancelled or `failed`.
+///
+/// An input run ahead of a failed execution's retry would take its place. After
+/// a cancel, `queue` holds only what was submitted since, which still runs.
 async fn settle_unconsumed(
     inputs: &mut VecDeque<Input>,
     queue: &mut VecDeque<Input>,
     signal_tx: &mpsc::Sender<Signal>,
     cancelled: bool,
+    failed: bool,
 ) -> Result<(), SignalClosed> {
-    if cancelled {
+    if failed && !cancelled {
+        inputs.extend(queue.drain(..));
+    }
+    if cancelled || failed {
         for input in inputs.drain(..) {
             emit(
                 signal_tx,

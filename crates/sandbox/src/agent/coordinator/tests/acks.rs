@@ -3,29 +3,40 @@
 use super::fixtures::*;
 use super::*;
 
+/// An ack left open past the turn would hold the dispatcher's guard for good,
+/// and a dropped one would run the message twice.
 #[tokio::test]
-async fn ack_is_withheld_until_input_accepted() {
+async fn an_unaccepted_opening_input_is_acked_when_its_turn_ends() {
     let (events, _received, _cancel) = recording_publisher();
-    // No `AcceptInput` step, so the harness never reports the input accepted.
-    let script = Script::new(vec![
-        Step::SessionReady(SessionId("sess-1".to_string())),
-        Step::Block(block(text_block("hello"))),
-        Step::Completed,
-    ]);
-    let mut coord = Coordinator::new(HarnessRuntime::scripted(script), events.clone(), "task-1");
-    let (ack_tx, mut ack_rx) = oneshot::channel();
+    let mut coord = Coordinator::new(
+        HarnessRuntime::scripted(Script::new(vec![])),
+        events,
+        "task-1",
+    );
+    let (ack, mut ack_rx) = oneshot::channel();
     coord
-        .submit(Input::text("in-1", "hi"), ack_tx)
+        .submit(Input::text("in-1", "hi"), ack)
         .await
         .expect("submit");
-    coord.pump_one_execution().await;
-
-    // The Run ran to completion, but with no InputAccepted the batch stays
-    // unacknowledged — the ack channel is still open and empty.
+    coord
+        .handle_signal(Signal::ExecutionStarted {
+            agent_turn_id: None,
+            session: SessionId("sess-1".to_string()),
+            cause: Cause::Input(InputId("in-1".to_string())),
+        })
+        .await;
     assert!(matches!(
         ack_rx.try_recv(),
         Err(oneshot::error::TryRecvError::Empty)
     ));
+
+    coord
+        .handle_signal(Signal::ExecutionFinished {
+            outcome: Outcome::Completed { totals: None },
+        })
+        .await;
+    assert_eq!(ack_rx.await.expect("acked").session_id, "sess-1");
+    assert!(!coord.in_flight());
 }
 
 #[tokio::test]

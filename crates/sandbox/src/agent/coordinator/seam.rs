@@ -58,6 +58,9 @@ pub struct Coordinator {
     /// can be re-driven as a fresh context-recovery Turn instead of being
     /// dropped.
     pending_inputs: HashMap<InputId, Input>,
+    /// The input that opened the latest turn, which a retry of it re-drives. An
+    /// input injected mid-turn does not replace it.
+    turn_input: Option<Input>,
     /// When the last rate-limited liveness event was published.
     last_activity_publish: Option<Instant>,
     /// Reuse the current `run_id` on the next [`Signal::ExecutionStarted`]
@@ -112,6 +115,7 @@ impl Coordinator {
             opening_input: None,
             accepted_injected_acks: Vec::new(),
             pending_inputs: HashMap::new(),
+            turn_input: None,
             last_activity_publish: None,
             hold_run_id: false,
             suppress_failure_event: false,
@@ -145,6 +149,16 @@ impl Coordinator {
     /// Whether a turn is currently open.
     pub(crate) fn turn_active(&self) -> bool {
         self.turn_active
+    }
+
+    /// Whether a turn is open or a submitted input may still open one.
+    pub(crate) fn in_flight(&self) -> bool {
+        self.turn_active || !self.pending_inputs.is_empty()
+    }
+
+    /// The input that opened the latest turn.
+    pub(crate) fn turn_input(&self) -> Option<&Input> {
+        self.turn_input.as_ref()
     }
 
     /// Submit input and register its acknowledgement. Opening-turn inputs ack
@@ -207,20 +221,11 @@ impl Coordinator {
         self.hold_run_id
     }
 
-    /// Keep the current Run id on the next `ExecutionStarted` instead of
-    /// minting a fresh one — used when re-driving the same Turn (a
-    /// transient-error retry), so the retried attempt continues the same Run
-    /// the backend maps to the Turn.
-    pub(crate) fn reuse_run_on_next_start(&mut self) {
-        self.hold_run_id = true;
-    }
-
-    /// Resume an interrupted turn under its original Run id: the next
+    /// Resume an interrupted or failed turn under its original Run id: the next
     /// `ExecutionStarted` adopts `run_id` instead of minting a fresh one.
     ///
-    /// Maps the recovery run's events and terminal close back onto the
-    /// interrupted turn instead of forking a new one the reaper would later
-    /// orphan.
+    /// Maps the re-driven run's events and terminal close back onto that turn
+    /// instead of forking a new one the reaper would later orphan.
     pub(crate) fn resume_run(&mut self, run_id: String) {
         self.run_id = run_id;
         self.hold_run_id = true;
@@ -269,6 +274,7 @@ impl Coordinator {
                     Cause::Input(input) => Some(input),
                     Cause::Internal => None,
                 };
+                self.keep_turn_input();
                 self.hold_run_id = false;
                 // The state machine enters the turn *before* the events say it
                 // has: a reader that catches the gap sees a not-yet-started
@@ -314,6 +320,7 @@ impl Coordinator {
             Signal::SlashCommands(commands) => self.publish_slash_commands(commands).await,
             Signal::PromptSuggestion { text } => self.publish_prompt_suggestion(text).await,
             Signal::ExecutionFinished { outcome } => {
+                self.settle_unaccepted_opening();
                 self.drop_accepted_injected_acks("execution finished before non-terminal output");
                 // Leave the turn *before* the events say it ended, mirroring the
                 // open ordering: the observable gap must stay the harmless
@@ -386,6 +393,20 @@ impl Coordinator {
         opened
     }
 
+    /// Keep the input behind the turn that just opened. A context recovery keeps
+    /// its input's id and has already kept the original one.
+    fn keep_turn_input(&mut self) {
+        let Some(id) = &self.opening_input else {
+            return;
+        };
+        if self.turn_input.as_ref().is_some_and(|kept| &kept.id == id) {
+            return;
+        }
+        if let Some(input) = self.pending_inputs.get(id) {
+            self.turn_input = Some(input.clone());
+        }
+    }
+
     /// Move the state machine into the turn this signal opened, and mint that
     /// turn's cancellation token, so `agent_state.stop()` cancels it and the
     /// run loop's cancellation arm turns that into a harness cancel. `None`
@@ -441,6 +462,20 @@ impl Coordinator {
                 reason,
                 "run ack dropped: receiver closed before delivery"
             );
+        }
+    }
+
+    /// Settle the opening input of an execution that ended without accepting it.
+    ///
+    /// The ack is sent rather than dropped: the input's turn already ran, so a
+    /// redelivery would run the same text beside the turn's own retry.
+    fn settle_unaccepted_opening(&mut self) {
+        let Some(input) = self.opening_input.take() else {
+            return;
+        };
+        self.pending_inputs.remove(&input);
+        if let Some(ack) = self.pending_acks.remove(&input) {
+            self.send_run_ack(input, ack, "execution finished");
         }
     }
 
@@ -608,6 +643,12 @@ impl Coordinator {
             )
             .await;
 
+        // A retry of the recovered turn resumes the session this one opens, so
+        // it replays the person's own text rather than the recovery prompt.
+        self.turn_input = Some(Input {
+            resume: None,
+            ..original.clone()
+        });
         let recovery = recovery_input(original, &self.task_id);
         self.pending_inputs.insert(input.clone(), recovery.clone());
         if self.harness.submit(recovery).await.is_err() {

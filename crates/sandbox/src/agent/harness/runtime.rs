@@ -147,13 +147,27 @@ impl HarnessRuntime {
     /// the list end immediately at EOF.
     #[cfg(test)]
     pub(crate) fn scripted_sequence(scripts: Vec<Script>) -> Self {
+        Self::scripted_sequence_recording(scripts, scripted::InputRecorder::default())
+    }
+
+    /// Like [`HarnessRuntime::scripted_sequence`] but records every submitted
+    /// [`Input`].
+    #[cfg(test)]
+    pub(crate) fn scripted_sequence_recording(
+        scripts: Vec<Script>,
+        recorder: scripted::InputRecorder,
+    ) -> Self {
         let (submit_tx, submit_rx) = mpsc::channel(SUBMIT_CAPACITY);
         let (cancel_tx, cancel_rx) = mpsc::channel(1);
         let (signal_tx, signal_rx) = mpsc::channel(SIGNAL_CAPACITY);
 
         let mut scripts = std::collections::VecDeque::from(scripts);
-        let factory =
-            move || scripted::ScriptedProcess::new(scripts.pop_front().unwrap_or_default());
+        let factory = move || {
+            scripted::ScriptedProcess::new_recording(
+                scripts.pop_front().unwrap_or_default(),
+                recorder.clone(),
+            )
+        };
         supervise(tokio::spawn(driver::run(
             factory, submit_rx, cancel_rx, signal_tx,
         )));

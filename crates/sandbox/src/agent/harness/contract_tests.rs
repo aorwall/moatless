@@ -351,6 +351,24 @@ async fn cancellation_during_a_blocking_open_rejects_the_input() {
     );
 }
 
+/// A Stop sent right behind its input finds both waiting: the driver must not
+/// drop the cancel as idle and then run the input.
+#[tokio::test]
+async fn cancellation_right_after_a_submit_rejects_the_input() {
+    let mut harness = HarnessRuntime::scripted(Script::new(vec![
+        Step::SessionReady(SessionId("s".into())),
+        Step::AcceptInput,
+        Step::Completed,
+    ]));
+    harness.submit(Input::text("in-1", "hi")).await.unwrap();
+    harness.cancel();
+
+    assert!(matches!(
+        harness.next_signal().await,
+        Some(Signal::InputRejected { input, reason: Rejection::Cancelled }) if input.0 == "in-1"
+    ));
+}
+
 #[tokio::test]
 async fn cancellation_while_idle_is_a_noop() {
     let script = Script::new(vec![
@@ -717,6 +735,36 @@ async fn a_queued_injection_not_consumed_before_settling_opens_the_next_executio
         matches!(&signals[0], Signal::ExecutionStarted{cause:Cause::Input(id),..} if id.0 == "late")
     );
     assert!(matches!(&signals[1], Signal::InputAccepted{input} if input.0 == "late"));
+}
+
+/// The failed turn may be retried, and an input that opened the next execution
+/// would take the retry's place.
+#[tokio::test]
+async fn a_failed_execution_hands_back_an_injection_it_did_not_consume() {
+    let mut harness = HarnessRuntime::scripted_sequence(vec![
+        Script::injecting(vec![
+            Step::SessionReady(SessionId("first".into())),
+            Step::AcceptInput,
+            Step::AwaitInput,
+            Step::Failed(failure(ErrorClass::ProcessExit)),
+        ]),
+        Script::new(vec![Step::Completed]),
+    ]);
+    harness.submit(Input::text("first", "go")).await.unwrap();
+    harness.next_signal().await.unwrap();
+    harness.next_signal().await.unwrap();
+    harness.submit(Input::text("late", "steer")).await.unwrap();
+
+    assert!(matches!(
+        harness.next_signal().await,
+        Some(Signal::InputRejected { input, reason: Rejection::Cancelled }) if input.0 == "late"
+    ));
+    assert!(matches!(
+        harness.next_signal().await,
+        Some(Signal::ExecutionFinished {
+            outcome: Outcome::Failed(_)
+        })
+    ));
 }
 
 #[tokio::test]
