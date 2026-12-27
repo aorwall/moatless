@@ -9,6 +9,7 @@
 mod common;
 
 mod auth_operations_test;
+mod auto_close_test;
 mod closed_terminal_test;
 mod event_subscriptions_test;
 mod orphan_gc_test;

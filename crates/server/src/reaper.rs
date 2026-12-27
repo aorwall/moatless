@@ -14,7 +14,7 @@ use std::time::Duration;
 
 use chrono::{DateTime, Utc};
 use moatless_types::sandbox::AgentStatus;
-use moatless_types::task::{TaskSubType, TaskTurnSubType};
+use moatless_types::task::TaskTurnSubType;
 use tokio::task::JoinHandle;
 use tokio_util::sync::CancellationToken;
 use tracing::{debug, info, warn};
@@ -29,14 +29,13 @@ use crate::event_handler::agent_handlers::AgentErrorPorts;
 use moatless_core::config::Config;
 use moatless_core::events::EventPublisher;
 use moatless_core::leader::LeaderGuard;
-use moatless_loops::bindings::operations::Bindings;
 use moatless_ports::sandbox::SandboxLifecycle;
 use moatless_tasks::agent_event::AgentEvent;
 use moatless_tasks::message::operations::Messages;
+use moatless_tasks::task::closer::TaskCloser;
 use moatless_tasks::task::loop_failures::LoopFailures;
 use moatless_tasks::task::models::SandboxDesiredState;
 use moatless_tasks::task::models::SandboxStopReason;
-use moatless_tasks::task::models::TaskPatch;
 use moatless_tasks::task::models::TaskStatus;
 use moatless_tasks::task::operations::TaskCommands;
 use moatless_tasks::task_event::operations::TaskEvents;
@@ -47,7 +46,6 @@ use moatless_tasks::task_turn::models::UnclosedTurn;
 use moatless_tasks::task_turn::operations::TaskTurns;
 use moatless_types::access_control::ScopeContext;
 use moatless_types::event::EventType;
-use moatless_types::sandbox::ArchiveRetention;
 use sandbox_proto::client::SandboxConnector;
 
 /// Minimum age of a stuck `active` turn before the reaper reconciles it.
@@ -101,7 +99,7 @@ pub struct TaskReaper {
     task_turns: Arc<TaskTurns>,
     task_events: Arc<TaskEvents>,
     sandbox: Arc<dyn SandboxLifecycle>,
-    task_bindings: Arc<Bindings>,
+    closer: Arc<TaskCloser>,
     events: Option<Arc<dyn EventPublisher>>,
     config: Arc<Config>,
     agent_error: AgentErrorPorts,
@@ -131,7 +129,7 @@ impl TaskReaper {
         task_turns: Arc<TaskTurns>,
         task_events: Arc<TaskEvents>,
         sandbox: Arc<dyn SandboxLifecycle>,
-        task_bindings: Arc<Bindings>,
+        closer: Arc<TaskCloser>,
         events: Option<Arc<dyn EventPublisher>>,
         config: Arc<Config>,
         agent_error: AgentErrorPorts,
@@ -146,7 +144,7 @@ impl TaskReaper {
             task_turns,
             task_events,
             sandbox,
-            task_bindings,
+            closer,
             events,
             config,
             agent_error,
@@ -714,8 +712,8 @@ impl TaskReaper {
                 .copied()
                 .unwrap_or(snapshot.default_close_after_settled_days);
 
-            // Close supersedes stop — `auto_close_task` calls `cleanup`, which
-            // tears down the Deployment regardless of whether it was scaled to 0.
+            // Close supersedes stop: it removes the sandbox whether or not one
+            // is running.
             if decide_close(close_after_settled_days, settled_at, snapshot.now)
                 == CloseDecision::Close
             {
@@ -725,9 +723,10 @@ impl TaskReaper {
                     settled_at = ?settled_at,
                     "Auto-closing settled task"
                 );
-                self.auto_close_task(task_id).await;
-                closed.insert(task_id.clone());
-                stats.closed += 1;
+                if auto_close_task(&self.closer, task_id).await {
+                    closed.insert(task_id.clone());
+                    stats.closed += 1;
+                }
                 continue;
             }
 
@@ -1473,76 +1472,26 @@ fn reconcile_error_event(turn: &UnclosedTurn) -> AgentEvent {
     }
 }
 
-impl TaskReaper {
-    /// Mirror of [`moatless_tasks::task::handlers::close_task`] for unattended
-    /// use; every step logs on failure but never propagates, so the reaper
-    /// loop never panics.
-    ///
-    /// Unlike [`moatless_tasks::task::closer::TaskCloser::close_single`],
-    /// this lacks an already-Closed idempotence guard.
-    async fn auto_close_task(&self, task_id: &str) {
-        #[expect(
-            clippy::disallowed_methods,
-            reason = "the reaper acts across all task owners"
-        )]
-        let sys_ctx = ScopeContext::system();
+/// Close a Task settled past its TTL, and whether it closed.
+///
+/// Never propagates a failure: the Task stays open for the next cycle, and the
+/// Tasks after it in this one still get their turn.
+pub async fn auto_close_task(closer: &TaskCloser, task_id: &str) -> bool {
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "the reaper acts across all task owners"
+    )]
+    let sys_ctx = ScopeContext::system();
 
-        let agent_profile = match self.tasks.find_by_id(task_id, &sys_ctx).await {
-            Ok(Some(row)) => Some(row.agent_profile),
-            Ok(None) => {
-                warn!(task_id, "auto-close: task vanished mid-cycle");
-                return;
-            }
-            Err(e) => {
-                warn!(task_id, error = %e, "auto-close: find_by_id failed");
-                return;
-            }
-        };
-
-        // Commit `Closed` before teardown: a concurrent `auto_provision` or
-        // `get_pending_messages` then sees `Closed` and bails, so a teardown
-        // failure below can't leave the task non-terminal.
-        if let Err(e) = self
-            .tasks
-            .update_task(
-                task_id,
-                &TaskPatch {
-                    status: Some(TaskStatus::Closed),
-                    ..Default::default()
-                },
-                &sys_ctx,
-            )
-            .await
-        {
-            warn!(task_id, error = %e, "auto-close: update_task failed");
-            return;
+    match closer.close_for(&sys_ctx, task_id).await {
+        Ok(()) => {
+            info!(task_id, "Task auto-closed (settled past TTL)");
+            true
         }
-
-        // Remove the sandbox (best-effort; `Closed` already persisted). Lifecycle
-        // issues the graceful agent stop and retains S3 archives per config so an
-        // auto-closed task stays revivable.
-        let retention = ArchiveRetention::on_close(self.config.sandbox.retain_storage_on_close);
-        if let Err(e) = self.sandbox.remove(task_id, retention).await {
-            warn!(task_id, error = %e, "auto-close: sandbox remove failed (continuing)");
+        Err(e) => {
+            warn!(task_id, error = %e, "auto-close failed; the next cycle retries it");
+            false
         }
-
-        // A closed task is terminal — deactivate its bindings so inbound comments
-        // don't resurrect it. Best-effort; the runtime guards are the backstop.
-        if let Err(e) = self.task_bindings.deactivate_for_task(task_id).await {
-            warn!(task_id, error = %e, "auto-close: failed to deactivate bindings");
-        }
-
-        if let (Some(events), Some(at)) = (&self.events, agent_profile) {
-            events
-                .publish_task_event(
-                    task_id,
-                    TaskSubType::Closed,
-                    Some(at.as_str()),
-                    serde_json::json!({}),
-                )
-                .await;
-        }
-        info!(task_id, "Task auto-closed (settled past TTL)");
     }
 }
 

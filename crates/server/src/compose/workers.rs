@@ -63,7 +63,7 @@ pub(crate) fn task_reaper(
         app_state.task_turns.clone(),
         app_state.task_events.clone(),
         app_state.sandbox.clone(),
-        app_state.task_bindings.clone(),
+        app_state.task_closer.clone(),
         app_state.events.clone(),
         app_state.config.clone(),
         app_state.into(),
