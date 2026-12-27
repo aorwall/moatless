@@ -271,3 +271,101 @@ async fn a_checked_save_is_refused_by_a_sandbox_too_old_to_check() {
     assert!(error["message"].as_str().unwrap().contains("Redeploy"));
     assert_eq!(calls, ["WriteFileIfUnchanged"]);
 }
+
+/// A Sandbox that serves nothing and keeps the message each call carried.
+struct RecordingSandbox {
+    messages: std::sync::Mutex<Vec<Vec<u8>>>,
+    url: String,
+}
+
+impl RecordingSandbox {
+    async fn start() -> Arc<Self> {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let sandbox = Arc::new(Self {
+            messages: std::sync::Mutex::default(),
+            url: format!("http://{}", listener.local_addr().unwrap()),
+        });
+        let served = sandbox.clone();
+        let router =
+            axum::Router::new().fallback(move |request: axum::extract::Request| async move {
+                let body = axum::body::to_bytes(request.into_body(), usize::MAX)
+                    .await
+                    .unwrap();
+                served.messages.lock().unwrap().push(body.to_vec());
+                tonic::Status::unimplemented("recorded").into_http::<tonic::body::Body>()
+            });
+        tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
+        sandbox
+    }
+}
+
+#[async_trait]
+impl SandboxConnector for RecordingSandbox {
+    async fn sandbox_client(
+        &self,
+        _task_id: &str,
+    ) -> Result<sandbox_proto::client::SandboxClient, SandboxError> {
+        sandbox_proto::client::SandboxClient::connect(&self.url)
+            .map_err(|e| SandboxError::GrpcClient(e.to_string()))
+    }
+}
+
+/// The messages the Sandbox got for one request naming `path`.
+async fn sandbox_messages(tag: &str, path: &str) -> Vec<String> {
+    let mut conversations = MockConversationDao::new();
+    conversations
+        .expect_readable_by_id()
+        .returning(|_, id| Ok(Some(crate::dao::running_conversation(id))));
+    conversations
+        .expect_writes_conversation()
+        .returning(|_, _| Ok(true));
+    let sandbox = RecordingSandbox::start().await;
+    let mut state = state_reading(conversations, MockWorkspaceListing::new());
+    state.sandboxes = sandbox.clone();
+    let payload = json!({
+        "cwd": "/moatless/tasks/task-a",
+        "relativePath": path, "directoryPath": path, "contents": "mine",
+        "line": 1, "column": 1,
+        "sourceKind": "working-tree", "changeType": "change",
+        "oldPath": path, "newPath": path,
+    });
+    connection()
+        .exchange(&request("12", tag, payload), &state, &viewer())
+        .await;
+    let messages = sandbox.messages.lock().unwrap();
+    messages
+        .iter()
+        .map(|message| String::from_utf8_lossy(message).into_owned())
+        .collect()
+}
+
+/// `notes.md ` is a file of its own, beside `notes.md`.
+#[tokio::test]
+async fn a_path_reaches_the_sandbox_with_the_spaces_in_its_name() {
+    for tag in [
+        "projects.listEntries",
+        "projects.readFile",
+        "projects.writeFile",
+        "projects.goToDefinition",
+        "review.getDiffFileContents",
+    ] {
+        let messages = sandbox_messages(tag, " notes.md ").await;
+        assert!(
+            messages.iter().any(|sent| sent.contains(" notes.md ")),
+            "{tag} asked for {messages:?}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn an_all_blank_file_path_is_refused_before_the_sandbox() {
+    for tag in [
+        "projects.readFile",
+        "projects.writeFile",
+        "projects.goToDefinition",
+        "review.getDiffFileContents",
+    ] {
+        let messages = sandbox_messages(tag, "  ").await;
+        assert!(messages.is_empty(), "{tag} asked for {messages:?}");
+    }
+}

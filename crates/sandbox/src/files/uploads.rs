@@ -122,11 +122,10 @@ pub fn failed_upload_note(failed: &[(String, String)]) -> Option<String> {
 /// Strip path separators from an upload's user-supplied filename. Backend
 /// records arbitrary user input; we only need a leaf name on disk.
 fn sanitize_filename(filename: &str) -> Result<String, UploadFetchError> {
-    let trimmed = filename.trim();
-    if trimmed.is_empty() {
+    if filename.trim().is_empty() {
         return Err(UploadFetchError::EmptyFilename);
     }
-    let leaf = Path::new(trimmed)
+    let leaf = Path::new(filename)
         .file_name()
         .and_then(|s| s.to_str())
         .map(std::string::ToString::to_string)
@@ -153,6 +152,13 @@ mod tests {
         assert_eq!(sanitize_filename("../foo.json").unwrap(), "foo.json");
         assert_eq!(sanitize_filename("/etc/passwd").unwrap(), "passwd");
         assert_eq!(sanitize_filename("dir/sub/file.txt").unwrap(), "file.txt");
+    }
+
+    /// The prompt names the file as it was uploaded, so the name on disk is
+    /// that one.
+    #[test]
+    fn sanitize_filename_keeps_the_spaces_in_a_name() {
+        assert_eq!(sanitize_filename("notes.md ").unwrap(), "notes.md ");
     }
 
     #[test]

@@ -101,18 +101,16 @@ pub async fn diff_file_contents(
         Some("branch-range") => sandbox_proto::GitDiffScope::Branch,
         _ => return refused("Only the working tree and branch range can be expanded."),
     };
-    let path = |path: &Option<String>| {
-        path.as_deref()
-            .map(str::trim)
-            .filter(|path| !path.is_empty())
-            .map(str::to_string)
-    };
-    let (Some(old_path), Some(new_path)) = (path(&input.old_path), path(&input.new_path)) else {
+    let nonblank = |value: &Option<String>| value.clone().filter(|value| !value.trim().is_empty());
+    let (Some(old_path), Some(new_path)) = (nonblank(&input.old_path), nonblank(&input.new_path))
+    else {
         return refused("A file read needs an oldPath and a newPath.");
     };
     let change_type = input.change_type.as_deref();
     let base_ref = match scope {
-        sandbox_proto::GitDiffScope::Branch => path(&input.base_ref),
+        sandbox_proto::GitDiffScope::Branch => {
+            nonblank(&input.base_ref).map(|base| base.trim().to_string())
+        }
         _ => None,
     };
 

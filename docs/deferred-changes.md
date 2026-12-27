@@ -995,6 +995,7 @@ of its own.
 | Deferred | Anchor | Entry condition |
 |---|---|---|
 | A `~/` link in a T3 thread does not open | `crates/t3code/src/rpc/config.rs::server_config` omits `homeDirectory`, so the client leaves the path unresolved. `crates/sandbox/src/files/path.rs::validate_path` refuses a path outside the workspace, and `crates/t3code/src/checkout.rs::rooted_match` can answer one with a workspace file it ends on (`~/README.md` with a root `README.md`). The home is `/home/moatless` in the Docker and Kubernetes images, and one per Task under `SANDBOX_PROVIDER=local` | When a person asks to open home files from a thread and approves wider file access: `$HOME` also holds credentials, so it needs an allow-list. Then send `homeDirectory`, except under the local provider |
+| An asset URL cannot name a file whose name begins or ends in a space | T3 Code's `packages/contracts/src/assets.ts::AssetResource` trims `path` before it is sent, so `crates/t3code/src/assets.rs::create_url` is asked about `clip.png` for `clip.png `. Every other file path arrives as written | When upstream stops trimming it, or someone cannot preview or download such a file. The client's schema is the fix; the backend takes the path as sent |
 
 ## Image sizes and cut-off output in T3
 

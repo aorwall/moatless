@@ -182,9 +182,10 @@ const SEARCH_CONTENTS_MAX: usize = 500;
 /// The contract's `FILESYSTEM_METADATA_BATCH_LIMIT`.
 const FILESYSTEM_METADATA_BATCH_LIMIT: usize = 64;
 
-/// `relative_path` trimmed, or `None` when that leaves nothing.
+/// `relative_path` as sent, since a name may begin or end in spaces, or `None`
+/// when it is blank.
 fn relative_path(relative_path: Option<&str>) -> Option<&str> {
-    relative_path.map(str::trim).filter(|path| !path.is_empty())
+    relative_path.filter(|path| !path.trim().is_empty())
 }
 
 pub(super) async fn projects_list_entries(request: Request<ProjectListEntriesInput>) -> Vec<Value> {
@@ -204,7 +205,7 @@ pub(super) async fn projects_list_entries(request: Request<ProjectListEntriesInp
             &identity,
         )];
     };
-    let directory = payload.directory_path.as_deref().map(str::trim);
+    let directory = payload.directory_path.as_deref();
     match files::list_entries(
         &state.reads,
         state.file_sources(),

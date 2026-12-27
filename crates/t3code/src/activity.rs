@@ -484,8 +484,7 @@ fn collect_changed_files(value: &Value, files: &mut Vec<String>, depth: usize) {
         let Some(path) = fields.get(key).and_then(Value::as_str) else {
             continue;
         };
-        let path = path.trim();
-        if !path.is_empty() && !files.iter().any(|held| held == path) {
+        if !path.trim().is_empty() && !files.iter().any(|held| held == path) {
             files.push(path.to_string());
             if files.len() >= MAX_PROJECTED_FILES {
                 return;
@@ -539,6 +538,14 @@ mod tests {
             is_error: false,
             created_at: Utc::now(),
         }
+    }
+
+    #[test]
+    fn a_changed_file_keeps_the_spaces_in_its_name() {
+        let mut files = Vec::new();
+        let edits = json!([{ "path": "notes.md " }, { "path": "notes.md" }, { "path": " " }]);
+        collect_changed_files(&edits, &mut files, 0);
+        assert_eq!(files, ["notes.md ", "notes.md"]);
     }
 
     /// Each spelling is the one the client's own deriver matches on. A kind
