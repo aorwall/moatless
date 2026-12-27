@@ -34,6 +34,25 @@ impl InboxService {
         dao::submit(tx, &item).await
     }
 
+    /// See [`dao::lock_task`].
+    pub(crate) async fn lock_task(
+        &self,
+        tx: &mut Transaction<'_, Postgres>,
+        task_id: &str,
+    ) -> Result<(), sqlx::Error> {
+        dao::lock_task(tx, task_id).await
+    }
+
+    /// See [`dao::answer_to`].
+    pub(crate) async fn answer_to(
+        &self,
+        tx: &mut Transaction<'_, Postgres>,
+        task_id: &str,
+        tool_use_id: &str,
+    ) -> Result<Option<serde_json::Value>, sqlx::Error> {
+        dao::answer_to(tx, task_id, tool_use_id).await
+    }
+
     /// See [`dao::pending`].
     pub(crate) async fn pending(
         &self,

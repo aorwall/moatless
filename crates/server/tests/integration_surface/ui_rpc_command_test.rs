@@ -37,6 +37,7 @@ use common::{
     make_workspace_row, test_app_state,
 };
 
+mod one_answer;
 mod output_schema;
 mod pasted_secrets;
 mod settle_scripts;

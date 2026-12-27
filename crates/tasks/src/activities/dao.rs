@@ -2,11 +2,13 @@
 //! model serves. The Projector writes them (`conversation::dao`).
 
 use chrono::{DateTime, Utc};
-use moatless_types::activity::ActivityStatus;
+use moatless_types::activity::{ActivityKind, ActivityStatus};
 use serde_json::Value;
 use sqlx::{Row, postgres::PgRow};
 
 use moatless_core::db::DbPool;
+
+use crate::inbox::models::InboxStatus;
 pub(crate) use moatless_types::activity::Activity;
 /// The kinds this build can decode, as SQL. A row with an unlisted kind is
 /// skipped rather than failing the whole read. Must list every `ActivityKind`,
@@ -305,6 +307,42 @@ pub(crate) async fn settled_calls(
     .bind(task_id)
     .bind(tool_use_ids)
     .fetch_all(pool)
+    .await
+}
+
+/// Whether the call `tool_use_id` has an outcome that still stands: the agent's
+/// own result, or a message that answered it. Cancelling or rewinding the
+/// message leaves the call settled, so its status alone does not say.
+pub(crate) async fn has_standing_outcome(
+    tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+    task_id: &str,
+    tool_use_id: &str,
+) -> Result<bool, sqlx::Error> {
+    sqlx::query_scalar(
+        r#"SELECT EXISTS (
+               SELECT 1 FROM conversation_activities a
+                WHERE a.task_id = $1 AND a.tool_use_id = $2 AND a.status <> $3
+                  AND (a.frozen
+                       OR EXISTS (
+                           SELECT 1 FROM trajectory_events e
+                            WHERE e.id = a.result_event_id
+                              AND NOT EXISTS (
+                                  SELECT 1 FROM task_rewound_turns r
+                                   WHERE r.task_id = a.task_id
+                                     AND r.turn_number = e.turn_number))
+                       OR EXISTS (
+                           SELECT 1 FROM conversation_activities answer
+                             JOIN task_inbox i ON i.id = answer.inbox_id
+                            WHERE answer.task_id = a.task_id AND answer.kind = $4
+                              AND answer.payload ->> 'requestId' = a.tool_use_id
+                              AND i.status = ANY($5))))"#,
+    )
+    .bind(task_id)
+    .bind(tool_use_id)
+    .bind(ActivityStatus::InProgress.as_str())
+    .bind(ActivityKind::UserInputResolved.as_str())
+    .bind(&InboxStatus::STANDING_WIRE[..])
+    .fetch_one(&mut **tx)
     .await
 }
 

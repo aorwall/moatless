@@ -199,8 +199,11 @@ pub enum InboxStatus {
 }
 
 impl InboxStatus {
+    /// The statuses of an item a conversation still holds.
+    pub const STANDING_WIRE: [&'static str; 2] = [Self::Pending.as_str(), Self::Delivered.as_str()];
+
     /// The `task_inbox.status` value.
-    pub fn as_str(self) -> &'static str {
+    pub const fn as_str(self) -> &'static str {
         match self {
             Self::Pending => "pending",
             Self::Delivered => "delivered",

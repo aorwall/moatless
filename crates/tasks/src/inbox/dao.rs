@@ -8,7 +8,21 @@ use moatless_types::event::EventType;
 use moatless_types::sandbox::SandboxDesiredState;
 use moatless_types::task::{TaskStatus, TaskTurnSubType, TurnStatus};
 
-use super::models::{DeliveryOptions, InboxItem, InboxRow, NewInboxItem, RunStamp};
+use super::models::{DeliveryOptions, InboxItem, InboxRow, InboxStatus, NewInboxItem, RunStamp};
+
+/// Locks the Task's row until `tx` ends. Take it before the INSERT's FK lock
+/// rather than upgrading that one, or two senders deadlock; Sandbox and feed
+/// locks follow it.
+pub(crate) async fn lock_task(
+    tx: &mut Transaction<'_, Postgres>,
+    task_id: &str,
+) -> Result<(), sqlx::Error> {
+    sqlx::query("SELECT task_id FROM tasks WHERE task_id = $1 FOR UPDATE")
+        .bind(task_id)
+        .execute(&mut **tx)
+        .await?;
+    Ok(())
+}
 
 /// Inserts `item`, or returns `None` when its id or its Adapter message id is
 /// already stored: a redelivery, which must not wake the Sandbox again.
@@ -19,12 +33,7 @@ pub(crate) async fn submit(
     let consumes_context = item.answers_tool_use_id.is_none()
         && !matches!(item.origin, super::models::InboxOrigin::Sandbox);
     if consumes_context {
-        // Lock before the INSERT's FK lock rather than upgrading it: concurrent
-        // consumers could deadlock. Sandbox and feed locks follow this one.
-        sqlx::query("SELECT task_id FROM tasks WHERE task_id = $1 FOR UPDATE")
-            .bind(&item.task_id)
-            .execute(&mut **tx)
-            .await?;
+        lock_task(tx, &item.task_id).await?;
     }
     let origin = &item.origin;
     let channel = origin.channel();
@@ -177,6 +186,28 @@ pub(crate) async fn delivered_in_turn(
     .fetch_all(pool)
     .await?;
     rows.into_iter().map(InboxItem::try_from).collect()
+}
+
+/// The `tool_response` of the answer `tool_use_id` already has, waiting or
+/// delivered. A cancelled or rewound one reached no conversation that still
+/// stands.
+pub(crate) async fn answer_to(
+    tx: &mut Transaction<'_, Postgres>,
+    task_id: &str,
+    tool_use_id: &str,
+) -> Result<Option<serde_json::Value>, sqlx::Error> {
+    sqlx::query_scalar(
+        r#"SELECT COALESCE(delivery_options -> 'toolResponse', 'null'::jsonb)
+             FROM task_inbox
+            WHERE task_id = $1 AND answers_tool_use_id = $2 AND status = ANY($3)
+            ORDER BY created_at
+            LIMIT 1"#,
+    )
+    .bind(task_id)
+    .bind(tool_use_id)
+    .bind(&InboxStatus::STANDING_WIRE[..])
+    .fetch_optional(&mut **tx)
+    .await
 }
 
 pub(crate) async fn find(pool: &DbPool, id: Uuid) -> Result<Option<InboxItem>, sqlx::Error> {

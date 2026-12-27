@@ -1414,9 +1414,11 @@ fn send_refusal(task_id: &str, error: MessageError) -> CommandRefusal {
             message: "This task is closed and cannot take new messages.".to_string(),
         },
         MessageError::BadRequest(message) => CommandRefusal::Rejected { message },
-        limit @ MessageError::SpendLimit { .. } => CommandRefusal::Rejected {
-            message: limit.to_string(),
-        },
+        refused @ (MessageError::SpendLimit { .. } | MessageError::AlreadyAnswered) => {
+            CommandRefusal::Rejected {
+                message: refused.to_string(),
+            }
+        }
         other => {
             tracing::warn!(error = %other, task_id, "T3 send failed");
             CommandRefusal::Failed {

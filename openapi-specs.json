@@ -8338,7 +8338,7 @@
             }
           },
           "409": {
-            "description": "Task is closed",
+            "description": "Task is closed, or the question already has another answer",
             "content": {
               "application/json": {
                 "schema": {

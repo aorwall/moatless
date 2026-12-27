@@ -1112,6 +1112,8 @@ pub trait ThreadCommandSink: Send + Sync {
         expected: GroupExpectation,
     ) -> Result<(), CommandRefusal>;
 
+    /// Give a question its one answer. Refuses another answer to it, and takes
+    /// a repeat of the same one.
     async fn answer_question(
         &self,
         viewer: &ScopeContext,

@@ -1103,13 +1103,6 @@ async fn respond(
         .ok_or_else(|| CommandRefusal::Rejected {
             message: "That request is not one this thread is waiting on.".to_string(),
         })?;
-    if call.settled {
-        // Answered already — by someone else, or from another client. Saying so
-        // is the honest report; a send failure would be a different fact.
-        return Err(CommandRefusal::Rejected {
-            message: "That request has already been answered.".to_string(),
-        });
-    }
 
     let dismissed = command.get("dismissed").and_then(Value::as_bool) == Some(true);
     let answers = answers_by_question(command.get("answers"));

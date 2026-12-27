@@ -29,7 +29,7 @@ use std::sync::Arc;
     responses(
         (status = 200, description = "Message sent", body = SendMessageResponse),
         (status = 404, description = "Task not found", body = moatless_api_schemas::error::ErrorBody),
-        (status = 409, description = "Task is closed", body = moatless_api_schemas::error::ErrorBody)
+        (status = 409, description = "Task is closed, or the question already has another answer", body = moatless_api_schemas::error::ErrorBody)
     )
 )]
 pub async fn send_message(

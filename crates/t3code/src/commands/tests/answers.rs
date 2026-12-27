@@ -92,26 +92,6 @@ async fn an_answer_to_a_call_that_was_never_stored_is_refused() {
     assert!(calls.is_empty());
 }
 
-/// The call came back already — from another client, or from a second person.
-/// Sending a second answer would reach an agent that has moved on.
-#[tokio::test]
-async fn an_answer_to_a_settled_call_is_refused() {
-    let (result, calls) = run_answering(
-        answer(json!({ "q": "yes" })),
-        Some(InteractiveCall {
-            tool_name: mapping::QUESTION_TOOL.to_string(),
-            settled: true,
-            questions: vec!["q".to_string()],
-        }),
-    )
-    .await;
-    assert!(
-        matches!(result, Err(CommandRefusal::Rejected { .. })),
-        "{result:?}"
-    );
-    assert!(calls.is_empty());
-}
-
 /// Dismissing answers the call so the agent can go on, saying that nobody
 /// chose: every question gets the same reply, and a plan is rejected.
 #[tokio::test]

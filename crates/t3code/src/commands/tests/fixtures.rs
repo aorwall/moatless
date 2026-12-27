@@ -889,7 +889,6 @@ pub(super) fn conversations(found: Option<Conversation>) -> MockConversationDao 
 pub(super) fn asked(tool_name: &str) -> InteractiveCall {
     InteractiveCall {
         tool_name: tool_name.to_string(),
-        settled: false,
         questions: vec!["q".to_string()],
     }
 }

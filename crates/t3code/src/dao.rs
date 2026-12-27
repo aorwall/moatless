@@ -38,9 +38,6 @@ use moatless_tasks::task_listing::{PressuredSandbox, READABLE_STATUSES, TaskList
 pub struct InteractiveCall {
     /// The tool that asked, as the call recorded it.
     pub tool_name: String,
-    /// Whether it has already come back. An answer to a settled call changes
-    /// nothing, and saying so is more honest than reporting a send failure.
-    pub settled: bool,
     /// The text of each question an `AskUserQuestion` asked, in order.
     pub questions: Vec<String>,
 }
@@ -479,7 +476,6 @@ impl ConversationDao for PgConversationDao {
             .await
             .map_err(store_read)?
             .map(|activity| InteractiveCall {
-                settled: activity.is_settled(),
                 tool_name: activity.summary.clone(),
                 questions: activity
                     .tool_input()

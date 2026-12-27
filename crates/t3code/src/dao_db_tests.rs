@@ -161,7 +161,6 @@ async fn a_question_is_stored_as_a_call_and_as_the_question_it_asked(pool: PgPoo
         .unwrap()
         .expect("the call is stored");
     assert_eq!(call.tool_name, "AskUserQuestion");
-    assert!(!call.settled, "nobody has answered it yet");
 }
 
 /// A Sandbox status that restates the one before it writes nothing and spends

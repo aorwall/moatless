@@ -149,6 +149,47 @@ pub(crate) async fn queue(
     Ok(submitted)
 }
 
+/// Queues `item` as the one answer to `tool_use_id`. An answer equal to the one
+/// it has is that answer's retry and queues nothing; any other is refused.
+///
+/// The Task's row is locked before the read, so two answers cannot both find
+/// the question open.
+async fn queue_answer(
+    inbox: &InboxService,
+    item: NewInboxItem,
+    tool_use_id: &str,
+) -> Result<(), MessageError> {
+    let persist = MessageError::PersistToolResponse;
+    let mut tx = inbox.begin().await.map_err(persist)?;
+    inbox
+        .lock_task(&mut tx, &item.task_id)
+        .await
+        .map_err(persist)?;
+    let earlier = inbox
+        .answer_to(&mut tx, &item.task_id, tool_use_id)
+        .await
+        .map_err(persist)?;
+    if let Some(earlier) = earlier {
+        return if item.options.tool_response == Some(earlier) {
+            Ok(())
+        } else {
+            Err(MessageError::AlreadyAnswered)
+        };
+    }
+    // No answer in the inbox, yet a plain message answered it or the agent gave
+    // up on it.
+    if crate::activities::dao::has_standing_outcome(&mut tx, &item.task_id, tool_use_id)
+        .await
+        .map_err(persist)?
+    {
+        return Err(MessageError::AlreadyAnswered);
+    }
+    if let Some(item) = inbox.submit(&mut tx, item).await.map_err(persist)? {
+        Projector.on_inbox(&mut tx, &item).await.map_err(persist)?;
+    }
+    tx.commit().await.map_err(persist)
+}
+
 /// Who sent a message, from what its send path knows.
 fn inbox_origin(origin: &ExternalOrigin<'_>, sent_by: Option<&str>) -> InboxOrigin {
     let sent_by_owned = sent_by.map(str::to_string);
@@ -822,6 +863,7 @@ impl MessageSendService {
     /// Writes the answer twice: structured for a run still parked on the call,
     /// and restated for a resumed session, whose CLI dropped the question.
     /// `source_task_id` is the Task whose agent answered, `None` for a person.
+    /// One question takes one answer: see [`queue_answer`].
     pub async fn send_tool_response_flow(
         &self,
         task_id: &str,
@@ -878,9 +920,7 @@ impl MessageSendService {
                 (None, None) => InboxOrigin::System,
             },
         };
-        queue(&self.inbox, item)
-            .await
-            .map_err(MessageError::PersistToolResponse)?;
+        queue_answer(&self.inbox, item, tool_use_id).await?;
 
         tracing::info!(task_id = %task_id, tool_use_id = %tool_use_id, "Tool response sent");
 
@@ -1204,7 +1244,7 @@ mod db_tests {
         }
     }
 
-    fn sender(pool: &PgPool) -> MessageSendService {
+    pub(super) fn sender(pool: &PgPool) -> MessageSendService {
         MessageSendService::new(
             Arc::new(crate::message::dao::PgMessageDao(pool.clone())),
             Arc::new(crate::task::dao::store_over(pool)),
@@ -1419,3 +1459,7 @@ mod db_tests {
         );
     }
 }
+
+#[cfg(all(test, feature = "db-tests"))]
+#[path = "answer_db_tests.rs"]
+mod answer_db_tests;
