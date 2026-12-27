@@ -34,7 +34,12 @@ pub async fn create_pull_request(
     Json(req): Json<CreatePullRequestRequest>,
 ) -> Result<Json<CreatePullRequestResponse>, AdapterError> {
     service
-        .create(&auth.scope_context(), &repository_id, req)
+        .create(
+            &auth.scope_context(),
+            &repository_id,
+            req,
+            auth.sandbox_id.as_deref(),
+        )
         .await
         .map(Json)
 }
@@ -187,6 +192,7 @@ pub async fn edit_pull_request(
             number,
             req,
             caller.as_deref(),
+            auth.sandbox_id.as_deref(),
         )
         .await
         .map(Json)
@@ -221,6 +227,7 @@ pub async fn comment_on_pull_request(
             number,
             req,
             caller.as_deref(),
+            auth.sandbox_id.as_deref(),
         )
         .await
         .map(Json)

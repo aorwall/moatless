@@ -6,6 +6,7 @@
 
 use std::sync::Arc;
 
+use moatless_adapter_github_pr::api_routes::PullRequestWritePolicy;
 use moatless_adapter_model::binding::{BindReason, BindScope};
 use moatless_adapter_model::error::{AdapterError, SharedAdapterError};
 use moatless_adapter_model::footer::FOOTER_MARKER;
@@ -82,11 +83,19 @@ impl PullRequestService {
         ctx: &ScopeContext,
         repository_id: &str,
         req: CreatePullRequestRequest,
+        sandbox_id: Option<&str>,
     ) -> Result<CreatePullRequestResponse, AdapterError> {
         let target = self
             .target(ctx, repository_id, req.task_id.as_deref())
             .await?;
-        self.check(&target, PullRequestApiWrite::Create).await?;
+        self.check_write(
+            ctx,
+            sandbox_id,
+            req.task_id.as_deref(),
+            &target.repo,
+            PullRequestApiWrite::Create,
+        )
+        .await?;
         if req.draft && !target.driver.definition.capabilities.draft {
             return Err(bad_request(format!(
                 "{} does not support draft pull requests",
@@ -217,12 +226,19 @@ impl PullRequestService {
         number: u64,
         req: EditPullRequestRequest,
         caller: Option<&SandboxCaller>,
+        sandbox_id: Option<&str>,
     ) -> Result<PullRequestResponse, AdapterError> {
         let target = self
             .target(ctx, repository_id, req.task_id.as_deref())
             .await?;
-        self.check(&target, PullRequestApiWrite::Edit(number))
-            .await?;
+        self.check_write(
+            ctx,
+            sandbox_id,
+            req.task_id.as_deref(),
+            &target.repo,
+            PullRequestApiWrite::Edit(number),
+        )
+        .await?;
         self.log_write(caller, &target, number).await;
         let (token, credit) = self.writer(ctx, &target).await?;
         let body = match req.body {
@@ -253,12 +269,19 @@ impl PullRequestService {
         number: u64,
         req: PullRequestCommentRequest,
         caller: Option<&SandboxCaller>,
+        sandbox_id: Option<&str>,
     ) -> Result<PullRequestCommentResponse, AdapterError> {
         let target = self
             .target(ctx, repository_id, req.task_id.as_deref())
             .await?;
-        self.check(&target, PullRequestApiWrite::Comment(number))
-            .await?;
+        self.check_write(
+            ctx,
+            sandbox_id,
+            req.task_id.as_deref(),
+            &target.repo,
+            PullRequestApiWrite::Comment(number),
+        )
+        .await?;
         self.log_write(caller, &target, number).await;
         let (token, credit) = self.writer(ctx, &target).await?;
         let body = moatless_source_control::credit_driver(&req.body, credit.as_deref());
@@ -362,40 +385,6 @@ impl PullRequestService {
             actor,
             task,
         })
-    }
-
-    /// Refuse `write` when its task's Workspace may not make it. A write
-    /// naming no task is the caller's own, with no Workspace to scope it.
-    async fn check(&self, target: &Target, write: PullRequestApiWrite) -> Result<(), AdapterError> {
-        let Some(workspace_id) = target.task.as_ref().and_then(|t| t.workspace_id.as_deref())
-        else {
-            return Ok(());
-        };
-        let Err(refusal) = self
-            .policy
-            .check_pull_request(
-                target.driver.policy.as_ref(),
-                workspace_id,
-                target.actor.user_id(),
-                &target.repo,
-                write,
-            )
-            .await
-        else {
-            return Ok(());
-        };
-        let (method, path) = target.driver.policy.pull_request_write(&target.repo, write);
-        let request = PolicyRequest {
-            proxy: "pull_requests",
-            sandbox_id: "",
-            workspace_id,
-            method,
-            path,
-        };
-        if self.policy.refuses(&request, &refusal) {
-            return Err(SharedAdapterError::AccessDenied(refusal.message).into());
-        }
-        Ok(())
     }
 
     /// The token an edit or comment goes out with, and the profile link it
@@ -591,6 +580,57 @@ fn destination_config(target: &Target, pull_request: &PullRequestRef) -> serde_j
         "pr_number": pull_request.number,
         "url": target.driver.definition.pull_request_url(pull_request),
     })
+}
+
+#[async_trait::async_trait]
+impl PullRequestWritePolicy for PullRequestService {
+    async fn check_write(
+        &self,
+        ctx: &ScopeContext,
+        sandbox_id: Option<&str>,
+        task_id: Option<&str>,
+        repo: &SourceControlRepo,
+        write: PullRequestApiWrite,
+    ) -> Result<(), AdapterError> {
+        let Some(task_id) = sandbox_id.or(task_id) else {
+            return Ok(());
+        };
+        let task = ensure_task_access_with(self.tasks.as_ref(), ctx, task_id).await?;
+        let Some(workspace_id) = task.workspace_id.as_deref() else {
+            return Ok(());
+        };
+        let driver = self
+            .drivers
+            .for_repo(repo)
+            .await
+            .map_err(source_control_error)?;
+        let actor = write_actor(&ctx.user_id, task.run_as_user_id.as_deref());
+        let Err(refusal) = self
+            .policy
+            .check_pull_request(
+                driver.policy.as_ref(),
+                workspace_id,
+                actor.user_id(),
+                repo,
+                write,
+            )
+            .await
+        else {
+            return Ok(());
+        };
+        let (method, path) = driver.policy.pull_request_write(repo, write);
+        let request = PolicyRequest {
+            proxy: "pull_requests",
+            sandbox_id: sandbox_id.unwrap_or_default(),
+            workspace_id,
+            method,
+            path,
+        };
+        if self.policy.refuses(&request, &refusal) {
+            return Err(SharedAdapterError::AccessDenied(refusal.message).into());
+        }
+        Ok(())
+    }
 }
 
 /// The pull request `number` on `target`, `NotFound` when the host has none.

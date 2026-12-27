@@ -335,6 +335,7 @@ async fn comment(
                 task_id: task_id.map(str::to_string),
             },
             None,
+            None,
         )
         .await
         .map(|posted| posted.id);
@@ -410,6 +411,7 @@ async fn a_forgejo_pull_request_opened_for_a_task_is_bound_to_it(pool: PgPool) {
                 task_id: Some("t-fj".into()),
                 close_task_on_close: false,
             },
+            None,
         )
         .await
         .unwrap();

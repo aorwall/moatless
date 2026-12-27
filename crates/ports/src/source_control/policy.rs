@@ -132,6 +132,11 @@ pub enum PullRequestApiWrite {
     Create,
     Edit(u64),
     Comment(u64),
+    /// A threaded reply to review comment `comment` on pull request `number`.
+    Reply {
+        number: u64,
+        comment: u64,
+    },
 }
 
 /// What a GraphQL request does, as [`SourceControlPolicy::read_graphql`] reads it.
@@ -141,8 +146,9 @@ pub struct GraphqlOperations {
     pub mutations: Vec<String>,
     /// Whether it holds anything but queries.
     pub writes: bool,
-    /// The id of the node its first mutation naming one acts on.
-    pub subject: Option<String>,
+    /// The id of every node its mutations write to, each once; `None` when a
+    /// mutation's cannot be read.
+    pub nodes: Option<Vec<String>>,
     /// Whether it reads the provider's public schema and nothing else.
     pub schema_only: bool,
 }

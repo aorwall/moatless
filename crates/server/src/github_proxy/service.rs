@@ -23,6 +23,9 @@ use moatless_ports::source_control::SourceControlPolicy;
 /// GitHub's release-asset upload host, which `gh release upload` posts to.
 pub const GITHUB_UPLOADS_BASE: &str = "https://uploads.github.com";
 
+/// How many nodes GitHub reads in one `nodes(ids:)` query.
+const NODE_LOOKUP_LIMIT: usize = 100;
+
 /// The GitHub host a proxied request is for: the first segment after
 /// `/github/`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -321,26 +324,31 @@ impl GitHubProxy {
         .await
     }
 
-    /// The repository GraphQL node `id` belongs to, asked as `scope`'s own
-    /// identity and then as the App, whose installation reads a sibling
-    /// repository's node that the identity's capped token cannot; `None` when
-    /// GitHub does not say.
-    pub async fn repository_of_node(
+    /// The repository each of GraphQL `nodes` belongs to, in order, asked as
+    /// `scope`'s own identity and then as the App, whose installation reads a
+    /// sibling repository's node that the identity's capped token cannot;
+    /// `None` for one GitHub does not say.
+    pub async fn repositories_of_nodes(
         &self,
         scope: &SandboxScope,
-        id: &str,
-    ) -> Option<SourceControlRepo> {
-        if let Ok(token) = self.token(scope, None).await
-            && let Some(repository) = self.node_repository_as(&token, id).await
-        {
-            return Some(repository);
+        nodes: &[String],
+    ) -> Vec<Option<SourceControlRepo>> {
+        let mut found = vec![None; nodes.len()];
+        if nodes.is_empty() || nodes.len() > NODE_LOOKUP_LIMIT {
+            return found;
         }
-        for token in self.git_host_tokens.github_app_lookup_tokens().await {
-            if let Some(repository) = self.node_repository_as(&token, id).await {
-                return Some(repository);
+        if let Ok(token) = self.token(scope, None).await {
+            self.fill_node_repositories(&token, nodes, &mut found).await;
+        }
+        if found.iter().any(Option::is_none) {
+            for token in self.git_host_tokens.github_app_lookup_tokens().await {
+                self.fill_node_repositories(&token, nodes, &mut found).await;
+                if found.iter().all(Option::is_some) {
+                    break;
+                }
             }
         }
-        None
+        found
     }
 
     /// GitHub's answer to `document`, a `GraphqlOperations::schema_only` one
@@ -361,30 +369,63 @@ impl GitHubProxy {
         Some(request.send().await)
     }
 
-    async fn node_repository_as(&self, token: &str, id: &str) -> Option<SourceControlRepo> {
-        const QUERY: &str = "query($id: ID!) { node(id: $id) { \
+    /// Fill in each `None` of `found` whose node `token` can read.
+    async fn fill_node_repositories(
+        &self,
+        token: &str,
+        nodes: &[String],
+        found: &mut [Option<SourceControlRepo>],
+    ) {
+        const QUERY: &str = "query($ids: [ID!]!) { nodes(ids: $ids) { \
             ... on Repository { nameWithOwner } \
             ... on RepositoryNode { repository { nameWithOwner } } \
+            ... on Release { repository { nameWithOwner } } \
+            ... on DiscussionComment { discussion { repository { nameWithOwner } } } \
             ... on PullRequestReviewThread { pullRequest { repository { nameWithOwner } } } } }";
         let response = self
             .http
             .post(self.upstream_url(GitHubUpstream::Api, "/graphql"))
             .bearer_auth(token)
-            .json(&serde_json::json!({ "query": QUERY, "variables": { "id": id } }))
+            .json(&serde_json::json!({ "query": QUERY, "variables": { "ids": nodes } }))
             .send()
-            .await
-            .ok()?;
-        let json: serde_json::Value = response.json().await.ok()?;
-        let node = json.pointer("/data/node")?;
-        let slug = [
-            "/nameWithOwner",
-            "/repository/nameWithOwner",
-            "/pullRequest/repository/nameWithOwner",
-        ]
-        .iter()
-        .find_map(|pointer| node.pointer(pointer)?.as_str())?;
-        let (owner, name) = slug.split_once('/')?;
-        Some(SourceControlRepo::github(owner, name))
+            .await;
+        let (status, answer) = match response {
+            Ok(response) => (
+                response.status(),
+                response.json::<serde_json::Value>().await,
+            ),
+            Err(error) => {
+                warn!(%error, "A GitHub node lookup got no answer");
+                return;
+            }
+        };
+        let answer = match answer {
+            Ok(answer) => answer,
+            Err(error) => {
+                warn!(%status, %error, "A GitHub node lookup got no answer");
+                return;
+            }
+        };
+        if !answer
+            .pointer("/data/nodes")
+            .is_some_and(serde_json::Value::is_array)
+        {
+            let kinds: Vec<_> = answer["errors"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(|error| error["type"].as_str())
+                .collect();
+            warn!(%status, ?kinds, "A GitHub node lookup was refused");
+            return;
+        }
+        for (index, slot) in found.iter_mut().enumerate() {
+            if slot.is_none() {
+                *slot = answer
+                    .pointer(&format!("/data/nodes/{index}"))
+                    .and_then(node_repository);
+            }
+        }
     }
 
     /// The user a request from `scope` is made as, whose capabilities the
@@ -419,6 +460,20 @@ impl GitHubProxy {
             .next()
             .and_then(|placement| placement.repository))
     }
+}
+
+/// The repository in one `nodes` answer of `GitHubProxy::fill_node_repositories`.
+fn node_repository(node: &serde_json::Value) -> Option<SourceControlRepo> {
+    let slug = [
+        "/nameWithOwner",
+        "/repository/nameWithOwner",
+        "/discussion/repository/nameWithOwner",
+        "/pullRequest/repository/nameWithOwner",
+    ]
+    .iter()
+    .find_map(|pointer| node.pointer(pointer)?.as_str())?;
+    let (owner, name) = slug.split_once('/')?;
+    Some(SourceControlRepo::github(owner, name))
 }
 
 fn credential_error(error: &GitHostTokenError) -> GitHubProxyError {

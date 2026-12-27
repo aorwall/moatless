@@ -39,6 +39,10 @@ impl SourceControlPolicy for GitlabPolicy {
             PullRequestApiWrite::Comment(iid) => {
                 ("POST", format!("{base}/merge_requests/{iid}/notes"))
             }
+            PullRequestApiWrite::Reply { number, comment } => (
+                "POST",
+                format!("{base}/merge_requests/{number}/discussions/{comment}/notes"),
+            ),
         }
     }
 }

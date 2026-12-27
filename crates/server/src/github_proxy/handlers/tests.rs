@@ -752,6 +752,7 @@ async fn a_write_elsewhere_or_an_unlisted_mutation_is_refused_under_enforce() {
 /// every repository but `refused`, where `ada` lacks write access.
 fn app_issuer(refused: &'static str) -> Arc<dyn GitHostTokenIssuer> {
     let mut tokens = MockGitHostTokenIssuer::new();
+    tokens.expect_github_app_lookup_tokens().returning(Vec::new);
     tokens
         .expect_token()
         .returning(|_, _| Ok("ghu_ada".to_string()));
@@ -779,13 +780,15 @@ fn app_issuer(refused: &'static str) -> Arc<dyn GitHostTokenIssuer> {
 }
 
 /// [`proxy_under`] `enforce` for [`app_issuer`]'s driver, whose Workspace may
-/// merge and write to `owner/locked` and `owner/private` too: a write reaches
-/// `api_base` only when the policy allows it, as the App needs.
+/// merge and write to `owner/locked`, `owner/private` and `owner/sibling` too: a
+/// write reaches `api_base` only when the policy allows it, as the App needs.
 fn app_proxy(api_base: &str) -> GitHubProxy {
     let grant = WorkspaceConfig {
         github_policy: Some(GitHubPolicy {
             capabilities: vec![moatless_types::source_control::PolicyCapability::Merge],
-            extra_repos: vec!["owner/locked".to_string(), "owner/private".to_string()],
+            extra_repos: ["owner/locked", "owner/private", "owner/sibling"]
+                .map(str::to_string)
+                .to_vec(),
         }),
         ..WorkspaceConfig::default()
     };
@@ -798,21 +801,29 @@ fn app_proxy(api_base: &str) -> GitHubProxy {
     )
 }
 
-/// A GitHub answering a node lookup with `owner/sibling`, and every other
-/// request with the token and the body it was sent. It refuses the App a
-/// REST `.../assignees` write and a GraphQL `addLabelsToLabelable`, as an
-/// installation without that permission is refused, and the driver a pull
-/// request on `owner/locked`.
+/// A GitHub echoing the token and body it was sent. A node resolves to
+/// `owner/sibling`, `OTHER…` to `other/repo` and `GONE` to nothing. It refuses
+/// the App a REST `.../assignees` write and `addLabelsToLabelable`, and the
+/// driver a pull request on `owner/locked`.
 async fn recording_github() -> String {
     serve(
         Router::new().fallback(any(|uri: Uri, headers: HeaderMap, body: Bytes| async move {
             let body: serde_json::Value = serde_json::from_slice(&body).unwrap_or_default();
             let query = body["query"].as_str().unwrap_or_default();
-            if query.contains("node(id") {
-                return axum::Json(serde_json::json!({
-                    "data": { "node": { "repository": { "nameWithOwner": "owner/sibling" } } }
-                }))
-                .into_response();
+            if query.contains("nodes(ids") {
+                let ids = body["variables"]["ids"].as_array().cloned().unwrap_or_default();
+                let nodes: Vec<_> = ids
+                    .iter()
+                    .map(|id| match id.as_str().unwrap_or_default() {
+                        "GONE" => serde_json::Value::Null,
+                        id if id.starts_with("OTHER") => {
+                            serde_json::json!({ "repository": { "nameWithOwner": "other/repo" } })
+                        }
+                        _ => serde_json::json!({ "repository": { "nameWithOwner": "owner/sibling" } }),
+                    })
+                    .collect();
+                return axum::Json(serde_json::json!({ "data": { "nodes": nodes } }))
+                    .into_response();
             }
             let presented = headers
                 .get(header::AUTHORIZATION)
@@ -899,7 +910,10 @@ async fn an_app_signed_drivers_comment_is_sent_as_the_app_and_credits_them() {
         "query": "mutation($input: AddCommentInput!, $merge: MergePullRequestInput!) { \
             addComment(input: $input) { clientMutationId } \
             mergePullRequest(input: $merge) { clientMutationId } }",
-        "variables": { "input": { "subjectId": "PR_kw", "body": "hi" } }
+        "variables": {
+            "input": { "subjectId": "PR_kw", "body": "hi" },
+            "merge": { "pullRequestId": "PR_kw" }
+        }
     })
     .to_string();
     let mixed = sent(&proxy, Method::POST, "/graphql", &mixed).await;
@@ -922,6 +936,82 @@ async fn an_app_signed_drivers_comment_is_sent_as_the_app_and_credits_them() {
         serde_json::json!({ "labels": ["bug"] }),
         "a write that posts no text is sent as the App, uncredited"
     );
+}
+
+/// Two comments, on the nodes `first` and `second`.
+fn two_comments(first: &str, second: &str) -> String {
+    serde_json::json!({
+        "query": "mutation($a: AddCommentInput!, $b: AddCommentInput!) { \
+            a: addComment(input: $a) { clientMutationId } \
+            b: addComment(input: $b) { clientMutationId } }",
+        "variables": {
+            "a": { "subjectId": first, "body": "hi" },
+            "b": { "subjectId": second, "body": "hi" }
+        }
+    })
+    .to_string()
+}
+
+#[tokio::test]
+async fn every_node_a_mutation_names_must_be_in_the_workspaces_repositories() {
+    let proxy = app_proxy(&recording_github().await);
+
+    let placed = send(&proxy, Method::POST, "/graphql", &two_comments("A", "B")).await;
+    assert_eq!(placed.status(), StatusCode::OK);
+
+    for (first, second, reason) in [
+        ("OTHER", "B", "other/repo"),
+        ("A", "OTHER", "other/repo"),
+        ("A", "GONE", "could not tell which repository"),
+    ] {
+        let refused = send(
+            &proxy,
+            Method::POST,
+            "/graphql",
+            &two_comments(first, second),
+        )
+        .await;
+        assert_eq!(
+            refused.status(),
+            StatusCode::FORBIDDEN,
+            "{first} and {second}"
+        );
+        let message = message(refused).await;
+        assert!(message.contains(reason), "{message}");
+    }
+}
+
+#[tokio::test]
+async fn log_mode_sends_a_mutation_outside_the_workspace_as_the_driver() {
+    let proxy = proxy(
+        workspaces(github_repository()),
+        app_issuer("private"),
+        &recording_github().await,
+    );
+    for second in ["OTHER", "GONE"] {
+        let answer = sent(&proxy, Method::POST, "/graphql", &two_comments("A", second)).await;
+        assert_eq!(answer["message"], "Bearer ghu_ada", "{second}");
+    }
+}
+
+#[tokio::test]
+async fn a_graphql_requests_query_string_is_not_forwarded() {
+    let base = serve(Router::new().fallback(any(|uri: Uri| async move {
+        axum::Json(serde_json::json!({ "message": uri.to_string() }))
+    })))
+    .await;
+    let live: LiveToken = Arc::new(Mutex::new("ghs_first".to_string()));
+    let proxy = proxy(workspaces(github_repository()), issuer(&live), &base);
+
+    let answer = sent(
+        &proxy,
+        Method::POST,
+        "/graphql?query=x",
+        r#"{"query":"{ viewer { login } }"}"#,
+    )
+    .await;
+
+    assert_eq!(answer["message"], "/graphql");
 }
 
 // `Passed::allowed` is `false` here: `enforce` refuses a release outright.

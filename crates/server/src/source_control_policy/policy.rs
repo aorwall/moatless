@@ -134,6 +134,39 @@ impl WorkspacePolicy {
         rules.check_graphql(Some(&scope), body)
     }
 
+    /// The refusal of a GraphQL write to `repositories`, one per node it names
+    /// and `None` for a node whose repository GitHub did not say, which is
+    /// refused: the write may reach any repository.
+    pub(crate) async fn check_nodes(
+        &self,
+        workspace_id: &str,
+        run_as: &str,
+        repositories: &[Option<SourceControlRepo>],
+    ) -> Result<(), Refusal> {
+        let scope = self.scope(workspace_id, run_as).await?;
+        let unresolved = || {
+            Refusal::new(
+                "graphql_node",
+                "The GitHub proxy could not tell which repository this mutation writes to: check \
+                 the node id and retry, or use the REST API, whose path names the repository",
+            )
+        };
+        if repositories.is_empty() {
+            return Err(unresolved());
+        }
+        for repository in repositories {
+            let repository = repository.as_ref().ok_or_else(unresolved)?;
+            if !scope.allows_repo(repository) {
+                return Err(Refusal::repo_scope(
+                    repository.host(),
+                    repository.owner(),
+                    repository.name(),
+                ));
+            }
+        }
+        Ok(())
+    }
+
     /// The refusal of a pull request API `write` to `repo`, checked as the
     /// REST request `rules` spells it.
     pub(crate) async fn check_pull_request(

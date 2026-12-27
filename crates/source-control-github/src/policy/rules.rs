@@ -42,6 +42,10 @@ impl SourceControlPolicy for GithubPolicy {
             PullRequestApiWrite::Comment(number) => {
                 ("POST", format!("{base}/issues/{number}/comments"))
             }
+            PullRequestApiWrite::Reply { number, comment } => (
+                "POST",
+                format!("{base}/pulls/{number}/comments/{comment}/replies"),
+            ),
         }
     }
 
@@ -50,7 +54,7 @@ impl SourceControlPolicy for GithubPolicy {
         Ok(GraphqlOperations {
             mutations: document.mutation_names().map(str::to_string).collect(),
             writes: document.writes(),
-            subject: document.subject().map(str::to_string),
+            nodes: document.nodes(),
             schema_only: document.schema_only(),
         })
     }
@@ -110,6 +114,10 @@ pub(crate) mod tests {
             PullRequestApiWrite::Create,
             PullRequestApiWrite::Edit(7),
             PullRequestApiWrite::Comment(7),
+            PullRequestApiWrite::Reply {
+                number: 7,
+                comment: 42,
+            },
         ] {
             let (method, path) = policy.pull_request_write(&repo, write);
             assert_eq!(policy.check_rest(&scope(&[]), method, &path, None), Ok(()));

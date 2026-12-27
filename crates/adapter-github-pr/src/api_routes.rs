@@ -14,9 +14,29 @@ use moatless_core::decision_log::SandboxCaller;
 use moatless_core::http_auth::AuthUser;
 use moatless_loops::bindings::operations::Bindings;
 use moatless_loops::bindings::own_events::OwnEvents;
+use moatless_ports::source_control::PullRequestApiWrite;
 use moatless_ports::task::TaskReader;
-use moatless_types::source_control::{GITHUB_HOST, PullRequestRef, SourceControlProviderKind};
+use moatless_types::access_control::ScopeContext;
+use moatless_types::source_control::{
+    GITHUB_HOST, PullRequestRef, SourceControlProviderKind, SourceControlRepo,
+};
 use std::sync::Arc;
+
+/// Whether a Workspace may make a pull request write.
+#[async_trait::async_trait]
+pub trait PullRequestWritePolicy: Send + Sync {
+    /// Refuse `write` to `repo` when the Workspace it comes from may not make
+    /// it: `sandbox_id`'s own, whichever task the request names, else `task_id`'s.
+    /// A person's write naming no task has no Workspace and passes.
+    async fn check_write(
+        &self,
+        ctx: &ScopeContext,
+        sandbox_id: Option<&str>,
+        task_id: Option<&str>,
+        repo: &SourceControlRepo,
+        write: PullRequestApiWrite,
+    ) -> Result<(), AdapterError>;
+}
 
 #[utoipa::path(
     post,
@@ -44,10 +64,20 @@ pub async fn create_pr(
     State(adapters): State<Option<Arc<Adapters>>>,
     State(tasks): State<Arc<dyn TaskReader>>,
     State(own_events): State<Arc<OwnEvents>>,
+    State(policy): State<Arc<dyn PullRequestWritePolicy>>,
     auth: AuthUser,
     Path((owner, repo)): Path<(String, String)>,
     Json(req): Json<GithubCreatePrRequest>,
 ) -> Result<Json<GithubCreatePrResponse>, AdapterError> {
+    policy
+        .check_write(
+            &auth.scope_context(),
+            auth.sandbox_id.as_deref(),
+            req.task_id.as_deref(),
+            &SourceControlRepo::github(&owner, &repo),
+            PullRequestApiWrite::Create,
+        )
+        .await?;
     super::mutations::create_pr(
         connector,
         github_pr_provider,
@@ -90,11 +120,21 @@ pub async fn post_comment(
     State(tasks): State<Arc<dyn TaskReader>>,
     State(own_events): State<Arc<OwnEvents>>,
     State(bindings): State<Arc<Bindings>>,
+    State(policy): State<Arc<dyn PullRequestWritePolicy>>,
     caller: Option<Extension<SandboxCaller>>,
     auth: AuthUser,
     Path((owner, repo, number)): Path<(String, String, u64)>,
     Json(req): Json<GithubCommentRequest>,
 ) -> Result<Json<GithubCommentResponse>, AdapterError> {
+    policy
+        .check_write(
+            &auth.scope_context(),
+            auth.sandbox_id.as_deref(),
+            req.task_id.as_deref(),
+            &SourceControlRepo::github(&owner, &repo),
+            PullRequestApiWrite::Comment(number),
+        )
+        .await?;
     bindings
         .log_pull_request_write(
             caller.as_deref(),
@@ -143,11 +183,24 @@ pub async fn reply_to_review_comment(
     State(tasks): State<Arc<dyn TaskReader>>,
     State(own_events): State<Arc<OwnEvents>>,
     State(bindings): State<Arc<Bindings>>,
+    State(policy): State<Arc<dyn PullRequestWritePolicy>>,
     caller: Option<Extension<SandboxCaller>>,
     auth: AuthUser,
     Path((owner, repo, number, comment_id)): Path<(String, String, u64, u64)>,
     Json(req): Json<GithubReplyRequest>,
 ) -> Result<Json<GithubCommentResponse>, AdapterError> {
+    policy
+        .check_write(
+            &auth.scope_context(),
+            auth.sandbox_id.as_deref(),
+            req.task_id.as_deref(),
+            &SourceControlRepo::github(&owner, &repo),
+            PullRequestApiWrite::Reply {
+                number,
+                comment: comment_id,
+            },
+        )
+        .await?;
     bindings
         .log_pull_request_write(
             caller.as_deref(),
@@ -256,4 +309,80 @@ pub async fn record_external_event(
     super::mutations::record_external_event(tasks, own_events, auth.scope_context(), req)
         .await
         .map(Json)
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Mutex;
+
+    use moatless_adapter_model::error::SharedAdapterError;
+    use moatless_ports::task::{MockTaskReader, MockTranscriptAppend};
+    use moatless_types::access_control::Clearance;
+
+    use super::*;
+
+    /// Refuses every write and records what it was asked.
+    #[derive(Default)]
+    struct RefusingPolicy(Mutex<Vec<(Option<String>, String)>>);
+
+    #[async_trait::async_trait]
+    impl PullRequestWritePolicy for RefusingPolicy {
+        async fn check_write(
+            &self,
+            _ctx: &ScopeContext,
+            _sandbox_id: Option<&str>,
+            task_id: Option<&str>,
+            repo: &SourceControlRepo,
+            _write: PullRequestApiWrite,
+        ) -> Result<(), AdapterError> {
+            let asked = (task_id.map(str::to_string), repo.name().to_string());
+            self.0.lock().unwrap().push(asked);
+            Err(SharedAdapterError::AccessDenied("outside".into()).into())
+        }
+    }
+
+    /// With no adapter configured, a pull request the policy let through would
+    /// answer `BadRequest` instead.
+    #[tokio::test]
+    async fn a_refused_pull_request_is_not_created() {
+        let policy = Arc::new(RefusingPolicy::default());
+        let request = serde_json::from_value(serde_json::json!({
+            "title": "Fix it", "head": "fix", "taskId": "t-1",
+        }))
+        .unwrap();
+
+        let answer = create_pr(
+            State(None),
+            State(None),
+            State(None),
+            State(Arc::new(MockTaskReader::new())),
+            State(Arc::new(OwnEvents::new(
+                Arc::new(MockTranscriptAppend::new()),
+                None,
+            ))),
+            State(policy.clone()),
+            AuthUser {
+                user_id: uuid::Uuid::nil(),
+                login: "ada".into(),
+                role: None,
+                provider: None,
+                task_id: None,
+                sandbox_id: None,
+                is_agent_context: false,
+                clearance: Clearance::Unnarrowed,
+            },
+            Path(("acme".into(), "elsewhere".into())),
+            Json(request),
+        )
+        .await;
+
+        assert!(matches!(
+            answer,
+            Err(AdapterError::Shared(SharedAdapterError::AccessDenied(_)))
+        ));
+        assert_eq!(
+            *policy.0.lock().unwrap(),
+            [(Some("t-1".to_string()), "elsewhere".to_string())]
+        );
+    }
 }

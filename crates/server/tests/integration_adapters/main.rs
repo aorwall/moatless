@@ -17,6 +17,7 @@ mod forgejo_loop_trigger_test;
 mod forgejo_pull_request_test;
 mod github_push_claim_test;
 mod github_webhook_redelivery_test;
+mod github_write_policy_test;
 mod inbound_message_buffer_test;
 mod linear_admission_test;
 mod linear_delivery_identity_test;

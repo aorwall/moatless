@@ -78,6 +78,13 @@ pub(super) async fn forward(
     body: Body,
 ) -> Response {
     let graphql = is_graphql(upstream, &method, path_and_query);
+    // The policy reads the body alone, so a document in the query string would
+    // go unread.
+    let path_and_query = if graphql {
+        path_and_query.split('?').next().unwrap_or_default()
+    } else {
+        path_and_query
+    };
     let mut schema_read = None;
     let (requested, body, write) = if graphql {
         let Ok(bytes) = axum::body::to_bytes(body, GRAPHQL_BODY_LIMIT).await else {
@@ -104,11 +111,29 @@ pub(super) async fn forward(
         if operations.schema_only && checked.is_ok() {
             schema_read = Some(bytes.clone());
         }
+        let mut allowed = checked.is_ok();
+        let mut repository = None;
+        if mutates {
+            let nodes = operations.nodes.as_deref().unwrap_or_default();
+            let repositories = proxy.repositories_of_nodes(scope, nodes).await;
+            let placed = proxy
+                .policy
+                .check_nodes(&scope.workspace, &run_as, &repositories)
+                .await;
+            if let Err(refusal) = &placed
+                && let Some(refused) =
+                    gate(proxy, scope, "").refuse(&method, path_and_query, refusal)
+            {
+                return refused;
+            }
+            allowed &= placed.is_ok();
+            repository = repositories.into_iter().flatten().next();
+        }
         let write = mutates.then(|| Write {
-            allowed: checked.is_ok(),
+            allowed,
             credits: runs_only(&operations, authorship::MUTATIONS),
             opens_pull_request: runs_only(&operations, &[authorship::OPENS_PULL_REQUEST]),
-            subject: operations.subject,
+            repository,
             bytes: bytes.clone(),
         });
         (
@@ -134,7 +159,7 @@ pub(super) async fn forward(
                         &method,
                         path_and_query,
                     ),
-                    subject: None,
+                    repository: None,
                     bytes,
                 }),
             ),
@@ -332,8 +357,8 @@ struct Write {
     /// It opens a pull request, whose description also names whom
     /// [`GitHubProxy::pull_request_credits`] does.
     opens_pull_request: bool,
-    /// The node a GraphQL mutation acts on, per [`GraphqlOperations::subject`].
-    subject: Option<String>,
+    /// The repository of the first node a GraphQL mutation writes to.
+    repository: Option<SourceControlRepo>,
 }
 
 /// One request's destination and the client's headers for it.
@@ -428,13 +453,7 @@ async fn send_write(
     write: &Write,
 ) -> Result<(Response, Option<SourceControlRepo>), Box<Response>> {
     let (proxy, scope) = (request.proxy, request.scope);
-    let repository = match (requested, graphql) {
-        (None, true) => match &write.subject {
-            Some(id) => proxy.repository_of_node(scope, id).await,
-            None => None,
-        },
-        _ => requested.cloned(),
-    };
+    let repository = requested.or(write.repository.as_ref()).cloned();
     // A REST write naming no repository, such as a gist, has none to scope an
     // App token to.
     let app = match (&repository, graphql) {

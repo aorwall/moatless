@@ -208,6 +208,10 @@ impl SourceControlPolicy for ForgejoPolicy {
             PullRequestApiWrite::Comment(number) => {
                 ("POST", format!("{base}/issues/{number}/comments"))
             }
+            PullRequestApiWrite::Reply { number, comment } => (
+                "POST",
+                format!("{base}/pulls/{number}/comments/{comment}/replies"),
+            ),
         }
     }
 }

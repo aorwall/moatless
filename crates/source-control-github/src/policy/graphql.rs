@@ -16,8 +16,8 @@ use serde_json::Value;
 use super::rules::review_event_approves;
 
 /// Mutations a sandbox may send with no capability. Each names its subject by
-/// node id, so only the variables' `owner`/`repo`, when present, are checked
-/// against the Workspace's repositories.
+/// node id, which the caller of [`check`] resolves and checks against the
+/// Workspace's repositories; [`check`] reads only the variables' `owner`/`repo`.
 const ALLOWED_MUTATIONS: &[&str] = &[
     "addAssigneesToAssignable",
     "addComment",
@@ -54,21 +54,29 @@ const ALLOWED_MUTATIONS: &[&str] = &[
 /// Mutations whose `input.event` may approve.
 const REVIEW_MUTATIONS: &[&str] = &["addPullRequestReview", "submitPullRequestReview"];
 
-/// The `input` fields naming the node a mutation acts on, in the order they
-/// are tried; the generic `id` is last.
-const SUBJECT_FIELDS: &[&str] = &[
+/// The `input` fields naming a node a mutation writes to; the generic `id` is
+/// last, and the first one present names the repository the write is recorded
+/// under. Every one present is checked: an input may name several, and GitHub
+/// decides which it acts on. A new mutation needs its own fields listed here.
+const NODE_FIELDS: &[&str] = &[
     "subjectId",
     "pullRequestId",
     "pullRequestReviewId",
     "pullRequestReviewCommentId",
     "pullRequestReviewThreadId",
     "threadId",
+    "inReplyTo",
     "issueId",
     "labelableId",
     "assignableId",
     "repositoryId",
+    "parentIssueId",
     "id",
 ];
+
+/// The `input` object holding the repository a coding agent is assigned to
+/// write to, and the field naming it.
+const AGENT_ASSIGNMENT: (&str, &str) = ("agentAssignment", "targetRepositoryId");
 
 /// Root fields that read GitHub's public schema and nothing a token guards.
 const SCHEMA_FIELDS: &[&str] = &["__schema", "__type", "__typename"];
@@ -90,8 +98,9 @@ pub(super) struct Mutation {
     pub name: String,
     /// For a review mutation, whether its event approves or cannot be read.
     pub approves: bool,
-    /// The node its `input` names in one of [`SUBJECT_FIELDS`].
-    pub subject: Option<String>,
+    /// The nodes its `input` names, never empty; `None` when it names none or
+    /// one that cannot be read.
+    pub nodes: Option<Vec<String>>,
 }
 
 /// What a GraphQL request does, read from every operation in it.
@@ -192,7 +201,7 @@ impl Document {
                 out.mutations.push(Mutation {
                     name,
                     approves,
-                    subject: subject(&field, &variables),
+                    nodes: nodes(&field, &variables),
                 });
             }
         }
@@ -204,9 +213,18 @@ impl Document {
         self.mutations.iter().map(|m| m.name.as_str())
     }
 
-    /// The node the first mutation naming one acts on.
-    pub(super) fn subject(&self) -> Option<&str> {
-        self.mutations.iter().find_map(|m| m.subject.as_deref())
+    /// Every node the mutations write to, each once; `None` when one
+    /// mutation's cannot be read.
+    pub(super) fn nodes(&self) -> Option<Vec<String>> {
+        let mut nodes: Vec<String> = Vec::new();
+        for mutation in &self.mutations {
+            for node in mutation.nodes.as_ref()? {
+                if !nodes.contains(node) {
+                    nodes.push(node.clone());
+                }
+            }
+        }
+        Some(nodes)
     }
 
     /// Whether every operation is a query reading only [`SCHEMA_FIELDS`].
@@ -263,29 +281,50 @@ fn input_argument(field: &cst::Field) -> Option<cst::Value> {
         .value()
 }
 
-/// The node id `field`'s `input` names: a literal, or read from the variable
-/// that the id or the whole `input` names.
-fn subject(field: &cst::Field, variables: &Value) -> Option<String> {
-    let variable = |variable: cst::Variable| variables.get(variable.name()?.text().as_str());
-    match input_argument(field)? {
-        cst::Value::Variable(input) => {
-            let input = variable(input)?;
-            SUBJECT_FIELDS
-                .iter()
-                .find_map(|name| input.get(name)?.as_str().map(str::to_string))
+/// The nodes `field`'s `input` names, per [`Mutation::nodes`].
+fn nodes(field: &cst::Field, variables: &Value) -> Option<Vec<String>> {
+    let input = json(&input_argument(field)?, variables);
+    let assignment = input.get(AGENT_ASSIGNMENT.0).unwrap_or(&Value::Null);
+    if !assignment.is_object() && !assignment.is_null() {
+        return None;
+    }
+    let named = NODE_FIELDS
+        .iter()
+        .map(|name| input.get(name))
+        .chain([assignment.get(AGENT_ASSIGNMENT.1)]);
+    let mut nodes = Vec::new();
+    for value in named {
+        match value {
+            None | Some(Value::Null) => {}
+            Some(Value::String(id)) => nodes.push(id.clone()),
+            Some(_) => return None,
         }
-        cst::Value::ObjectValue(input) => SUBJECT_FIELDS.iter().find_map(|name| {
-            let value = input
-                .object_fields()
-                .find(|f| f.name().is_some_and(|n| n.text() == *name))?
-                .value()?;
-            match value {
-                cst::Value::StringValue(id) => Some(String::from(id)),
-                cst::Value::Variable(id) => variable(id)?.as_str().map(str::to_string),
-                _ => None,
-            }
-        }),
-        _ => None,
+    }
+    (!nodes.is_empty()).then_some(nodes)
+}
+
+/// `value` with its variables filled in. Anything but a string, an object or
+/// `null` reads as `true`, as does a variable the request leaves out, whose
+/// default this does not read.
+fn json(value: &cst::Value, variables: &Value) -> Value {
+    match value {
+        cst::Value::Variable(variable) => variable
+            .name()
+            .and_then(|name| variables.get(name.text().as_str()).cloned())
+            .unwrap_or(Value::Bool(true)),
+        cst::Value::StringValue(text) => Value::String(String::from(text)),
+        cst::Value::NullValue(_) => Value::Null,
+        cst::Value::ObjectValue(object) => object
+            .object_fields()
+            .filter_map(|field| {
+                Some((
+                    field.name()?.text().to_string(),
+                    json(&field.value()?, variables),
+                ))
+            })
+            .collect::<serde_json::Map<_, _>>()
+            .into(),
+        _ => Value::Bool(true),
     }
 }
 
@@ -431,41 +470,99 @@ mod tests {
         assert_eq!(decide(&[], disable, json!({ "prID": "P" })), Ok(()));
     }
 
+    fn nodes(query: &str, variables: Value) -> Option<Vec<String>> {
+        Document::parse(&body(query, variables)).unwrap().nodes()
+    }
+
+    fn ids(ids: &[&str]) -> Vec<String> {
+        ids.iter().map(ToString::to_string).collect()
+    }
+
     #[test]
-    fn a_mutations_subject_is_read_however_its_input_is_sent() {
-        let subject = |query: &str, variables: Value| {
-            Document::parse(&body(query, variables))
-                .unwrap()
-                .subject()
-                .map(str::to_string)
-        };
+    fn a_mutations_nodes_are_read_however_its_input_is_sent() {
         let whole = "mutation($i: X!) { mergePullRequest(input: $i) { clientMutationId } }";
         assert_eq!(
-            subject(whole, json!({ "i": { "pullRequestId": "P" } })),
-            Some("P".to_string())
+            nodes(whole, json!({ "i": { "pullRequestId": "P" } })),
+            Some(ids(&["P"]))
         );
-        assert_eq!(subject(whole, json!({ "i": { "body": "x" } })), None);
-        assert_eq!(subject(whole, Value::Null), None);
         // As `gh pr merge --disable-auto` sends it.
         let own_variable = "mutation PullRequestAutoMergeDisable($prID:ID!){disablePullRequestAutoMerge(input: {pullRequestId: $prID}){clientMutationId}}";
         assert_eq!(
-            subject(own_variable, json!({ "prID": "P" })),
-            Some("P".to_string())
+            nodes(own_variable, json!({ "prID": "P" })),
+            Some(ids(&["P"]))
         );
         let literal =
             "mutation { resolveReviewThread(input: {threadId: \"T\"}) { clientMutationId } }";
-        assert_eq!(subject(literal, Value::Null), Some("T".to_string()));
+        assert_eq!(nodes(literal, Value::Null), Some(ids(&["T"])));
         let generic =
             "mutation($input: X!) { updateIssueComment(input: $input) { clientMutationId } }";
         assert_eq!(
-            subject(generic, json!({ "input": { "id": "IC", "body": "x" } })),
-            Some("IC".to_string())
+            nodes(generic, json!({ "input": { "id": "IC", "body": "x" } })),
+            Some(ids(&["IC"]))
         );
         let review_comment = "mutation($id: ID!) { updatePullRequestReviewComment(input: {pullRequestReviewCommentId: $id, body: \"x\"}) { clientMutationId } }";
         assert_eq!(
-            subject(review_comment, json!({ "id": "PRRC" })),
-            Some("PRRC".to_string())
+            nodes(review_comment, json!({ "id": "PRRC" })),
+            Some(ids(&["PRRC"]))
         );
+    }
+
+    #[test]
+    fn every_node_of_every_mutation_is_read_once() {
+        let two = "mutation($a: X!, $b: X!) { \
+            first: addComment(input: $a) { clientMutationId } \
+            second: addComment(input: $b) { clientMutationId } }";
+        assert_eq!(
+            nodes(
+                two,
+                json!({ "a": { "subjectId": "A" }, "b": { "subjectId": "B" } })
+            ),
+            Some(ids(&["A", "B"]))
+        );
+        assert_eq!(
+            nodes(
+                two,
+                json!({ "a": { "subjectId": "A" }, "b": { "subjectId": "A" } })
+            ),
+            Some(ids(&["A"]))
+        );
+        let reply =
+            "mutation($i: X!) { addPullRequestReviewComment(input: $i) { clientMutationId } }";
+        assert_eq!(
+            nodes(
+                reply,
+                json!({ "i": { "pullRequestId": "P", "pullRequestReviewId": null, "inReplyTo": "C" } })
+            ),
+            Some(ids(&["P", "C"]))
+        );
+        let assign =
+            "mutation($i: X!) { addAssigneesToAssignable(input: $i) { clientMutationId } }";
+        assert_eq!(
+            nodes(
+                assign,
+                json!({ "i": { "assignableId": "I", "agentAssignment": { "targetRepositoryId": "R" } } })
+            ),
+            Some(ids(&["I", "R"]))
+        );
+    }
+
+    #[test]
+    fn a_mutation_whose_node_cannot_be_read_leaves_the_document_without_any() {
+        let whole = "mutation($i: X!) { addComment(input: $i) { clientMutationId } }";
+        for variables in [
+            Value::Null,
+            json!({ "i": { "body": "x" } }),
+            json!({ "i": { "subjectId": 1 } }),
+            json!({ "i": { "subjectId": "S", "agentAssignment": "R" } }),
+        ] {
+            assert_eq!(nodes(whole, variables.clone()), None, "{variables}");
+        }
+        let defaulted = "mutation($id: ID = \"D\") { addComment(input: {subjectId: $id}) { clientMutationId } }";
+        assert_eq!(nodes(defaulted, Value::Null), None);
+        let second = "mutation($i: X!) { \
+            first: addComment(input: {subjectId: \"A\"}) { clientMutationId } \
+            second: addComment(input: $i) { clientMutationId } }";
+        assert_eq!(nodes(second, Value::Null), None);
     }
 
     #[test]
