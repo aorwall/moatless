@@ -19,6 +19,7 @@ use tokio_util::sync::CancellationToken;
 use tracing::{info, warn};
 
 use super::seam::{Coordinator, extract_wakeup_from_block, interrupted_turn_payload};
+use super::turn_state::{Backoff, HeldSend, TurnState};
 use crate::agent::agent_state::AgentState;
 use crate::agent::background_watch_job::BackgroundWatchJob;
 use crate::agent::handle::{AgentCommand, RunAck, StopOutcome, resolve_agent_harness};
@@ -66,11 +67,6 @@ pub(crate) struct CoordinatorService {
     harness_factory: Option<HarnessFactory>,
     /// Number of the pending retry attempt (0-indexed; 0 = no retry pending).
     retry_attempt: u32,
-    /// The failed turn waiting out its backoff. `None` = no retry scheduled.
-    retry: Option<PendingRetry>,
-    /// Sends that arrived during that backoff, submitted right after the retry
-    /// so they join its turn. A Send that ran first would take its place.
-    held_sends: VecDeque<HeldSend>,
 
     // ── Circuit breaker ──────────────────────────────────────────────────────
     /// Consecutive terminal failures without a successful idle transition.
@@ -101,20 +97,9 @@ pub(crate) struct CoordinatorService {
     /// Source blocks, armed at turn end (latest-wins).
     pending_wakeup: Option<WakeupJob>,
 
-    // ── Stop ─────────────────────────────────────────────────────────────────
-    /// True while a Stop is in flight — guards the single `Stopped` publish
-    /// against a duplicate Stop or a concurrent self-cancel.
-    stopping: bool,
-    /// The gRPC ack to resolve once the in-flight stop has published its single
-    /// terminal event. `None` when the stop carried no ack (shutdown path).
-    pending_stop_ack: Option<oneshot::Sender<StopOutcome>>,
-    /// Who initiated the in-flight stop, echoed on the terminal `Stopped`
-    /// event.
-    ///
-    /// `None` means no `AgentCommand::Stop` set one: a shutdown self-cancel
-    /// closes the Turn as `turn_interrupted`, not `stopped` — the only
-    /// writer, so `None` at `Cancelled` is the shutdown signature.
-    pending_stop_source: Option<StopSource>,
+    // ── Turn ─────────────────────────────────────────────────────────────────
+    /// The retry or the Stop the current turn waits on.
+    turn: TurnState,
     /// When the open turn reaches `Config::turn_time_limit` and is stopped
     /// as [`StopSource::TimeLimit`]. Kept across a retry of the same turn.
     turn_deadline: Option<tokio::time::Instant>,
@@ -126,19 +111,6 @@ pub(crate) struct CoordinatorService {
     /// Cloned into a background task rather than awaited, since this loop
     /// also drains messages, stops, and command wakes.
     workspace_sync: WorkspaceSyncTracker,
-}
-
-/// A turn that failed transiently and re-drives under its own Run.
-struct PendingRetry {
-    at: tokio::time::Instant,
-    run_id: String,
-    request: TurnRequest,
-}
-
-/// A Send waiting for the retry ahead of it.
-struct HeldSend {
-    request: TurnRequest,
-    ack: oneshot::Sender<RunAck>,
 }
 
 /// Builds the harness a service runs for an Agent profile, from the service's
@@ -184,8 +156,6 @@ impl CoordinatorService {
             last_runtime_mode: None,
             harness_factory: None,
             retry_attempt: 0,
-            retry: None,
-            held_sends: VecDeque::new(),
             consecutive_errors: 0,
             credential_failures,
             credential_dispatcher,
@@ -193,9 +163,7 @@ impl CoordinatorService {
             scheduled_jobs,
             commands,
             pending_wakeup: None,
-            stopping: false,
-            pending_stop_ack: None,
-            pending_stop_source: None,
+            turn: TurnState::Clear,
             turn_deadline: None,
             workspace_sync,
         }
@@ -298,7 +266,7 @@ impl CoordinatorService {
                         let mut credential_recovery_handled = false;
                         if let Some(Outcome::Failed(err)) = &outcome_ref {
                             let flagged = self.credential_failures.take_all();
-                            if self.stopping {
+                            if self.turn.is_stopping() {
                                 // The Stop closes this turn: neither a retry nor
                                 // an `error` beside its `stopped`.
                                 self.coordinator.suppress_next_failure_event();
@@ -333,7 +301,7 @@ impl CoordinatorService {
                         // Counted before the coordinator publishes `Completed`,
                         // over the same set `arm_scheduled_jobs` then watches.
                         if matches!(outcome_ref, Some(Outcome::Completed { .. }))
-                            && !self.stopping
+                            && !self.turn.is_stopping()
                         {
                             let owed = self.commands.unreported().await.len();
                             self.coordinator
@@ -349,7 +317,7 @@ impl CoordinatorService {
                         let completed = matches!(outcome_ref, Some(Outcome::Completed { .. }));
                         if let Some(opened) = self.coordinator.handle_signal(signal).await {
                             turn_cancel = opened;
-                            if self.stopping {
+                            if self.turn.is_stopping() {
                                 // The Stop's cancel came before there was an
                                 // execution to end.
                                 self.coordinator.cancel();
@@ -369,7 +337,7 @@ impl CoordinatorService {
                                     self.retry_attempt = 0;
                                     self.consecutive_errors = 0;
                                     self.credential_recovery_attempts = 0;
-                                    if self.stopping {
+                                    if self.turn.is_stopping() {
                                         self.pending_wakeup = None;
                                     } else {
                                         self.arm_scheduled_jobs(&task_id).await;
@@ -390,7 +358,7 @@ impl CoordinatorService {
                                     // Run+Turn with one `Stopped`; a shutdown
                                     // self-cancel (no Stop) leaves the Turn
                                     // open via `turn_interrupted` to resume.
-                                    if self.stopping {
+                                    if self.turn.is_stopping() {
                                         self.settle_stop(&task_id).await;
                                     } else {
                                         self.coordinator
@@ -413,7 +381,7 @@ impl CoordinatorService {
                                     // A failed Turn arms no wakeup; a retry re-emits
                                     // the block if it recurs.
                                     self.pending_wakeup = None;
-                                    if self.stopping {
+                                    if self.turn.is_stopping() {
                                         // Settled as `stopped`, below.
                                         workspace_sync::spawn_after_turn(
                                             self.config.clone(),
@@ -496,7 +464,7 @@ impl CoordinatorService {
                             }
                         }
 
-                        if self.stopping && ended && !self.coordinator.turn_active() {
+                        if self.turn.is_stopping() && ended && !self.coordinator.turn_active() {
                             self.finish_stop(&task_id, completed).await;
                         }
                     } else {
@@ -520,11 +488,10 @@ impl CoordinatorService {
                 () = tokio::time::sleep_until(self.turn_deadline.unwrap_or(far_future)) => {
                     if self.turn_deadline.take().is_some()
                         && self.coordinator.turn_active()
-                        && !self.stopping
+                        && !self.turn.is_stopping()
                     {
                         info!(task_id = %task_id, "CoordinatorService: turn time limit reached");
-                        self.stopping = true;
-                        self.pending_stop_source = Some(StopSource::TimeLimit);
+                        self.turn.stop(StopSource::TimeLimit, None);
                         self.pending_wakeup = None;
                         self.scheduled_jobs.cancel_all().await;
                         self.coordinator.cancel();
@@ -534,10 +501,11 @@ impl CoordinatorService {
                 // Retry timer: fires when a scheduled retry is due, never fires
                 // when none is pending or another input is running.
                 () = tokio::time::sleep_until(retry_at) => {
-                    if let Some(retry) = self.retry.take() {
+                    if let Some(mut backoff) = self.turn.take_backoff() {
                         info!(attempt = self.retry_attempt, "Retry timer fired, re-driving turn");
-                        self.resubmit(retry).await;
-                        for HeldSend { request, ack } in std::mem::take(&mut self.held_sends) {
+                        let held = std::mem::take(&mut backoff.held);
+                        self.resubmit(backoff).await;
+                        for HeldSend { request, ack } in held {
                             self.handle_send_command(&task_id, request, ack).await;
                         }
                     }
@@ -546,13 +514,13 @@ impl CoordinatorService {
                 cmd = command_rx.recv() => {
                     match cmd {
                         Some(AgentCommand::Send { request, ack }) => {
-                            if self.retry.is_none() {
-                                self.handle_send_command(&task_id, request, ack).await;
-                            } else if self.changes_profile(request.agent_profile.as_deref()) {
+                            if self.changes_profile(request.agent_profile.as_deref()) {
                                 self.give_up_retry(&task_id).await;
-                                self.handle_send_command(&task_id, request, ack).await;
+                            }
+                            if let Some(backoff) = self.turn.backoff_mut() {
+                                backoff.held.push_back(HeldSend { request, ack });
                             } else {
-                                self.held_sends.push_back(HeldSend { request, ack });
+                                self.handle_send_command(&task_id, request, ack).await;
                             }
                         }
                         Some(AgentCommand::Recover { request, run_id }) => {
@@ -584,7 +552,7 @@ impl CoordinatorService {
                             }
                         }
                         Some(AgentCommand::Stop { source, run_id, ack }) => {
-                            if self.stopping {
+                            if self.turn.is_stopping() {
                                 // A Stop is already in flight; the terminal
                                 // `Cancelled` will publish the single `Stopped`.
                                 // Drop this ack rather than double-publish.
@@ -599,9 +567,7 @@ impl CoordinatorService {
                                 }
                                 continue;
                             }
-                            self.stopping = true;
-                            self.pending_stop_ack = ack;
-                            self.pending_stop_source = Some(source);
+                            self.turn.stop(source, ack);
                             self.pending_wakeup = None;
                             self.scheduled_jobs.cancel_all().await;
 
@@ -643,8 +609,8 @@ impl CoordinatorService {
         let unfinished = self.coordinator.turn_active() || self.coordinator.is_recovering();
         (unfinished && self.coordinator.current_run_id() == run_id)
             || self
-                .retry
-                .as_ref()
+                .turn
+                .backoff()
                 .is_some_and(|retry| retry.run_id == run_id)
     }
 
@@ -678,30 +644,25 @@ impl CoordinatorService {
     /// Close the Stop in progress with one `stopped` under the current Run, then
     /// resolve its ack.
     async fn settle_stop(&mut self, task_id: &str) {
-        self.retry = None;
+        let Some(stop) = self.turn.take_stop() else {
+            return;
+        };
         self.retry_attempt = 0;
         self.turn_deadline = None;
         self.agent_state.set_stopped().await;
-        let source = self
-            .pending_stop_source
-            .take()
-            .unwrap_or(StopSource::System);
         self.coordinator
             .events
             .for_run(self.coordinator.current_run_id())
             .publish_agent_event(
                 task_id,
                 AgentSubType::Stopped,
-                json!({"source": source.as_str()}),
+                json!({"source": stop.source.as_str()}),
             )
             .await;
         // Resolve a waiting gRPC stop only after the terminal event is enqueued.
-        if let Some(ack) = self.pending_stop_ack.take() {
+        if let Some(ack) = stop.ack {
             let _ = ack.send(StopOutcome::Stopped);
         }
-        self.stopping = false;
-        // Their dropped acks leave the rows pending for the next send.
-        self.held_sends.clear();
     }
 
     /// Settle a Stop whose turn ended by itself, or never opened.
@@ -710,10 +671,17 @@ impl CoordinatorService {
             // Another input is opening: a context recovery, or one queued
             // behind the rejected one.
             self.coordinator.cancel();
-        } else if completed && self.pending_stop_source == Some(StopSource::TimeLimit) {
+            return;
+        }
+        if completed
+            && let TurnState::Stopping(stop) = &mut self.turn
+            && stop.source == StopSource::TimeLimit
+        {
             // The turn beat its limit; there is nothing to report.
-            self.pending_stop_source = None;
-            self.stopping = false;
+            self.turn = stop
+                .backoff
+                .take()
+                .map_or(TurnState::Clear, TurnState::Backoff);
         } else {
             self.settle_stop(task_id).await;
         }
@@ -723,30 +691,33 @@ impl CoordinatorService {
     /// time; a second one failing meanwhile is terminal.
     fn can_retry(&self) -> bool {
         self.retry_attempt < MAX_RETRIES
-            && self.retry.is_none()
+            && self.turn.backoff().is_none()
             && self.coordinator.turn_input().is_some()
     }
 
     /// Re-drive the turn that just failed once `backoff` has passed.
     fn schedule_retry(&mut self, backoff: Duration) {
-        self.retry = self.coordinator.turn_input().map(|input| PendingRetry {
-            at: tokio::time::Instant::now() + backoff,
-            run_id: self.coordinator.current_run_id().to_string(),
-            request: TurnRequest::from(input),
-        });
+        if let Some(input) = self.coordinator.turn_input() {
+            self.turn = TurnState::Backoff(Backoff {
+                at: tokio::time::Instant::now() + backoff,
+                run_id: self.coordinator.current_run_id().to_string(),
+                request: TurnRequest::from(input),
+                held: VecDeque::new(),
+            });
+        }
     }
 
     /// When the pending retry is due, unless another input is in flight.
     fn next_retry_at(&self) -> Option<tokio::time::Instant> {
-        self.retry
-            .as_ref()
+        self.turn
+            .backoff()
             .filter(|_| !self.coordinator.in_flight())
             .map(|retry| retry.at)
     }
 
     /// Submit a failed turn again, under its own Run and with this moment's
     /// credentials and session.
-    async fn resubmit(&mut self, retry: PendingRetry) {
+    async fn resubmit(&mut self, retry: Backoff) {
         self.coordinator.resume_run(retry.run_id);
         match self.build_input(retry.request).await {
             Ok(input) => {
@@ -767,11 +738,9 @@ impl CoordinatorService {
     /// The error names no `reason`: the backend would fall back on one, and the
     /// Task has already moved to another Agent profile.
     async fn give_up_retry(&mut self, task_id: &str) {
-        let Some(retry) = self.retry.take() else {
+        let Some(retry) = self.turn.take_backoff() else {
             return;
         };
-        // Their dropped acks leave the rows pending for the next send.
-        self.held_sends.clear();
         self.retry_attempt = 0;
         self.turn_deadline = None;
         let last_error = self.agent_state.last_error().await.unwrap_or_default();
@@ -817,7 +786,7 @@ impl CoordinatorService {
         }
 
         // Background-completion watch, never while a retry is pending (the Turn is not truly done).
-        if self.retry.is_none() {
+        if self.turn.backoff().is_none() {
             let armed = BackgroundWatchJob::arm(Arc::clone(&self.commands)).await;
             if let Some(job) = armed {
                 let count = job.command_count();
@@ -991,19 +960,21 @@ impl CoordinatorService {
 
         // A cap-reached or prompt-less failure can never be re-driven, so skip the
         // (side-effecting) backend pull and go straight to the terminal error.
-        let recovered =
-            if cap_reached || self.retry.is_some() || self.coordinator.turn_input().is_none() {
-                Vec::new()
-            } else {
-                try_recover_credentials(
-                    self.backend_client.as_ref(),
-                    &self.credential_dispatcher,
-                    task_id,
-                    &flagged,
-                    &self.config,
-                )
-                .await
-            };
+        let recovered = if cap_reached
+            || self.turn.backoff().is_some()
+            || self.coordinator.turn_input().is_none()
+        {
+            Vec::new()
+        } else {
+            try_recover_credentials(
+                self.backend_client.as_ref(),
+                &self.credential_dispatcher,
+                task_id,
+                &flagged,
+                &self.config,
+            )
+            .await
+        };
 
         let run_id = self.coordinator.current_run_id().to_string();
 

@@ -7,6 +7,7 @@
 
 mod seam;
 mod service;
+mod turn_state;
 
 pub(crate) use seam::Coordinator;
 pub(crate) use service::CoordinatorService;
