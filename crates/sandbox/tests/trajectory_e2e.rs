@@ -166,7 +166,6 @@ impl RealEnv {
                 .unwrap_or_else(|_| "/usr/local/bin/codex".to_string()),
             frontend_url: None,
             default_model: None,
-            use_tmux: false,
             command_default_timeout_secs: moatless_sandbox::config::DEFAULT_COMMAND_TIMEOUT_SECS,
             home_dir: home.display().to_string(),
             codex_home_dir: codex_home.display().to_string(),

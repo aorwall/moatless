@@ -41,8 +41,8 @@ pub(crate) const AGENT_TURN_DURATION_SECONDS: &str = "moatless_agent_turn_durati
 pub(crate) const AGENT_TOKENS_TOTAL: &str = "moatless_agent_tokens_total";
 
 /// API-time portion of a turn in seconds by `agent_profile` (histogram). Sourced
-/// from the SDK result's `duration_api_ms` (the tmux backend reports 0 — those
-/// are dropped, see call site).
+/// from the SDK result's `duration_api_ms` (a 0 is unreported and
+/// dropped, see call site).
 pub(crate) const AGENT_TURN_API_DURATION_SECONDS: &str = "moatless_agent_turn_api_duration_seconds";
 
 /// Number of internal turns per agent run by `agent_profile` (histogram). Sourced

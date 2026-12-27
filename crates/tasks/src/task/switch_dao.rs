@@ -5,17 +5,6 @@ use moatless_core::db::DbPool;
 use crate::conversation::projector::Projector;
 use crate::task_event::models::InsertTaskEvent;
 
-/// Whether `sandbox_id`'s pod runs Claude Code over tmux; `None` for no row.
-pub(crate) async fn sandbox_tmux(
-    pool: &DbPool,
-    sandbox_id: &str,
-) -> Result<Option<bool>, sqlx::Error> {
-    sqlx::query_scalar("SELECT use_tmux FROM sandboxes WHERE sandbox_id = $1")
-        .bind(sandbox_id)
-        .fetch_optional(pool)
-        .await
-}
-
 /// Set `task_id`'s profile and model, and the profile of the Sandbox it owns,
 /// together, with `note` recorded and projected beside them.
 pub(crate) async fn write_profile(

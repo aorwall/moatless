@@ -7,7 +7,7 @@
  */
 
 /**
- * A catalog entry: a harness plus transport, default model and credentials (e.g. "claude-code-tui").
+ * A catalog entry: a harness plus transport, default model and credentials (e.g. "claude-code-cli").
  * Declaration order is the catalog's display order.
  */
 export type AgentProfile = typeof AgentProfile[keyof typeof AgentProfile];
@@ -15,7 +15,6 @@ export type AgentProfile = typeof AgentProfile[keyof typeof AgentProfile];
 
 export const AgentProfile = {
   'claude-code': 'claude-code',
-  'claude-code-tui': 'claude-code-tui',
   'claude-code-cli': 'claude-code-cli',
   'claude-code-fable': 'claude-code-fable',
   codex: 'codex',

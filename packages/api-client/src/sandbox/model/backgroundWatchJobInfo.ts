@@ -8,7 +8,7 @@
 
 /**
  * Watch that re-triggers the agent once one of the registered commands
- * captured at the end of a turn finishes (subprocess mode only).
+ * captured at the end of a turn finishes.
  */
 export interface BackgroundWatchJobInfo {
   /** @minimum 0 */

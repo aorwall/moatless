@@ -478,12 +478,7 @@ impl TaskForkService {
             ),
             ForkProfile::Named(profile) => (profile, request.model),
             ForkProfile::Harness(harness) => {
-                let sandbox_id = same_sandbox.then(|| source.sandbox_id());
-                let profile = ports
-                    .switch
-                    .profile_for(sandbox_id, harness)
-                    .await
-                    .map_err(ForkError::Source)?;
+                let profile = TaskSwitchService::profile_for(harness).map_err(ForkError::Source)?;
                 (profile, request.model)
             }
         };

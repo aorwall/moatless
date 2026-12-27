@@ -61,7 +61,7 @@ fn context_window(result: &ResultMessage, last_response: Option<&Usage>) -> Opti
 /// Cost is always `Some` (Claude prices the run itself); `model` is the
 /// `modelUsage` key with the most output, used only as a label;
 /// `reasoning_output_tokens` is always `0` since Claude reports none.
-pub(super) fn run_totals(result: &ResultMessage) -> RunTotals {
+fn run_totals(result: &ResultMessage) -> RunTotals {
     let (usage, model_usage, cost, num_turns, duration_ms, duration_api_ms) = match result {
         ResultMessage::Success(s) => (
             &s.usage,

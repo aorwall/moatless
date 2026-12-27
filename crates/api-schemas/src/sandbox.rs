@@ -117,7 +117,7 @@ pub struct WakeupJobInfo {
 }
 
 /// Watch that re-triggers the agent once one of the registered commands
-/// captured at the end of a turn finishes (subprocess mode only).
+/// captured at the end of a turn finishes.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 #[serde(rename_all = "camelCase")]

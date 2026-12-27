@@ -13,7 +13,7 @@ use super::dao::TaskDao;
 use super::error::TaskError;
 use super::models::Task;
 use super::switch_dao;
-use crate::agent::catalog::{self, use_tmux_for};
+use crate::agent::catalog;
 use crate::credential_sync::CredentialSync;
 use crate::message::dao::MessageDao;
 use crate::task_event::models::InsertTaskEvent;
@@ -116,25 +116,10 @@ impl TaskSwitchService {
         }))
     }
 
-    /// The profile a Task switching to `harness` runs: the first catalog entry
-    /// of it, and for Claude Code the one whose transport `sandbox_id`'s pod
-    /// runs, so a harness picked by name never answers a transport 409.
-    pub async fn profile_for(
-        &self,
-        sandbox_id: Option<&str>,
-        harness: Harness,
-    ) -> Result<AgentProfile, TaskError> {
-        let sandbox_tmux = match sandbox_id {
-            Some(id) => switch_dao::sandbox_tmux(&self.db, id).await?,
-            None => None,
-        };
-        let entry = catalog::catalog()
-            .filter(|e| e.harness() == harness)
-            .find(|e| {
-                harness != Harness::ClaudeCode || e.params.use_tmux == sandbox_tmux.unwrap_or(false)
-            })
-            .or_else(|| catalog::catalog().find(|e| e.harness() == harness));
-        entry
+    /// The profile a Task switching to `harness` runs: its first catalog entry.
+    pub fn profile_for(harness: Harness) -> Result<AgentProfile, TaskError> {
+        catalog::catalog()
+            .find(|e| e.harness() == harness)
             .map(|e| e.profile)
             .ok_or_else(|| TaskError::BadRequest(format!("no agentProfile runs {harness}")))
     }
@@ -242,16 +227,6 @@ impl TaskSwitchService {
             return Err(TaskError::Conflict(FROZEN_SWITCH.to_string()));
         }
 
-        let sandbox_id = task.sandbox_id();
-        let sandbox_tmux = switch_dao::sandbox_tmux(&self.db, sandbox_id).await?;
-        if profile.harness() == Harness::ClaudeCode
-            && sandbox_tmux.is_some_and(|tmux| tmux != use_tmux_for(profile))
-        {
-            return Err(TaskError::Conflict(format!(
-                "This Sandbox cannot run {}",
-                entry.label
-            )));
-        }
         // A person's switch gets a note too: every switch is a handoff row in
         // the conversation.
         let chosen = format!(

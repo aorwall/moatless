@@ -35,7 +35,6 @@ fn shape() -> SandboxShape {
         branch: None,
         headless: false,
         agent_profile: None,
-        use_tmux: false,
         node_selector: None,
         stop_when_done: false,
         token_generation: 1,

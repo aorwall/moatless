@@ -342,9 +342,7 @@ pub fn effective_model(
 ) -> Option<String> {
     let chosen = row_model.or(task_model);
     match agent_profile {
-        AgentProfile::ClaudeCode | AgentProfile::ClaudeCodeTui | AgentProfile::ClaudeCodeCli => {
-            chosen
-        }
+        AgentProfile::ClaudeCode | AgentProfile::ClaudeCodeCli => chosen,
         AgentProfile::ClaudeCodeFable => {
             chosen.or_else(|| Some(catalog::CLAUDE_CODE_FABLE.default_model.to_string()))
         }
@@ -1113,7 +1111,7 @@ mod tests {
         let cache = HashMap::new();
         for profile in [
             AgentProfile::ClaudeCode,
-            AgentProfile::ClaudeCodeTui,
+            AgentProfile::ClaudeCodeCli,
             AgentProfile::Codex,
         ] {
             let mut asking = pending_message(1, "msg-1", "Check the release");

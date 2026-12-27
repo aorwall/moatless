@@ -98,7 +98,7 @@ pub(crate) struct CoordinatorService {
     /// over whichever are still running.
     commands: Arc<CommandRegistry>,
     /// The latest `ScheduleWakeup` `tool_use` seen in the in-flight Turn's
-    /// Source blocks, armed at turn end (latest-wins). Subprocess mode only.
+    /// Source blocks, armed at turn end (latest-wins).
     pending_wakeup: Option<WakeupJob>,
 
     // ── Stop ─────────────────────────────────────────────────────────────────
@@ -294,14 +294,11 @@ impl CoordinatorService {
                         };
 
                         // Observe `ScheduleWakeup` tool_use in Source blocks and
-                        // buffer it (latest-wins), to be armed at turn end. In
-                        // tmux mode the CLI owns its own wakeup timer, so only
-                        // subprocess mode buffers one here.
-                        if !self.config.use_tmux
-                            && let Signal::Source(ref block) = signal
-                                && let Some(job) = extract_wakeup_from_block(block) {
-                                    self.pending_wakeup = Some(job);
-                                }
+                        // buffer it (latest-wins), to be armed at turn end.
+                        if let Signal::Source(ref block) = signal
+                            && let Some(job) = extract_wakeup_from_block(block) {
+                                self.pending_wakeup = Some(job);
+                            }
 
                         // Decide retry before the coordinator publishes: a
                         // re-driven failure must suppress the terminal
@@ -346,7 +343,6 @@ impl CoordinatorService {
                         // Counted before the coordinator publishes `Completed`,
                         // over the same set `arm_scheduled_jobs` then watches.
                         if matches!(outcome_ref, Some(Outcome::Completed { .. }))
-                            && !self.config.use_tmux
                             && !self.stopping
                         {
                             let owed = self.commands.unreported().await.len();
@@ -830,8 +826,7 @@ impl CoordinatorService {
     /// `ScheduleWakeup` (latest-wins) and a background-completion watch for
     /// processes that outlived the Turn.
     ///
-    /// Both register against `run_cancel`, so a `Stop` cancels them; background
-    /// watches are subprocess-mode only.
+    /// Both register against `run_cancel`, so a `Stop` cancels them.
     async fn arm_scheduled_jobs(&mut self, task_id: &str) {
         let run_id = self.coordinator.current_run_id().to_string();
 
@@ -857,9 +852,8 @@ impl CoordinatorService {
             }
         }
 
-        // Background-completion watch: subprocess mode only, and never while a
-        // retry is pending (the Turn is not truly done).
-        if !self.config.use_tmux && self.retry.is_none() {
+        // Background-completion watch, never while a retry is pending (the Turn is not truly done).
+        if self.retry.is_none() {
             let armed = BackgroundWatchJob::arm(Arc::clone(&self.commands)).await;
             if let Some(job) = armed {
                 let count = job.command_count();

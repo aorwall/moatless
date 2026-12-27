@@ -201,9 +201,8 @@ impl HarnessRuntime {
     }
 
     /// Construct the production Claude subprocess harness. Each execution
-    /// launches a fresh one-shot CLI subprocess (the persistent tmux transport
-    /// is a later ticket); the Turn-independent `config` is cloned per
-    /// execution.
+    /// launches a fresh one-shot CLI subprocess; the Turn-independent `config` is
+    /// cloned per execution.
     pub fn claude(config: ClaudeConfig) -> Self {
         let (submit_tx, submit_rx) = mpsc::channel(SUBMIT_CAPACITY);
         let (cancel_tx, cancel_rx) = mpsc::channel(1);
@@ -235,29 +234,6 @@ impl HarnessRuntime {
         let factory = move || codex::CodexProcess::new(config.clone());
         supervise(tokio::spawn(driver::run(
             factory, submit_rx, cancel_rx, signal_tx,
-        )));
-
-        Self {
-            submit_tx,
-            cancel_tx,
-            signal_rx,
-        }
-    }
-
-    /// Construct the production persistent Claude harness.
-    ///
-    /// One long-lived tmux TUI session hosts every Turn: compatible input
-    /// pastes into the live session (injecting into an active Turn or opening a
-    /// fresh one), and an incompatible model/mode/Session/fresh-start replaces
-    /// the process while resuming the intended Session.
-    pub fn claude_persistent(config: ClaudeConfig) -> Self {
-        let (submit_tx, submit_rx) = mpsc::channel(SUBMIT_CAPACITY);
-        let (cancel_tx, cancel_rx) = mpsc::channel(1);
-        let (signal_tx, signal_rx) = mpsc::channel(SIGNAL_CAPACITY);
-
-        let process = claude::ClaudePersistentProcess::new(config);
-        supervise(tokio::spawn(driver::run_persistent(
-            process, submit_rx, cancel_rx, signal_tx,
         )));
 
         Self {

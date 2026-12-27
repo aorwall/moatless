@@ -1,5 +1,4 @@
-//! What every E2E test shares: the `Backend` capability matrix, the two
-//! environment gates, and the option builders and message collectors.
+//! What every E2E test shares: the option builders and message collectors.
 
 use claude_agent_sdk::ClaudeOptions;
 use claude_agent_sdk::ContentBlock;
@@ -7,10 +6,6 @@ use claude_agent_sdk::QueryHandle;
 use claude_agent_sdk::SdkMessage;
 use claude_agent_sdk::api::content::ApiMessage;
 use claude_agent_sdk::api::messages::{MessagePriority, ResultMessage, UserMessage};
-use claude_agent_sdk::query;
-use claude_agent_sdk::query_streaming;
-use claude_agent_sdk::query_tmux;
-use claude_agent_sdk::query_tmux_streaming;
 use std::collections::HashMap;
 use std::path::Path;
 use std::path::PathBuf;
@@ -22,61 +17,8 @@ pub(crate) const TEST_TIMEOUT: Duration = Duration::from_secs(60);
 /// Longer timeout for multi-turn / session-resume / subagent flows.
 pub(crate) const LONG_TEST_TIMEOUT: Duration = Duration::from_secs(90);
 
-/// Even longer timeout for tmux subagent tests — spawning a sub-claude inside a
-/// TUI adds noticeable latency.
-pub(crate) const TMUX_LONG_TEST_TIMEOUT: Duration = Duration::from_secs(120);
-
 /// Cheapest, fastest model for E2E tests.
 pub(crate) const TEST_MODEL: &str = "claude-haiku-4-5-20251001";
-
-/// Which Claude backend a test runs against.
-#[derive(Clone, Copy, Debug)]
-pub(crate) enum Backend {
-    Subprocess,
-    Tmux,
-}
-
-impl Backend {
-    pub(crate) async fn start_one_shot(
-        self,
-        prompt: &str,
-        options: ClaudeOptions,
-    ) -> claude_agent_sdk::Result<QueryHandle> {
-        match self {
-            Self::Subprocess => query(prompt, options).await,
-            Self::Tmux => query_tmux(prompt, options).await,
-        }
-    }
-
-    pub(crate) async fn start_streaming(
-        self,
-        options: ClaudeOptions,
-    ) -> claude_agent_sdk::Result<QueryHandle> {
-        match self {
-            Self::Subprocess => query_streaming(options).await,
-            Self::Tmux => query_tmux_streaming(options).await,
-        }
-    }
-
-    /// `Result.total_cost_usd` is real for subprocess, synthesized 0.0 for
-    /// tmux.
-    pub(crate) fn has_cost_data(self) -> bool {
-        matches!(self, Self::Subprocess)
-    }
-
-    /// Whether the message channel stays open after `SdkMessage::Result`. Tmux
-    /// yes (TUI keeps running), subprocess no (CLI exits in --print mode).
-    pub(crate) fn channel_stays_open_after_result(self) -> bool {
-        matches!(self, Self::Tmux)
-    }
-}
-
-pub(crate) fn tmux_is_available() -> bool {
-    std::process::Command::new("tmux")
-        .arg("-V")
-        .output()
-        .is_ok()
-}
 
 /// Initialize tracing for test output (idempotent).
 pub(crate) fn init_tracing() {
@@ -106,9 +48,7 @@ pub(crate) fn e2e_options() -> ClaudeOptions {
     e2e_options_with_cwd(None)
 }
 
-/// Same as `e2e_options` but with an explicit `cwd`. Tmux tests need a fresh
-/// per-test cwd so the JSONL discovery snapshot-diff in
-/// `~/.claude/projects/<dashed-cwd>/` doesn't race with concurrent tests.
+/// Same as `e2e_options` but with an explicit `cwd`.
 pub(crate) fn e2e_options_with_cwd(cwd: Option<&Path>) -> ClaudeOptions {
     ClaudeOptions {
         model: Some(TEST_MODEL.to_string()),
@@ -122,9 +62,6 @@ pub(crate) fn e2e_options_with_cwd(cwd: Option<&Path>) -> ClaudeOptions {
 
 /// Allocates a fresh, unique directory under `std::env::temp_dir()` for a
 /// test's `cwd`.
-///
-/// The tmux backend's watcher dismisses the workspace-trust dialog for an
-/// unfamiliar cwd, and the Stop hook still reports the real transcript path.
 pub(crate) fn fresh_test_cwd(name: &str) -> PathBuf {
     let root = std::env::temp_dir().join("claude-sdk-e2e");
     std::fs::create_dir_all(&root).expect("create e2e root");

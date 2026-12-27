@@ -3,7 +3,7 @@
 //! failure.
 
 use crate::harness::{
-    Backend, LONG_TEST_TIMEOUT, TEST_MODEL, TEST_TIMEOUT, auth_env, collect_messages, e2e_options,
+    LONG_TEST_TIMEOUT, TEST_MODEL, TEST_TIMEOUT, auth_env, collect_messages, e2e_options,
     extract_assistant_text, extract_result_text, fresh_test_cwd, init_tracing,
 };
 use claude_agent_sdk::ClaudeOptions;
@@ -17,7 +17,7 @@ use tokio::time::timeout;
 ///
 /// Does it reflect trailing `tool_use` text, or come back empty? Only asserts a
 /// Result arrives — see `-- --nocapture`.
-async fn run_diagnose_empty_result_after_trailing_tool_use(backend: Backend) {
+async fn run_diagnose_empty_result_after_trailing_tool_use() {
     let tmp = fresh_test_cwd("empty-result");
 
     let options = ClaudeOptions {
@@ -44,13 +44,10 @@ async fn run_diagnose_empty_result_after_trailing_tool_use(backend: Backend) {
                   Step 3: After the Bash tool returns, output absolutely no \
                   additional text. Do not summarize, confirm, or comment. Just stop.";
 
-    let mut handle = backend
-        .start_one_shot(prompt, options)
-        .await
-        .expect("query failed");
+    let mut handle = query(prompt, options).await.expect("query failed");
     let messages = collect_messages(&mut handle.messages).await;
 
-    eprintln!("\n=== EMPTY-RESULT DIAGNOSTIC ({backend:?}) ===");
+    eprintln!("\n=== EMPTY-RESULT DIAGNOSTIC ===");
     eprintln!("Total messages: {}", messages.len());
     for (i, msg) in messages.iter().enumerate() {
         match msg {
@@ -173,25 +170,12 @@ async fn run_diagnose_empty_result_after_trailing_tool_use(backend: Backend) {
 
 #[tokio::test]
 #[ignore]
-async fn test_diagnose_empty_result_after_trailing_tool_use_subprocess() {
-    skip_unless_subprocess_e2e!();
+async fn test_diagnose_empty_result_after_trailing_tool_use() {
+    skip_unless_e2e!();
     init_tracing();
     timeout(
         LONG_TEST_TIMEOUT,
-        run_diagnose_empty_result_after_trailing_tool_use(Backend::Subprocess),
-    )
-    .await
-    .expect("Test timed out");
-}
-
-#[tokio::test]
-#[ignore]
-async fn test_diagnose_empty_result_after_trailing_tool_use_tmux() {
-    skip_unless_tmux_e2e!();
-    init_tracing();
-    timeout(
-        LONG_TEST_TIMEOUT,
-        run_diagnose_empty_result_after_trailing_tool_use(Backend::Tmux),
+        run_diagnose_empty_result_after_trailing_tool_use(),
     )
     .await
     .expect("Test timed out");
@@ -202,7 +186,7 @@ async fn test_diagnose_empty_result_after_trailing_tool_use_tmux() {
 #[tokio::test]
 #[ignore]
 async fn test_diagnose_cost_fields() {
-    skip_unless_subprocess_e2e!();
+    skip_unless_e2e!();
     init_tracing();
 
     let result = timeout(TEST_TIMEOUT, async {

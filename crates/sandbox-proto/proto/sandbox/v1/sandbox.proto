@@ -492,7 +492,7 @@ message PendingAgentDelivery {
   // reason `fork` gives.
   bool switch_harness = 14;
   // What the Task may still spend, in USD, when `TASK_SPEND_LIMIT_USD` is
-  // set. A Claude turn in subprocess mode stops at it; absent means no cap.
+  // set. A Claude turn stops at it; absent means no cap.
   optional double max_budget_usd = 15;
   // Pending rows this fetch held back for a later delivery: those after a
   // `start_fresh` row or a slash command. The sandbox fetches them once this
@@ -1187,7 +1187,7 @@ message WakeupJobInfo {
 }
 
 // A watch that re-triggers the agent once one of the registered commands it
-// captured at the end of a turn reaches a terminal state (subprocess mode only).
+// captured at the end of a turn reaches a terminal state.
 message BackgroundWatchJobInfo {
   uint32 command_count = 1;
   // Labels of the watched commands.

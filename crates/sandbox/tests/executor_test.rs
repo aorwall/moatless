@@ -173,7 +173,6 @@ fn test_config() -> Config {
         http: moatless_sandbox::config::SandboxHttpConfig::default(),
         clone_stall_secs: moatless_sandbox::config::DEFAULT_CLONE_STALL_SECS,
         frontend_url: None,
-        use_tmux: false,
         command_default_timeout_secs: moatless_sandbox::config::DEFAULT_COMMAND_TIMEOUT_SECS,
         default_model: None,
         permission_mode: claude_agent_sdk::PermissionMode::BypassPermissions,

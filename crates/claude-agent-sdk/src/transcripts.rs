@@ -2,7 +2,6 @@
 
 use crate::api::options::ClaudeOptions;
 use crate::error::{Result, SdkError};
-use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
 /// Lexically normalise a raw cwd to match `canonicalize`'s no-trailing-slash
@@ -103,27 +102,6 @@ fn base36(mut n: u32) -> String {
     out.iter().rev().collect()
 }
 
-/// Handles resume shapes that append to an EXISTING transcript: `--resume <id>`
-/// (`<id>.jsonl`) and `--continue` (most-recently-modified transcript, else
-/// long first turns time out waiting for Stop). Returns None for
-/// `--fork-session` (new transcript) or no match, leaving discovery to its
-/// fallbacks.
-pub(crate) async fn resolve_resume_target(
-    options: &ClaudeOptions,
-    project_dir: &Path,
-) -> Option<PathBuf> {
-    if options.fork_session == Some(true) {
-        return None;
-    }
-    if let Some(id) = options.resume.as_ref() {
-        return Some(project_dir.join(format!("{id}.jsonl")));
-    }
-    if options.continue_conversation == Some(true) {
-        return newest_transcript(project_dir).await;
-    }
-    None
-}
-
 /// The most-recently-modified `*.jsonl` in `dir`, or None if there are none.
 pub(crate) async fn newest_transcript(dir: &Path) -> Option<PathBuf> {
     let mut read = tokio::fs::read_dir(dir).await.ok()?;
@@ -143,35 +121,7 @@ pub(crate) async fn newest_transcript(dir: &Path) -> Option<PathBuf> {
     newest.map(|(_, p)| p)
 }
 
-pub(crate) async fn list_jsonl_stems(dir: &Path) -> Result<HashSet<String>> {
-    let mut set = HashSet::new();
-    let mut read = match tokio::fs::read_dir(dir).await {
-        Ok(r) => r,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(set),
-        Err(e) => {
-            return Err(SdkError::Internal(format!(
-                "Failed to read project dir {}: {e}",
-                dir.display()
-            )));
-        }
-    };
-    while let Some(entry) = read
-        .next_entry()
-        .await
-        .map_err(|e| SdkError::Internal(format!("read_dir.next_entry failed: {e}")))?
-    {
-        let path = entry.path();
-        if path.extension().and_then(|s| s.to_str()) == Some("jsonl")
-            && let Some(stem) = path.file_stem().and_then(|s| s.to_str())
-        {
-            set.insert(stem.to_string());
-        }
-    }
-    Ok(set)
-}
-
-/// True if `dir` contains at least one `*.jsonl` transcript. `NotFound` → false
-/// (mirrors [`list_jsonl_stems`]).
+/// True if `dir` contains at least one `*.jsonl` transcript.
 pub(crate) async fn has_transcript_in(dir: &Path) -> bool {
     let Ok(mut read) = tokio::fs::read_dir(dir).await else {
         return false;
@@ -210,7 +160,7 @@ mod tests {
         let canonical = tmp.canonicalize().expect("temp_dir should canonicalize");
         let cwd_str = canonical.to_string_lossy().into_owned();
         let dashed = project_dir_name(&cwd_str);
-        let config_dir = tmp.join("tmux-test-config");
+        let config_dir = tmp.join("sdk-test-config");
         let options = ClaudeOptions {
             cwd: Some(cwd_str.clone()),
             config_dir: Some(config_dir.to_string_lossy().into_owned()),
@@ -227,7 +177,7 @@ mod tests {
     // cwd so transcript discovery still targets `projects/<dashed-cwd>`.
     #[test]
     fn project_dir_falls_back_when_cwd_not_canonicalizable() {
-        let config_dir = std::env::temp_dir().join("tmux-test-config-fallback");
+        let config_dir = std::env::temp_dir().join("sdk-test-config-fallback");
         let options = ClaudeOptions {
             cwd: Some("/nonexistent/abc".into()),
             config_dir: Some(config_dir.to_string_lossy().into_owned()),
@@ -260,7 +210,7 @@ mod tests {
 
     #[test]
     fn project_dir_resolves_a_member_checkout_to_the_cli_dir() {
-        let config_dir = std::env::temp_dir().join("tmux-test-config-member");
+        let config_dir = std::env::temp_dir().join("sdk-test-config-member");
         let options = ClaudeOptions {
             cwd: Some("/nonexistent/workspace/.moatless/members/abc".into()),
             config_dir: Some(config_dir.to_string_lossy().into_owned()),
@@ -299,7 +249,7 @@ mod tests {
     }
 
     // Asserts the probe resolves the same `projects/<dashed-cwd>` dir under the
-    // config dir that the tmux transport polls.
+    // config dir that the CLI writes to.
     #[test]
     fn has_resumable_transcript_resolves_the_config_dir() {
         // Use an existing directory so canonicalize() succeeds — tempdir works.
@@ -326,86 +276,5 @@ mod tests {
 
         std::fs::remove_file(&transcript).expect("remove transcript");
         assert!(!probe(&cwd_str).expect("probe"));
-    }
-
-    #[tokio::test]
-    async fn resume_target_resume_id_points_at_id_jsonl() {
-        let dir = std::env::temp_dir();
-        let options = ClaudeOptions {
-            resume: Some("abc-123".to_string()),
-            ..Default::default()
-        };
-        let target = resolve_resume_target(&options, &dir).await;
-        assert_eq!(target, Some(dir.join("abc-123.jsonl")));
-    }
-
-    #[tokio::test]
-    async fn resume_target_fork_is_none() {
-        let dir = std::env::temp_dir();
-        let options = ClaudeOptions {
-            resume: Some("abc-123".to_string()),
-            fork_session: Some(true),
-            ..Default::default()
-        };
-        assert_eq!(resolve_resume_target(&options, &dir).await, None);
-    }
-
-    #[tokio::test]
-    async fn resume_target_plain_query_is_none() {
-        let dir = std::env::temp_dir();
-        assert_eq!(
-            resolve_resume_target(&ClaudeOptions::default(), &dir).await,
-            None
-        );
-    }
-
-    /// Create a unique empty temp subdir (no `tempfile` dev-dep in this crate).
-    fn unique_tmp_dir() -> PathBuf {
-        let dir =
-            std::env::temp_dir().join(format!("sdk-resume-{}", uuid::Uuid::new_v4().simple()));
-        std::fs::create_dir_all(&dir).expect("create temp dir");
-        dir
-    }
-
-    #[tokio::test]
-    // `from_secs(60)` reads more clearly than the lint's `from_mins(1)` for a
-    // one-minute mtime offset.
-    async fn resume_target_continue_picks_newest_existing_transcript() {
-        let dir = unique_tmp_dir();
-        // Two transcripts with explicit, distinct mtimes; --continue must pick
-        // the newest (the one claude reopens).
-        let older = dir.join("older.jsonl");
-        let newer = dir.join("newer.jsonl");
-        std::fs::write(&older, b"{}\n").expect("write older");
-        std::fs::write(&newer, b"{}\n").expect("write newer");
-        let base = std::time::SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(1_000_000);
-        std::fs::File::open(&older)
-            .unwrap()
-            .set_modified(base)
-            .expect("set older mtime");
-        std::fs::File::open(&newer)
-            .unwrap()
-            .set_modified(base + std::time::Duration::from_secs(60))
-            .expect("set newer mtime");
-        // A non-jsonl file must be ignored.
-        std::fs::write(dir.join("notes.txt"), b"x").expect("write txt");
-
-        let options = ClaudeOptions {
-            continue_conversation: Some(true),
-            ..Default::default()
-        };
-        assert_eq!(resolve_resume_target(&options, &dir).await, Some(newer));
-        std::fs::remove_dir_all(&dir).ok();
-    }
-
-    #[tokio::test]
-    async fn resume_target_continue_empty_dir_is_none() {
-        let dir = unique_tmp_dir();
-        let options = ClaudeOptions {
-            continue_conversation: Some(true),
-            ..Default::default()
-        };
-        assert_eq!(resolve_resume_target(&options, &dir).await, None);
-        std::fs::remove_dir_all(&dir).ok();
     }
 }

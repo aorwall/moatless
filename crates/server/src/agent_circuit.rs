@@ -18,7 +18,7 @@ use async_trait::async_trait;
 use chrono::{DateTime, SecondsFormat, Utc};
 use moatless_ports::task::{InboundTurn, MessageAcceptor};
 use moatless_tasks::task::models::TaskStatus;
-use moatless_tasks::task::switch::SwitchNote;
+use moatless_tasks::task::switch::{SwitchNote, TaskSwitchService};
 use moatless_types::access_control::ScopeContext;
 use moatless_types::agent::Harness;
 use moatless_types::store::StoreError;
@@ -166,13 +166,7 @@ impl LoopTurnAcceptor {
                 },
                 _,
             ) => {
-                let sandbox_id = task.sandbox_id();
-                let profile = match self
-                    .ports
-                    .task_switch
-                    .profile_for(Some(sandbox_id), harness)
-                    .await
-                {
+                let profile = match TaskSwitchService::profile_for(harness) {
                     Ok(profile) => profile,
                     Err(error) => {
                         tracing::warn!(task_id, %error, "Agent circuit found no profile");

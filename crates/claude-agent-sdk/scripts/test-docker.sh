@@ -31,8 +31,8 @@ MODE="${1:-sdk-e2e}"
 TEST_FILTER="${2:-}"
 
 # The sandbox transport and agent CLI evaluation modes run moatless-sandbox agent
-# tests inside the real sandbox base image (ships the pinned `claude` CLI, `tmux`
-# AND the `codex` CLI). All other modes use the slim Dockerfile.test image.
+# tests inside the real sandbox base image (ships the pinned `claude` and
+# `codex` CLIs). All other modes use the slim Dockerfile.test image.
 if [ "$MODE" = "sandbox-transport" ] || [ "$MODE" = "codex-transport" ] || [ "$MODE" = "agent-cli-eval" ]; then
     IMAGE_NAME="moatless-sandbox-e2e"
 else
@@ -166,7 +166,7 @@ if [ "${SKIP_BUILD:-0}" != "1" ]; then
                 echo "  -> sandbox-e2e"
             fi
 
-            # Find and copy the both-transports agent test binary (subprocess + tmux)
+            # Find and copy the Claude and Codex agent test binary
             AGENT_TRANSPORT_BIN=$(find "$TARGET_DIR/$RUST_TARGET/debug/deps" -name "agent_transport_e2e-*" -type f ! -name "*.d" 2>/dev/null | head -1)
             if [ -n "$AGENT_TRANSPORT_BIN" ]; then
                 cp "$AGENT_TRANSPORT_BIN" "$BINARIES_DIR/$ARCH_DIR/agent-transport-e2e"
@@ -191,7 +191,7 @@ if [ "${SKIP_BUILD:-0}" != "1" ]; then
     echo ""
     echo "=== Building Docker test image: $IMAGE_NAME ==="
     if [ "$MODE" = "sandbox-transport" ] || [ "$MODE" = "codex-transport" ] || [ "$MODE" = "agent-cli-eval" ]; then
-        # Run inside the real sandbox base image (pinned claude CLI + tmux).
+        # Run inside the real sandbox base image (pinned agent CLIs).
         # Requires aorwall/moatless-sandbox-base:latest locally — build it with
         # `docker/build-sandbox.sh --local --only base` or override via SANDBOX_BASE.
         docker build \
@@ -243,15 +243,13 @@ case "$MODE" in
         fi
         ;;
     sandbox-transport)
-        # Drives the production spawn_agent path over BOTH transports inside the
-        # sandbox base image. Subprocess + tmux tests self-gate on the env vars.
-        # --test-threads=1 runs them SERIALLY: the tmux TUI is heavy (especially
-        # under amd64 emulation on Apple Silicon) and would otherwise contend
-        # with the subprocess test and miss the SessionStart window.
+        # Drives the production spawn_agent path for Claude inside the sandbox
+        # base image. --test-threads=1 is required: each test sets
+        # CLAUDE_CONFIG_DIR in the process env.
         if [ -n "$TEST_FILTER" ]; then
-            TEST_CMD="CLAUDE_SDK_E2E=1 CLAUDE_TMUX_E2E=1 /test-bins/agent-transport-e2e --ignored --nocapture --test-threads=1 $TEST_FILTER"
+            TEST_CMD="CLAUDE_SDK_E2E=1 /test-bins/agent-transport-e2e --ignored --nocapture --test-threads=1 $TEST_FILTER"
         else
-            TEST_CMD="CLAUDE_SDK_E2E=1 CLAUDE_TMUX_E2E=1 /test-bins/agent-transport-e2e --ignored --nocapture --test-threads=1"
+            TEST_CMD="CLAUDE_SDK_E2E=1 /test-bins/agent-transport-e2e --ignored --nocapture --test-threads=1"
         fi
         ;;
     codex-transport)
@@ -280,7 +278,7 @@ case "$MODE" in
         echo "  sdk-e2e           Run claude-agent-sdk E2E tests (default)"
         echo "  smoke             Run claude-agent-sdk smoke tests (version check + roundtrip + --resume)"
         echo "  sandbox-e2e       Run moatless-sandbox E2E tests"
-        echo "  sandbox-transport Run the spawn_agent both-transports test (subprocess + tmux) in the sandbox base image"
+        echo "  sandbox-transport Run the spawn_agent Claude CLI tests in the sandbox base image"
         echo "  codex-transport   Run the spawn_agent Codex CLI test (codex exec) in the sandbox base image"
         echo "  agent-cli-eval    Evaluate whether Claude Code and Codex discover and invoke moat"
         echo "  all               Run all E2E tests"
@@ -289,7 +287,7 @@ case "$MODE" in
         echo "Examples:"
         echo "  $0 smoke                          # Run smoke tests against the pinned CLI"
         echo "  $0 sdk-e2e test_simple_query      # Run a single test"
-        echo "  $0 sandbox-transport              # Both transports in the sandbox image"
+        echo "  $0 sandbox-transport              # Claude CLI path in the sandbox image"
         echo "  OPENAI_API_KEY=sk-... $0 codex-transport   # Codex CLI path in the sandbox image"
         echo "  $0 agent-cli-eval                # Three fresh trials per agent and scenario"
         echo "  SKIP_BUILD=1 $0 sdk-e2e           # Skip image rebuild"
@@ -323,7 +321,6 @@ docker run --rm \
     -e ANTHROPIC_API_KEY \
     -e ANTHROPIC_BASE_URL \
     -e CLAUDE_SDK_E2E=1 \
-    -e CLAUDE_TMUX_E2E \
     -e CODEX_E2E \
     -e OPENAI_API_KEY \
     -e OPENAI_BASE_URL \

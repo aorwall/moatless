@@ -429,21 +429,18 @@ impl TaskDao for PgTaskDao {
             sqlx::query(
                 r#"INSERT INTO sandboxes (
                        sandbox_id, workspace_id, owner_user_id, run_as_user_id,
-                       branch, headless, agent_profile, use_tmux, storage_reclaimed_at,
+                       branch, headless, agent_profile, storage_reclaimed_at,
                        node_selector, stop_when_done
                    )
-                   VALUES ($1, $7, $2,
-                          COALESCE(NULLIF($8, ''), NULLIF($11, ''), $2),
-                          $3, $4, $5, $6, NOW(), $9, $10)"#,
+                   VALUES ($1, $6, $2,
+                          COALESCE(NULLIF($7, ''), NULLIF($10, ''), $2),
+                          $3, $4, $5, NOW(), $8, $9)"#,
             )
             .bind(&sandbox_id)
             .bind(owner)
             .bind(&row.branch)
             .bind(row.headless)
             .bind(row.agent_profile.as_str())
-            // The catalog is the authority for which harness runs over tmux, and
-            // it lives in this band. The control plane reads the answer.
-            .bind(crate::agent::catalog::use_tmux_for(row.agent_profile))
             .bind(&workspace_id)
             .bind(&row.run_as_user_id)
             .bind(placement.node_selector.as_ref().map(sqlx::types::Json))

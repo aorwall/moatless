@@ -135,9 +135,8 @@ fn route_claude_through_gateway(credentials: &mut HashMap<String, String>, backe
 /// The `apiKeyHelper` that hands Claude the current task token, when `env`
 /// routes it through the backend's model gateway.
 ///
-/// Read per call rather than set as `ANTHROPIC_API_KEY`: a persistent TUI keeps
-/// its spawn-time env, so a token rotated by a driver switch would `401` every
-/// later turn. The CLI re-runs the helper on a `401`.
+/// Read per call rather than set as `ANTHROPIC_API_KEY`: a running CLI keeps
+/// its env, so a token rotated mid-turn would `401`, which re-runs the helper.
 pub fn gateway_api_key_helper(
     config: &Config,
     env: Option<&HashMap<String, String>>,

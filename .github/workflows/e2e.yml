@@ -55,7 +55,7 @@ on:
         type: boolean
         default: false
       run_claude_sandbox_transport:
-        description: 'Run moatless-sandbox Claude transport E2E in Docker (subprocess + tmux)'
+        description: 'Run moatless-sandbox Claude transport E2E in Docker'
         type: boolean
         default: false
       run_codex_transport:

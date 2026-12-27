@@ -2,23 +2,22 @@
 //! carries, and the model and tool list a real `System` init holds.
 
 use crate::harness::{
-    Backend, TEST_TIMEOUT, collect_messages, e2e_options, e2e_options_with_cwd,
-    extract_result_text, fresh_test_cwd, init_tracing,
+    TEST_TIMEOUT, collect_messages, e2e_options, e2e_options_with_cwd, extract_result_text,
+    fresh_test_cwd, init_tracing,
 };
 use claude_agent_sdk::SdkMessage;
 use claude_agent_sdk::api::messages::ResultMessage;
 use claude_agent_sdk::query;
 use tokio::time::timeout;
 
-async fn run_simple_query(backend: Backend) {
+async fn run_simple_query() {
     let cwd = fresh_test_cwd("simple-query");
-    let mut handle = backend
-        .start_one_shot(
-            "What is 2+2? Reply with only the number.",
-            e2e_options_with_cwd(Some(&cwd)),
-        )
-        .await
-        .expect("Failed to start query");
+    let mut handle = query(
+        "What is 2+2? Reply with only the number.",
+        e2e_options_with_cwd(Some(&cwd)),
+    )
+    .await
+    .expect("Failed to start query");
 
     let messages = collect_messages(&mut handle.messages).await;
 
@@ -44,17 +43,14 @@ async fn run_simple_query(backend: Backend) {
         "Expected result to contain '4', got: {result_text}"
     );
 
-    // Check cost (subprocess only) and turns (both backends)
     if let Some(SdkMessage::Result(ResultMessage::Success(success))) =
         messages.iter().find(|m| matches!(m, SdkMessage::Result(_)))
     {
-        if backend.has_cost_data() {
-            assert!(
-                success.total_cost_usd > 0.0,
-                "Expected non-zero cost, got: {}",
-                success.total_cost_usd
-            );
-        }
+        assert!(
+            success.total_cost_usd > 0.0,
+            "Expected non-zero cost, got: {}",
+            success.total_cost_usd
+        );
         assert!(
             success.num_turns >= 1,
             "Expected at least 1 turn, got: {}",
@@ -65,28 +61,17 @@ async fn run_simple_query(backend: Backend) {
 
 #[tokio::test]
 #[ignore]
-async fn test_simple_query_subprocess() {
-    skip_unless_subprocess_e2e!();
+async fn test_simple_query() {
+    skip_unless_e2e!();
     init_tracing();
-    timeout(TEST_TIMEOUT, run_simple_query(Backend::Subprocess))
+    timeout(TEST_TIMEOUT, run_simple_query())
         .await
         .expect("Test timed out");
 }
 
-#[tokio::test]
-#[ignore]
-async fn test_simple_query_tmux() {
-    skip_unless_tmux_e2e!();
-    init_tracing();
-    timeout(TEST_TIMEOUT, run_simple_query(Backend::Tmux))
-        .await
-        .expect("Test timed out");
-}
-
-async fn run_result_contains_session_id(backend: Backend) {
+async fn run_result_contains_session_id() {
     let cwd = fresh_test_cwd("session-id");
-    let mut handle = backend
-        .start_one_shot("Say hello.", e2e_options_with_cwd(Some(&cwd)))
+    let mut handle = query("Say hello.", e2e_options_with_cwd(Some(&cwd)))
         .await
         .expect("Failed to start query");
 
@@ -116,23 +101,10 @@ async fn run_result_contains_session_id(backend: Backend) {
 
 #[tokio::test]
 #[ignore]
-async fn test_result_contains_session_id_subprocess() {
-    skip_unless_subprocess_e2e!();
+async fn test_result_contains_session_id() {
+    skip_unless_e2e!();
     init_tracing();
-    timeout(
-        TEST_TIMEOUT,
-        run_result_contains_session_id(Backend::Subprocess),
-    )
-    .await
-    .expect("Test timed out");
-}
-
-#[tokio::test]
-#[ignore]
-async fn test_result_contains_session_id_tmux() {
-    skip_unless_tmux_e2e!();
-    init_tracing();
-    timeout(TEST_TIMEOUT, run_result_contains_session_id(Backend::Tmux))
+    timeout(TEST_TIMEOUT, run_result_contains_session_id())
         .await
         .expect("Test timed out");
 }
@@ -140,7 +112,7 @@ async fn test_result_contains_session_id_tmux() {
 #[tokio::test]
 #[ignore]
 async fn test_system_init_has_model_and_tools() {
-    skip_unless_subprocess_e2e!();
+    skip_unless_e2e!();
     init_tracing();
 
     let result = timeout(TEST_TIMEOUT, async {

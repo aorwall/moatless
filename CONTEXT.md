@@ -597,7 +597,7 @@ The execution implementation that controls the Agent process: one of
 selects it, and switching the profile switches it between Turns; the next Turn
 starts a Session of the new harness from the Trajectory. Transport, model, and
 mode variants are configuration, not distinct harnesses.
-_Avoid_: Agent type, treating `claude-code-tui` / `-cli` / `-fable` as harnesses
+_Avoid_: Agent type, treating `claude-code-cli` / `-fable` as harnesses
 
 **Agent harness credential**:
 A user- or installation-scoped credential consumed by an Agent harness, such as
@@ -611,7 +611,7 @@ How the Agent runs a Turn: `plan` or `edit`.
 The LLM the Agent uses (e.g. Opus, Sonnet).
 
 **Agent profile**:
-A catalog entry a Task runs, such as `claude-code-tui` or `codex`: an Agent
+A catalog entry a Task runs, such as `claude-code-fable` or `codex`: an Agent
 harness plus its transport, default Agent model and credentials. The catalog
 maps each profile to its harness.
 _Avoid_: Agent type

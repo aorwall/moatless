@@ -5,6 +5,7 @@ use crate::task::models::{SandboxPlacement, TaskFilter, TaskPatch};
 use crate::task::models::{TaskStatus, Visibility};
 use chrono::{DateTime, Duration, Utc};
 use moatless_types::access_control::ScopeContext;
+use moatless_types::agent::AgentProfile;
 use sqlx::PgPool;
 
 use crate::task::test_support::{
@@ -187,6 +188,48 @@ async fn seed_retired_profile_task(pool: &PgPool, user: &str, profile: &str) {
         .execute(pool)
         .await
         .unwrap();
+}
+
+/// A replica still on the previous release can write the removed id after
+/// migration 0317 has run.
+#[sqlx::test]
+async fn a_task_on_the_removed_tui_profile_lists_as_claude_code(pool: PgPool) {
+    let user = "user-1";
+    seed_retired_profile_task(&pool, user, "claude-code-tui").await;
+
+    let (rows, _) = list_tasks(&pool, &base_filter(user)).await.unwrap();
+
+    assert_eq!(rows[0].agent_profile, AgentProfile::ClaudeCode);
+}
+
+#[sqlx::test]
+async fn the_migration_moves_a_tui_task_and_its_sandbox_to_claude_code(pool: PgPool) {
+    seed_retired_profile_task(&pool, "user-1", "claude-code-tui").await;
+    sqlx::query(
+        "UPDATE sandboxes SET agent_profile = 'claude-code-tui', use_tmux = true \
+         WHERE sandbox_id = 'task-retired'",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    let migration = include_str!("../../../core/migrations/0317_drop_claude_code_tui.sql");
+    let mut tx = pool.begin().await.unwrap();
+    sqlx::raw_sql(migration).execute(&mut *tx).await.unwrap();
+    tx.commit().await.unwrap();
+
+    let moved: (String, String, bool) = sqlx::query_as(
+        "SELECT t.agent_profile, s.agent_profile, s.use_tmux \
+         FROM tasks t JOIN sandboxes s ON s.sandbox_id = t.task_id \
+         WHERE t.task_id = 'task-retired'",
+    )
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+
+    assert_eq!(
+        moved,
+        ("claude-code".to_string(), "claude-code".to_string(), false)
+    );
 }
 
 #[sqlx::test]

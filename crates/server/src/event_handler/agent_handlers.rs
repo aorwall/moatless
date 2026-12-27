@@ -56,8 +56,8 @@ pub async fn handle_agent_completed(state: &AppState, event: &AgentEvent) {
     }
 
     // The run's USD cost: the transport's own figure where it priced the run
-    // (Claude), otherwise priced here from the model and token counts (Codex,
-    // tmux report no cost). This single value feeds the cost metric, the turn
+    // (Claude), otherwise priced here from the model and token counts (Codex
+    // reports no cost). This single value feeds the cost metric, the turn
     // metrics, and the task-total recompute below.
     let run_cost_usd = sdk_result.total_cost_usd.or_else(|| {
         let model = sdk_result.model.as_deref()?;
@@ -67,8 +67,8 @@ pub async fn handle_agent_completed(state: &AppState, event: &AgentEvent) {
 
     // Prometheus: this is a successful terminal run (error completions
     // short-circuit above). Record outcome, cost, tokens, turn latency, turn
-    // count, and any permission denials from the SDK result. The tmux backend
-    // reports 0-valued durations on some paths — those are filtered out.
+    // count, and any permission denials from the SDK result. A 0 duration
+    // means the transport reported none, so it is filtered out.
     {
         let agent_profile = event.agent_profile.as_deref();
         super::metrics::record_run("completed", agent_profile);

@@ -1,14 +1,14 @@
 //! A sub-agent round trip, and the enriched fields its messages carry.
 
 use crate::harness::{
-    Backend, LONG_TEST_TIMEOUT, TEST_MODEL, TMUX_LONG_TEST_TIMEOUT, auth_env, collect_messages,
-    fresh_test_cwd, init_tracing,
+    LONG_TEST_TIMEOUT, TEST_MODEL, auth_env, collect_messages, fresh_test_cwd, init_tracing,
 };
 use claude_agent_sdk::ClaudeOptions;
 use claude_agent_sdk::SdkMessage;
+use claude_agent_sdk::query;
 use tokio::time::timeout;
 
-async fn run_subagent_fields_captured(backend: Backend) {
+async fn run_subagent_fields_captured() {
     let cwd = fresh_test_cwd("subagent");
     let opts = ClaudeOptions {
         model: Some(TEST_MODEL.to_string()),
@@ -19,8 +19,7 @@ async fn run_subagent_fields_captured(backend: Backend) {
         ..Default::default()
     };
 
-    let mut handle = backend
-        .start_one_shot(
+    let mut handle = query(
             "Use the Agent tool to ask the 'general-purpose' agent: What is 1+1? Reply with only the number. Then tell me what the agent said.",
             opts,
         )
@@ -110,26 +109,10 @@ async fn run_subagent_fields_captured(backend: Backend) {
 
 #[tokio::test]
 #[ignore]
-async fn test_subagent_fields_captured_subprocess() {
-    skip_unless_subprocess_e2e!();
+async fn test_subagent_fields_captured() {
+    skip_unless_e2e!();
     init_tracing();
-    timeout(
-        LONG_TEST_TIMEOUT,
-        run_subagent_fields_captured(Backend::Subprocess),
-    )
-    .await
-    .expect("Test timed out");
-}
-
-#[tokio::test]
-#[ignore]
-async fn test_subagent_fields_captured_tmux() {
-    skip_unless_tmux_e2e!();
-    init_tracing();
-    timeout(
-        TMUX_LONG_TEST_TIMEOUT,
-        run_subagent_fields_captured(Backend::Tmux),
-    )
-    .await
-    .expect("Test timed out");
+    timeout(LONG_TEST_TIMEOUT, run_subagent_fields_captured())
+        .await
+        .expect("Test timed out");
 }

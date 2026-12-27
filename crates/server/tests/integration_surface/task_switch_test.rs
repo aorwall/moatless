@@ -152,16 +152,6 @@ async fn a_frozen_task_cannot_switch_harness(pool: PgPool) {
 }
 
 #[sqlx::test]
-async fn a_claude_profile_on_another_transport_is_a_conflict(pool: PgPool) {
-    seed_task(&pool, "t-tmux", "claude-code").await;
-    seed_secret(&pool, "CLAUDE_CODE_OAUTH_TOKEN").await;
-    let state = test_app_state(pool.clone());
-    let (code, message) = status(switch(&state, "t-tmux", "claude-code-tui", None).await);
-    assert_eq!(code, StatusCode::CONFLICT);
-    assert!(message.contains("This Sandbox cannot run"), "{message}");
-}
-
-#[sqlx::test]
 async fn a_switch_writes_the_task_and_its_sandbox_and_clears_the_model(pool: PgPool) {
     seed_task(&pool, "t-ok", "codex").await;
     sqlx::query("UPDATE tasks SET model = 'gpt-5.6-sol' WHERE task_id = 't-ok'")

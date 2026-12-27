@@ -2,9 +2,7 @@
 //!
 //! One canonical block per native content block, in native order. This is the
 //! only place that maps Claude-native payloads; the shared harness/driver
-//! never sees an `SdkMessage`. Both the one-shot subprocess adapter and the
-//! persistent tmux adapter share this normalizer, so neither owns a second
-//! copy of the native mapping.
+//! never sees an `SdkMessage`.
 
 use crate::agent::harness::content::CanonicalContentBlock;
 use claude_agent_sdk::api::content::ContentBlock;
@@ -68,10 +66,6 @@ pub(super) struct Normalizer {
 impl Normalizer {
     pub(super) fn new() -> Self {
         Self { session: None }
-    }
-
-    pub(super) fn session(&self) -> Option<SessionId> {
-        self.session.clone()
     }
 
     pub(super) fn set_session(&mut self, session: SessionId) {

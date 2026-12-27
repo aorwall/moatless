@@ -36,11 +36,7 @@ fn truncate_diagnostic(text: &str) -> String {
 fn is_session_unavailable(error: &SdkError) -> bool {
     matches!(
         error,
-        SdkError::TmuxSessionDied { .. }
-            | SdkError::SessionStartTimeout { .. }
-            | SdkError::ProcessExit { .. }
-            | SdkError::TransportClosed
-            | SdkError::JsonlNotFound { .. }
+        SdkError::ProcessExit { .. } | SdkError::TransportClosed
     )
 }
 
@@ -55,20 +51,15 @@ fn classify_sdk_error(error: &SdkError) -> (ErrorClass, SessionImpact) {
         SdkError::JsonError(_) | SdkError::JsonParseError { .. } => {
             (ErrorClass::NativeProtocol, SessionImpact::Unknown)
         }
-        SdkError::ControlTimeout { .. } | SdkError::SessionStartTimeout { .. } => {
+        SdkError::ControlTimeout { .. } => {
             (ErrorClass::UnresponsiveProcess, SessionImpact::Unknown)
         }
         SdkError::ProcessExit { .. } | SdkError::TransportClosed | SdkError::Cancelled => {
             (ErrorClass::ProcessExit, SessionImpact::Unknown)
         }
-        SdkError::JsonlNotFound { .. } | SdkError::TmuxSessionDied { .. } => {
-            (ErrorClass::UnavailableSession, SessionImpact::Lost)
+        SdkError::ControlError { .. } | SdkError::Internal(_) => {
+            (ErrorClass::Internal, SessionImpact::Unknown)
         }
-        SdkError::TmuxNotFound
-        | SdkError::HookFifoFailed(_)
-        | SdkError::HookHarnessFailed(_)
-        | SdkError::ControlError { .. }
-        | SdkError::Internal(_) => (ErrorClass::Internal, SessionImpact::Unknown),
     }
 }
 

@@ -391,13 +391,13 @@ mod tests {
     }
 
     #[test]
-    fn claude_transports_merge_into_one_claude_bucket() {
-        let mut tui = row("claude-opus-4-8", 1_000);
-        tui.agent_profile = AgentProfile::ClaudeCodeTui;
+    fn claude_profiles_merge_into_one_claude_bucket() {
+        let mut cli = row("claude-opus-4-8", 1_000);
+        cli.agent_profile = AgentProfile::ClaudeCodeCli;
         let value = summary(
             &window(),
             None,
-            &[row("claude-opus-4-8", 1_000), tui],
+            &[row("claude-opus-4-8", 1_000), cli],
             "now",
             1,
         );

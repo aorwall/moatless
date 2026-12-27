@@ -83,26 +83,15 @@ pub fn build_options(
     let (resume, continue_conversation) = resolve_resume(request);
     let init_timeout = std::time::Duration::from_mins(2);
 
-    // tmux mode always launches the TUI with --dangerously-skip-permissions,
-    // which the CLI refuses under root unless IS_SANDBOX=1. The cluster sets
-    // it via gitops extra env; Docker mode doesn't — set it for the child
-    // unconditionally so the transport works in both runtimes.
-    let env = if config.use_tmux {
-        let mut env = env.unwrap_or_default();
-        env.entry("IS_SANDBOX".to_string())
-            .or_insert_with(|| "1".to_string());
-        Some(env)
-    } else {
-        // Subprocess mode: each turn is one-shot `claude -p`. The CLI's
-        // `run_in_background` Bash dies with the process at turn end (see
-        // https://code.claude.com/docs/en/headless), so disable it — a
-        // genuinely detached process (`setsid`/`nohup … &`) survives and is
-        // covered by the post-turn background-completion watch instead.
-        let mut env = env.unwrap_or_default();
-        env.entry("CLAUDE_CODE_DISABLE_BACKGROUND_TASKS".to_string())
-            .or_insert_with(|| "1".to_string());
-        Some(env)
-    };
+    // Each turn is one-shot `claude -p`. The CLI's `run_in_background` Bash dies
+    // with the process at turn end (see
+    // https://code.claude.com/docs/en/headless), so disable it — a genuinely
+    // detached process (`setsid`/`nohup … &`) survives and is covered by the
+    // post-turn background-completion watch instead.
+    let mut env = env.unwrap_or_default();
+    env.entry("CLAUDE_CODE_DISABLE_BACKGROUND_TASKS".to_string())
+        .or_insert_with(|| "1".to_string());
+    let env = Some(env);
 
     // Apply the CLI defaults last, and only where the key is still unset, so a
     // scoped value delivered on the credential channel outranks them.
@@ -195,9 +184,9 @@ const DEFAULT_DISALLOWED_TOOLS: &[&str] = &[
 
 /// Tools removed from the CLI's context this run, beyond the configured list.
 ///
-/// Plan mode keeps `ExitPlanMode`, its only way out. Subprocess mode drops
-/// `Monitor`, whose watcher dies at turn end (tmux keeps it); headless drops the
-/// interactive tools, since nobody is there to answer them.
+/// Plan mode keeps `ExitPlanMode`, its only way out. `Monitor` always goes: its
+/// watcher dies with the CLI at turn end. Headless drops the interactive tools,
+/// since nobody is there to answer them.
 fn disallowed_tools(config: &Config, is_plan_mode: bool) -> Vec<String> {
     let mut tools: Vec<String> = config.claude_disallowed_tools.clone().unwrap_or_else(|| {
         DEFAULT_DISALLOWED_TOOLS
@@ -205,9 +194,7 @@ fn disallowed_tools(config: &Config, is_plan_mode: bool) -> Vec<String> {
             .map(|tool| (*tool).to_string())
             .collect()
     });
-    if !config.use_tmux {
-        tools.push("Monitor".to_string());
-    }
+    tools.push("Monitor".to_string());
     if config.headless {
         tools.push("AskUserQuestion".to_string());
         tools.push("EnterPlanMode".to_string());
@@ -282,9 +269,7 @@ pub fn build_prompt_append(config: &Config, request: &AgentRunRequest) -> String
     ) {
         sections.push(note);
     }
-    if let Some(note) = build_managed_command_note(config) {
-        sections.push(note);
-    }
+    sections.push(MANAGED_COMMAND_NOTE.to_string());
     if let Some(note) = super::kubernetes_note::build(config.kubectl_unauthenticated) {
         sections.push(note);
     }
@@ -416,60 +401,51 @@ fn build_resource_limits_note(memory: Option<u64>, workspace: Option<String>) ->
 
 /// Tell the agent to hand long-running work to `moat cmd`.
 ///
-/// Subprocess-mode only: the per-turn CLI runs one-shot with background tasks
-/// disabled, so an agent left to itself blocks the turn polling a build; tmux
-/// mode keeps a persistent session, where this would mislead.
-fn build_managed_command_note(config: &Config) -> Option<String> {
-    if config.use_tmux {
-        return None;
-    }
-    Some(
-        "## Long-running commands\n\
-         Your shell tool kills a long command — Claude Code's Bash tool at 2 \
-         minutes unless you pass a longer `timeout`, and never past 10 minutes \
-         whatever you pass — and this session cannot background one. For work \
-         that outlives a single shell call — a slow build or test suite — \
-         start it with `moat cmd run --cwd <dir> \"<command>\"` \
-         instead of blocking a turn on `sleep` polling. \
-         `--cwd` defaults to your shell tool's current \
-         directory, so pass it explicitly to pin the command to the directory \
-         you meant rather than wherever an earlier `cd` left the shell. \
-         The sandbox owns the process: it keeps the sandbox awake while the \
-         command runs and wakes you the moment it finishes. End your turn once \
-         it is started — that wake is guaranteed, including when the command \
-         fails or hits its deadline, so do not sleep, poll, or schedule a \
-         fallback wakeup of your own. Commands that must not overlap, such as \
-         builds sharing a target directory, each take `--queue`: the sandbox \
-         runs queued commands one at a time in order, and a command without \
-         it starts at once. Never wait for a command with a loop over `moat \
-         cmd status`, whose output ends with the command's log. Check on one \
-         with `moat cmd list` / `moat cmd status <id>` / `moat cmd logs \
-         <id>`, and stop one with `moat cmd kill <id>`. A server you start \
-         this way, such as a database for a test run, keeps the sandbox awake \
-         and the task shown as running for as long as it lives, so kill it \
-         once the work that needed it is done, and name any command still \
-         running when you report where your work stands. A command is killed \
-         at its deadline (4h by default); pass `--timeout <seconds>` to lower \
-         it for something that should finish fast, or raise it for a server \
-         meant to run the whole session.\n\n\
-         A server someone opens in a browser, such as a dev server, starts as \
-         a task Script instead: `moat tasks scripts $TASK_ID run <name> \
-         --port <port> --command \"<command>\"`. The preview proxy routes \
-         only a Script's declared port, so the same server under `moat cmd \
-         run` serves locally while its preview URL answers 404. Running the \
-         name again attaches rather than starting a second copy. A Script \
-         does not keep the sandbox awake unless someone is loading its \
-         preview, and a sandbox stop ends it and deletes gitignored files such \
-         as `node_modules`. For a preview you hand to someone, add \
-         `--run-on-start`, which starts it again with the sandbox, and have \
-         the command install its dependencies first, as in `bun install && \
-         bun run dev`; the URL is dead while the sandbox is stopped. Check your \
-         own server at `http://localhost:<port>`: the preview URL needs a \
-         signed-in browser, so from inside the sandbox it answers 403 or a \
-         sign-in page."
-            .to_string(),
-    )
-}
+/// The per-turn CLI runs one-shot with background tasks disabled, so an agent
+/// left to itself blocks the turn polling a build.
+const MANAGED_COMMAND_NOTE: &str = "## Long-running commands\n\
+     Your shell tool kills a long command — Claude Code's Bash tool at 2 \
+     minutes unless you pass a longer `timeout`, and never past 10 minutes \
+     whatever you pass — and this session cannot background one. For work \
+     that outlives a single shell call — a slow build or test suite — \
+     start it with `moat cmd run --cwd <dir> \"<command>\"` \
+     instead of blocking a turn on `sleep` polling. \
+     `--cwd` defaults to your shell tool's current \
+     directory, so pass it explicitly to pin the command to the directory \
+     you meant rather than wherever an earlier `cd` left the shell. \
+     The sandbox owns the process: it keeps the sandbox awake while the \
+     command runs and wakes you the moment it finishes. End your turn once \
+     it is started — that wake is guaranteed, including when the command \
+     fails or hits its deadline, so do not sleep, poll, or schedule a \
+     fallback wakeup of your own. Commands that must not overlap, such as \
+     builds sharing a target directory, each take `--queue`: the sandbox \
+     runs queued commands one at a time in order, and a command without \
+     it starts at once. Never wait for a command with a loop over `moat \
+     cmd status`, whose output ends with the command's log. Check on one \
+     with `moat cmd list` / `moat cmd status <id>` / `moat cmd logs \
+     <id>`, and stop one with `moat cmd kill <id>`. A server you start \
+     this way, such as a database for a test run, keeps the sandbox awake \
+     and the task shown as running for as long as it lives, so kill it \
+     once the work that needed it is done, and name any command still \
+     running when you report where your work stands. A command is killed \
+     at its deadline (4h by default); pass `--timeout <seconds>` to lower \
+     it for something that should finish fast, or raise it for a server \
+     meant to run the whole session.\n\n\
+     A server someone opens in a browser, such as a dev server, starts as \
+     a task Script instead: `moat tasks scripts $TASK_ID run <name> \
+     --port <port> --command \"<command>\"`. The preview proxy routes \
+     only a Script's declared port, so the same server under `moat cmd \
+     run` serves locally while its preview URL answers 404. Running the \
+     name again attaches rather than starting a second copy. A Script \
+     does not keep the sandbox awake unless someone is loading its \
+     preview, and a sandbox stop ends it and deletes gitignored files such \
+     as `node_modules`. For a preview you hand to someone, add \
+     `--run-on-start`, which starts it again with the sandbox, and have \
+     the command install its dependencies first, as in `bun install && \
+     bun run dev`; the URL is dead while the sandbox is stopped. Check your \
+     own server at `http://localhost:<port>`: the preview URL needs a \
+     signed-in browser, so from inside the sandbox it answers 403 or a \
+     sign-in page.";
 
 /// The root instruction filenames, the running agent's own first.
 ///
@@ -726,7 +702,7 @@ mod tests {
         )
     }
 
-    fn test_config(use_tmux: bool) -> Config {
+    fn test_config() -> Config {
         Config {
             port: 0,
             grpc_port: 0,
@@ -737,7 +713,6 @@ mod tests {
             claude_cli_path: "/usr/bin/claude".to_string(),
             shared_browser_bin: None,
             codex_cli_path: "/usr/bin/codex".to_string(),
-            use_tmux,
             ..minimal_config()
         }
     }
@@ -758,35 +733,32 @@ mod tests {
 
     #[test]
     fn the_remaining_budget_reaches_the_cli() {
-        assert_eq!(build_test_options(false).max_budget_usd, None);
+        assert_eq!(build_test_options().max_budget_usd, None);
         let request = AgentRunRequest {
             max_budget_usd: Some(2.5),
             ..test_request()
         };
-        let options = build(&test_config(false), &request, None);
+        let options = build(&test_config(), &request, None);
         assert_eq!(options.max_budget_usd, Some(2.5));
     }
 
     /// Every checkout is a subdirectory (`repo_dirs_lists_every_checkout_under_the_workspace`).
     #[test]
     fn the_cli_starts_in_the_workspace_dir() {
-        let cwd = build_test_options(false).cwd;
-        assert_eq!(
-            cwd.as_deref(),
-            Some(test_config(false).workspace_dir.as_str())
-        );
+        let cwd = build_test_options().cwd;
+        assert_eq!(cwd.as_deref(), Some(test_config().workspace_dir.as_str()));
     }
 
     #[test]
     fn the_cli_loads_user_settings_only() {
         assert_eq!(
-            build_test_options(false).setting_sources,
+            build_test_options().setting_sources,
             Some(vec![SettingSource::User])
         );
     }
 
-    fn build_test_options(use_tmux: bool) -> ClaudeOptions {
-        build(&test_config(use_tmux), &test_request(), None)
+    fn build_test_options() -> ClaudeOptions {
+        build(&test_config(), &test_request(), None)
     }
 
     fn write(path: &Path, content: &str) {
@@ -801,7 +773,7 @@ mod tests {
     #[test]
     fn build_plugins_finds_cloned_plugin_dir() {
         let root = tempdir().unwrap();
-        let mut config = test_config(false);
+        let mut config = test_config();
         config.workspace_dir = root.path().to_string_lossy().into_owned();
         let direct = root.path().join(".plugins/direct-plugin");
         write(
@@ -821,7 +793,7 @@ mod tests {
     #[test]
     fn a_staged_language_server_plugin_reaches_claude_only() {
         let root = tempdir().unwrap();
-        let mut config = test_config(false);
+        let mut config = test_config();
         config.workspace_dir = root.path().join("ws").to_string_lossy().into_owned();
         config.claude_config_dir = root.path().join("claude").to_string_lossy().into_owned();
         let request = test_request();
@@ -931,14 +903,14 @@ mod tests {
     #[test]
     fn normal_mode_uses_configured_permission_mode() {
         // Default config carries BypassPermissions, which non-plan runs adopt.
-        let options = build_test_options(false);
+        let options = build_test_options();
         assert_eq!(
             options.permission_mode,
             Some(PermissionMode::BypassPermissions)
         );
 
         // An overridden config mode flows through for non-plan runs.
-        let mut config = test_config(false);
+        let mut config = test_config();
         config.permission_mode = PermissionMode::AcceptEdits;
         let options = build(&config, &test_request(), None);
         assert_eq!(options.permission_mode, Some(PermissionMode::AcceptEdits));
@@ -946,7 +918,7 @@ mod tests {
 
     #[test]
     fn env_defaults_apply_when_the_task_resolves_none() {
-        let options = build_test_options(false);
+        let options = build_test_options();
         let env = options.env.unwrap();
         for (key, value) in CLAUDE_ENV_DEFAULTS {
             assert_eq!(env.get(*key).map(String::as_str), Some(*value), "{key}");
@@ -965,7 +937,7 @@ mod tests {
                 "claude-opus-5".to_string(),
             ),
         ]);
-        let options = build(&test_config(false), &test_request(), Some(resolved));
+        let options = build(&test_config(), &test_request(), Some(resolved));
 
         let env = options.env.unwrap();
         assert_eq!(env.get("DISABLE_TELEMETRY").map(String::as_str), Some("0"));
@@ -991,7 +963,7 @@ mod tests {
         for (alias, id) in expected {
             let mut request = test_request();
             request.model = Some(alias.to_string());
-            let options = build(&test_config(false), &request, None);
+            let options = build(&test_config(), &request, None);
             assert_eq!(options.model.as_deref(), Some(id), "{alias}");
         }
     }
@@ -1004,7 +976,7 @@ mod tests {
             "CLAUDE_CODE_SUBAGENT_MODEL".to_string(),
             "haiku".to_string(),
         )]);
-        let options = build(&test_config(false), &test_request(), Some(resolved));
+        let options = build(&test_config(), &test_request(), Some(resolved));
 
         assert_eq!(
             options.env.unwrap().get("CLAUDE_CODE_SUBAGENT_MODEL"),
@@ -1016,7 +988,7 @@ mod tests {
     /// own default still decides — the choice does not end the chain.
     #[test]
     fn the_default_entry_falls_through_to_the_install_default() {
-        let mut config = test_config(false);
+        let mut config = test_config();
         config.default_model = Some("claude-opus-5".to_string());
         let mut request = test_request();
         request.model = Some("default".to_string());
@@ -1042,7 +1014,7 @@ mod tests {
 
     #[test]
     fn plan_mode_overrides_configured_permission_mode() {
-        let mut config = test_config(false);
+        let mut config = test_config();
         config.permission_mode = PermissionMode::BypassPermissions;
         let mut request = test_request();
         request.agent_mode = Some("plan".to_string());
@@ -1054,13 +1026,13 @@ mod tests {
     fn a_requested_effort_reaches_the_cli() {
         let mut request = test_request();
         request.effort = Some("max".to_string());
-        let options = build(&test_config(false), &request, None);
+        let options = build(&test_config(), &request, None);
         assert_eq!(options.effort.as_deref(), Some("max"));
     }
 
     #[test]
     fn no_requested_effort_leaves_the_cli_on_its_default() {
-        assert_eq!(build_test_options(false).effort, None);
+        assert_eq!(build_test_options().effort, None);
     }
 
     #[test]
@@ -1093,65 +1065,50 @@ mod tests {
     }
 
     #[test]
-    fn disallowed_tools_subprocess_mode_blocks_monitor() {
-        let options = build_test_options(false);
+    fn monitor_is_always_disallowed() {
+        let options = build_test_options();
         let disallowed = options.disallowed_tools.expect("disallowed_tools set");
         assert!(disallowed.contains(&"Monitor".to_string()));
         assert!(!disallowed.contains(&"AskUserQuestion".to_string()));
     }
 
     #[test]
-    fn disallowed_tools_tmux_mode_allows_monitor() {
-        let options = build_test_options(true);
-        let disallowed = options.disallowed_tools.expect("disallowed_tools set");
-        assert!(!disallowed.contains(&"Monitor".to_string()));
-        assert!(!disallowed.contains(&"AskUserQuestion".to_string()));
-    }
-
-    #[test]
-    fn default_tools_are_removed_in_both_transports() {
-        for use_tmux in [false, true] {
-            let disallowed = disallowed_tools(&test_config(use_tmux), false);
-            for tool in DEFAULT_DISALLOWED_TOOLS {
-                assert!(
-                    disallowed.contains(&(*tool).to_string()),
-                    "{tool} must be disallowed (use_tmux={use_tmux})"
-                );
-            }
-            assert!(!disallowed.contains(&"ScheduleWakeup".to_string()));
+    fn default_tools_are_removed() {
+        let disallowed = disallowed_tools(&test_config(), false);
+        for tool in DEFAULT_DISALLOWED_TOOLS {
+            assert!(
+                disallowed.contains(&(*tool).to_string()),
+                "{tool} must be disallowed"
+            );
         }
+        assert!(!disallowed.contains(&"ScheduleWakeup".to_string()));
     }
 
     #[test]
     fn a_configured_list_replaces_the_default() {
-        let mut config = test_config(true);
+        let mut config = test_config();
         config.claude_disallowed_tools = Some(vec!["Workflow".to_string()]);
-        assert_eq!(
-            disallowed_tools(&config, false),
-            vec!["Workflow".to_string()]
-        );
+        assert_eq!(disallowed_tools(&config, false), ["Workflow", "Monitor"]);
 
         config.claude_disallowed_tools = Some(vec![]);
-        assert!(disallowed_tools(&config, false).is_empty());
+        assert_eq!(disallowed_tools(&config, false), ["Monitor"]);
     }
 
     /// The tools that block a turn on a person's answer.
     const INTERACTIVE_TOOLS: &[&str] = &["AskUserQuestion", "EnterPlanMode", "ExitPlanMode"];
 
     /// A headless task has nobody to answer a prompt, so the tools that wait on
-    /// one are kept out of the agent's context in both transports.
+    /// one are kept out of the agent's context.
     #[test]
     fn headless_blocks_the_interactive_tools() {
-        for use_tmux in [false, true] {
-            let mut config = test_config(use_tmux);
-            config.headless = true;
-            let disallowed = disallowed_tools(&config, false);
-            for tool in INTERACTIVE_TOOLS {
-                assert!(
-                    disallowed.contains(&(*tool).to_string()),
-                    "{tool} must be disallowed when headless (use_tmux={use_tmux})"
-                );
-            }
+        let mut config = test_config();
+        config.headless = true;
+        let disallowed = disallowed_tools(&config, false);
+        for tool in INTERACTIVE_TOOLS {
+            assert!(
+                disallowed.contains(&(*tool).to_string()),
+                "{tool} must be disallowed when headless"
+            );
         }
     }
 
@@ -1159,14 +1116,12 @@ mod tests {
     /// the answer comes back through the permission handler.
     #[test]
     fn a_watched_task_keeps_the_interactive_tools() {
-        for use_tmux in [false, true] {
-            let disallowed = disallowed_tools(&test_config(use_tmux), false);
-            for tool in INTERACTIVE_TOOLS {
-                assert!(
-                    !disallowed.contains(&(*tool).to_string()),
-                    "{tool} must stay allowed when not headless (use_tmux={use_tmux})"
-                );
-            }
+        let disallowed = disallowed_tools(&test_config(), false);
+        for tool in INTERACTIVE_TOOLS {
+            assert!(
+                !disallowed.contains(&(*tool).to_string()),
+                "{tool} must stay allowed when not headless"
+            );
         }
     }
 
@@ -1174,7 +1129,7 @@ mod tests {
     /// for it keeps the one tool that ends it — even headless.
     #[test]
     fn a_headless_plan_run_keeps_exit_plan_mode() {
-        let mut config = test_config(false);
+        let mut config = test_config();
         config.headless = true;
         let disallowed = disallowed_tools(&config, true);
         assert!(!disallowed.contains(&"ExitPlanMode".to_string()));
@@ -1183,35 +1138,21 @@ mod tests {
     }
 
     #[test]
-    fn tmux_mode_sets_is_sandbox_env() {
-        // The TUI refuses --dangerously-skip-permissions under root unless
-        // IS_SANDBOX=1 — tmux mode must always set it for the child.
-        let options = build_test_options(true);
-        let env = options.env.expect("env set in tmux mode");
-        assert_eq!(env.get("IS_SANDBOX").map(String::as_str), Some("1"));
-        // tmux keeps the persistent session alive, so CLI-managed background
-        // tasks work there and must NOT be disabled.
-        assert!(!env.contains_key("CLAUDE_CODE_DISABLE_BACKGROUND_TASKS"));
-    }
-
-    #[test]
-    fn subprocess_mode_disables_cli_background_tasks() {
+    fn cli_background_tasks_are_disabled() {
         // CLI-managed `run_in_background` Bash shells are killed shortly after
-        // the one-shot `claude -p` turn ends, so subprocess mode disables them.
-        let options = build_test_options(false);
-        let env = options.env.expect("env set in subprocess mode");
+        // the one-shot `claude -p` turn ends.
+        let options = build_test_options();
+        let env = options.env.expect("env set");
         assert_eq!(
             env.get("CLAUDE_CODE_DISABLE_BACKGROUND_TASKS")
                 .map(String::as_str),
             Some("1")
         );
-        // IS_SANDBOX is a tmux-only flag; it must not leak into subprocess mode.
-        assert!(!env.contains_key("IS_SANDBOX"));
     }
 
     #[test]
     fn layout_note_single_paragraph_when_nothing_is_checked_out() {
-        let config = test_config(false);
+        let config = test_config();
         let note = build_workspace_layout_note(&config);
         assert!(note.contains("## Workspace layout"));
         assert!(note.contains("/tmp/workspace"));
@@ -1224,7 +1165,7 @@ mod tests {
 
     #[test]
     fn layout_note_splits_workspace_and_repo_dirs() {
-        let mut config = test_config(false);
+        let mut config = test_config();
         config.workspace_dir = "/opt/moatless/workspace".to_string();
         config.repo_dir = "/opt/moatless/workspace/my-repo".to_string();
         config.repos = vec![RepoCheckout {
@@ -1253,7 +1194,7 @@ mod tests {
     /// part of the task, not stray clones it should ignore.
     #[test]
     fn layout_note_lists_the_workspaces_other_repos() {
-        let mut config = test_config(false);
+        let mut config = test_config();
         config.workspace_dir = "/opt/moatless/workspace".to_string();
         config.repo_dir = "/opt/moatless/workspace/api".to_string();
         config.repos = vec![
@@ -1286,7 +1227,7 @@ mod tests {
 
     #[test]
     fn prompt_append_prepends_layout_note_before_backend_prompt() {
-        let config = test_config(false);
+        let config = test_config();
         let mut request = test_request();
         request.system_prompt = Some("BACKEND-PROMPT".to_string());
         let append = build_prompt_append(&config, &request);
@@ -1321,19 +1262,16 @@ mod tests {
     }
 
     #[test]
-    fn managed_command_note_present_in_subprocess_mode_only() {
-        let subprocess = build_prompt_append(&test_config(false), &test_request());
-        assert!(subprocess.contains("## Long-running commands"));
-        assert!(subprocess.contains("moat cmd run --cwd <dir>"));
-        assert!(subprocess.contains("that wake is guaranteed"));
-        assert!(subprocess.contains("kill it once the work that needed it is done"));
-        assert!(subprocess.contains("moat tasks scripts $TASK_ID run <name>"));
-        assert!(subprocess.contains("add `--run-on-start`"));
-        assert!(subprocess.contains("A Script does not keep the sandbox awake"));
-        assert!(subprocess.contains("Check your own server at `http://localhost:<port>`"));
-
-        let tmux = build_prompt_append(&test_config(true), &test_request());
-        assert!(!tmux.contains("## Long-running commands"));
+    fn the_prompt_carries_the_managed_command_note() {
+        let prompt = build_prompt_append(&test_config(), &test_request());
+        assert!(prompt.contains("## Long-running commands"));
+        assert!(prompt.contains("moat cmd run --cwd <dir>"));
+        assert!(prompt.contains("that wake is guaranteed"));
+        assert!(prompt.contains("kill it once the work that needed it is done"));
+        assert!(prompt.contains("moat tasks scripts $TASK_ID run <name>"));
+        assert!(prompt.contains("add `--run-on-start`"));
+        assert!(prompt.contains("A Script does not keep the sandbox awake"));
+        assert!(prompt.contains("Check your own server at `http://localhost:<port>`"));
     }
 
     fn repo(mount_name: &str, is_primary: bool) -> RepoCheckout {
@@ -1358,7 +1296,7 @@ mod tests {
         write(&PathBuf::from(&api_dir).join("CLAUDE.md"), "API RULES");
         write(&PathBuf::from(&web_dir).join("AGENTS.md"), "WEB RULES");
 
-        let mut config = test_config(false);
+        let mut config = test_config();
         config.workspace_dir = ws;
         config.repo_dir = api_dir.clone();
         config.repos = vec![repo("api", true), repo("web", false)];
@@ -1390,7 +1328,7 @@ mod tests {
         let api_dir = format!("{ws}/api");
         write(&PathBuf::from(&api_dir).join("CLAUDE.md"), "API RULES");
 
-        let mut config = test_config(false);
+        let mut config = test_config();
         config.workspace_dir = ws;
         config.repo_dir = api_dir.clone();
         config.repos = vec![repo("api", true)];
@@ -1413,7 +1351,7 @@ mod tests {
         let body = "x".repeat(DEFAULT_INSTRUCTIONS_MAX_BYTES + 500);
         write(&PathBuf::from(&api_dir).join("CLAUDE.md"), &body);
 
-        let mut config = test_config(false);
+        let mut config = test_config();
         config.workspace_dir = ws;
         config.repo_dir = api_dir.clone();
         config.repos = vec![repo("api", true)];
@@ -1437,7 +1375,7 @@ mod tests {
             "KEEP-the-rest-is-cut",
         );
 
-        let mut config = test_config(false);
+        let mut config = test_config();
         config.workspace_dir = ws;
         config.repo_dir = api_dir;
         config.repos = vec![repo("api", true)];
@@ -1475,7 +1413,7 @@ mod tests {
         write(&PathBuf::from(&dir).join("CLAUDE.md"), "CLAUDE COPY");
         write(&PathBuf::from(&dir).join("AGENTS.md"), "AGENTS COPY");
 
-        let mut config = test_config(false);
+        let mut config = test_config();
         config.workspace_dir = ws;
         config.repo_dir = dir.clone();
         config.repos = vec![repo("api", true)];
@@ -1495,14 +1433,14 @@ mod tests {
         assert!(!codex.contains("CLAUDE COPY"));
     }
 
-    /// Claude's transport/model variants are the same harness, and an unset or
+    /// Claude's profile variants are the same harness, and an unset or
     /// unknown type is not Codex — all keep the `CLAUDE.md` preference.
     #[test]
     fn repo_instruction_filenames_default_to_claude() {
-        let mut config = test_config(false);
+        let mut config = test_config();
         for agent_profile in [
             None,
-            Some("claude-code-tui"),
+            Some("claude-code-cli"),
             Some("claude-code-fable"),
             Some("gpt-9000"),
         ] {
@@ -1521,7 +1459,7 @@ mod tests {
     fn repo_instructions_section_absent_without_instruction_files() {
         let root = tempdir().unwrap();
         let ws = root.path().to_string_lossy().to_string();
-        let mut config = test_config(false);
+        let mut config = test_config();
         config.repo_dir = format!("{ws}/api");
         config.workspace_dir = ws;
         config.repos = vec![repo("api", true)];

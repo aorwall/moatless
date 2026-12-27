@@ -20,13 +20,6 @@ pub struct ModelEntry {
     pub label: &'static str,
 }
 
-/// Agent-specific options resolved from the catalog (extensible).
-pub struct AgentParams {
-    /// Run the Claude Code transport over tmux (interactive TUI) instead of the
-    /// subprocess/NDJSON transport.
-    pub use_tmux: bool,
-}
-
 /// Which model ids an agent runs beyond its static `models`, and where the
 /// hub's listing of them comes from.
 #[derive(Clone, Copy)]
@@ -44,8 +37,6 @@ pub enum ModelSource {
 pub struct AgentProfileEntry {
     pub profile: AgentProfile,
     pub label: &'static str,
-    /// Agent-specific options (e.g. `use_tmux`).
-    pub params: AgentParams,
     /// Credential keys (secrets / env vars) any of which makes the agent
     /// usable.
     pub credential_keys: &'static [&'static str],
@@ -100,15 +91,10 @@ const CLAUDE_MODELS: &[ModelEntry] = &[
     FABLE,
 ];
 
-const fn claude_code(
-    profile: AgentProfile,
-    label: &'static str,
-    use_tmux: bool,
-) -> AgentProfileEntry {
+const fn claude_code(profile: AgentProfile, label: &'static str) -> AgentProfileEntry {
     AgentProfileEntry {
         profile,
         label,
-        params: AgentParams { use_tmux },
         credential_keys: CLAUDE_CREDENTIAL_KEYS,
         provider_token_providers: &["claude"],
         default_model: UNRESOLVED_MODEL_CHOICE,
@@ -118,24 +104,20 @@ const fn claude_code(
     }
 }
 
-pub const CLAUDE_CODE: AgentProfileEntry =
-    claude_code(AgentProfile::ClaudeCode, "Claude Code", false);
-pub const CLAUDE_CODE_TUI: AgentProfileEntry =
-    claude_code(AgentProfile::ClaudeCodeTui, "Claude Code (TUI)", true);
+pub const CLAUDE_CODE: AgentProfileEntry = claude_code(AgentProfile::ClaudeCode, "Claude Code");
 pub const CLAUDE_CODE_CLI: AgentProfileEntry =
-    claude_code(AgentProfile::ClaudeCodeCli, "Claude Code (CLI)", false);
+    claude_code(AgentProfile::ClaudeCodeCli, "Claude Code (CLI)");
 
 pub const CLAUDE_CODE_FABLE: AgentProfileEntry = AgentProfileEntry {
     default_model: FABLE.id,
     models: &[FABLE],
-    ..claude_code(AgentProfile::ClaudeCodeFable, "Claude Code (Fable)", false)
+    ..claude_code(AgentProfile::ClaudeCodeFable, "Claude Code (Fable)")
 };
 
 /// arch-allow(agent-id-literal): `codex` is a provider-token name.
 pub const CODEX: AgentProfileEntry = AgentProfileEntry {
     profile: AgentProfile::Codex,
     label: "Codex",
-    params: AgentParams { use_tmux: false },
     credential_keys: &[CODEX_AUTH_JSON, OPENAI_API_KEY],
     provider_token_providers: &["codex", "openai"],
     default_model: UNRESOLVED_MODEL_CHOICE,
@@ -166,7 +148,6 @@ pub const CODEX: AgentProfileEntry = AgentProfileEntry {
 pub const PI: AgentProfileEntry = AgentProfileEntry {
     profile: AgentProfile::Pi,
     label: "Pi",
-    params: AgentParams { use_tmux: false },
     credential_keys: &[ANTHROPIC_API_KEY, OPENAI_API_KEY],
     provider_token_providers: &[],
     default_model: "anthropic/claude-sonnet-5-5",
@@ -196,7 +177,6 @@ pub const PI: AgentProfileEntry = AgentProfileEntry {
 pub const MINI_SWE: AgentProfileEntry = AgentProfileEntry {
     profile: AgentProfile::MiniSwe,
     label: "mini-swe-agent",
-    params: AgentParams { use_tmux: false },
     credential_keys: &[ANTHROPIC_API_KEY, OPENAI_API_KEY],
     provider_token_providers: &[],
     default_model: "openai/gpt-6.1-sol",
@@ -212,7 +192,6 @@ pub const MINI_SWE: AgentProfileEntry = AgentProfileEntry {
 pub const ANTIGRAVITY: AgentProfileEntry = AgentProfileEntry {
     profile: AgentProfile::Antigravity,
     label: "Antigravity",
-    params: AgentParams { use_tmux: false },
     credential_keys: &[OPENAI_API_KEY],
     provider_token_providers: &[],
     default_model: "gemini-3-flash",
@@ -228,7 +207,6 @@ pub const ANTIGRAVITY: AgentProfileEntry = AgentProfileEntry {
 pub fn entry(profile: AgentProfile) -> &'static AgentProfileEntry {
     match profile {
         AgentProfile::ClaudeCode => &CLAUDE_CODE,
-        AgentProfile::ClaudeCodeTui => &CLAUDE_CODE_TUI,
         AgentProfile::ClaudeCodeCli => &CLAUDE_CODE_CLI,
         AgentProfile::ClaudeCodeFable => &CLAUDE_CODE_FABLE,
         AgentProfile::Codex => &CODEX,
@@ -246,11 +224,6 @@ pub fn catalog() -> impl Iterator<Item = &'static AgentProfileEntry> {
 /// Look up a catalog entry by its `agent_profile` id.
 pub fn find(id: &str) -> Option<&'static AgentProfileEntry> {
     AgentProfile::parse(id).map(entry)
-}
-
-/// Whether the agent with this id runs over the tmux transport.
-pub fn use_tmux_for(agent_profile: AgentProfile) -> bool {
-    entry(agent_profile).params.use_tmux
 }
 
 /// Whether `model` is one of the models `agent_profile` offers.

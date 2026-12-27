@@ -23,7 +23,7 @@ use moatless_tasks::task::models::TaskPatch;
 use moatless_tasks::task::operations::{MintedIdClaim, TaskCommands};
 use moatless_tasks::task::removal;
 use moatless_tasks::task::service as task_service;
-use moatless_tasks::task::switch::SwitchCredentials;
+use moatless_tasks::task::switch::{SwitchCredentials, TaskSwitchService};
 use moatless_tasks::task_request::error::TaskRequestError;
 use moatless_tasks::task_request::service::{Approving, Release};
 use moatless_types::access_control::ScopeContext;
@@ -169,14 +169,9 @@ impl AppStateCommands {
         harness: Harness,
         model: Option<&str>,
     ) -> Result<(), CommandRefusal> {
-        let task = self.readable_task(viewer, task_id).await?;
-        let sandbox_id = task.sandbox_id();
-        let profile = self
-            .0
-            .task_switch
-            .profile_for(Some(sandbox_id), harness)
-            .await
-            .map_err(|e| create_refusal(task_id, e))?;
+        self.readable_task(viewer, task_id).await?;
+        let profile =
+            TaskSwitchService::profile_for(harness).map_err(|e| create_refusal(task_id, e))?;
         self.0
             .task_switch
             .switch_profile(

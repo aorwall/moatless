@@ -24,7 +24,7 @@ use crate::agent::scheduled_job::ScheduledJobRegistry;
 /// rejecting values this Sandbox has no harness for.
 ///
 /// An unsupported harness fails at startup rather than silently falling through
-/// to Claude; the Claude transport, model, and mode variants all resolve to the
+/// to Claude; the Claude model and mode variants all resolve to the
 /// one Claude harness.
 pub(crate) fn resolve_agent_harness(raw: &str) -> Result<moatless_types::agent::Harness, String> {
     raw.parse::<AgentProfile>()
@@ -35,9 +35,8 @@ pub(crate) fn resolve_agent_harness(raw: &str) -> Result<moatless_types::agent::
 /// Constructs the single Agent harness fixed for one Member (the fixed-harness
 /// decision).
 ///
-/// Selects Codex or Claude (over the tmux or subprocess transport per
-/// `config.use_tmux`); per-Turn configuration rides on the submitted `Input`
-/// instead, so the harness itself stays fixed for the Member's lifetime.
+/// Per-Turn configuration rides on the submitted `Input` instead, so the harness
+/// itself stays fixed for the Member's lifetime.
 pub fn build_harness(
     config: &Arc<Config>,
     agent_state: &Arc<AgentState>,
@@ -86,20 +85,13 @@ pub fn build_harness(
             credential_failures: credential_failures.clone(),
             trajectory,
         })),
-        Harness::ClaudeCode => {
-            let claude = ClaudeConfig {
-                config: Arc::clone(config),
-                agent_state: Arc::clone(agent_state),
-                agent_profile: Some(agent_profile.to_string()),
-                events,
-                trajectory,
-            };
-            Ok(if config.use_tmux {
-                HarnessRuntime::claude_persistent(claude)
-            } else {
-                HarnessRuntime::claude(claude)
-            })
-        }
+        Harness::ClaudeCode => Ok(HarnessRuntime::claude(ClaudeConfig {
+            config: Arc::clone(config),
+            agent_state: Arc::clone(agent_state),
+            agent_profile: Some(agent_profile.to_string()),
+            events,
+            trajectory,
+        })),
     }
 }
 
@@ -334,11 +326,9 @@ mod tests {
         cancel.cancel();
     }
 
-    fn harness_inputs(use_tmux: bool) -> (Arc<Config>, Arc<AgentState>, CredentialFailureDetector) {
-        let mut config = minimal_config();
-        config.use_tmux = use_tmux;
+    fn harness_inputs() -> (Arc<Config>, Arc<AgentState>, CredentialFailureDetector) {
         (
-            Arc::new(config),
+            Arc::new(minimal_config()),
             Arc::new(AgentState::new()),
             CredentialFailureDetector::default(),
         )
@@ -346,7 +336,7 @@ mod tests {
 
     #[tokio::test]
     async fn build_harness_rejects_unsupported_type_as_invalid_configuration() {
-        let (config, agent_state, failures) = harness_inputs(false);
+        let (config, agent_state, failures) = harness_inputs();
         // `HarnessRuntime` has no `Debug`, so match rather than `expect_err`.
         let err = match build_harness(&config, &agent_state, &failures, "gpt-9000", None, None) {
             Ok(_) => panic!("unsupported harness must fail"),
@@ -362,17 +352,12 @@ mod tests {
         // family routing. Proving the composed adapter is the right family
         // needs a running CLI, so that's `sandbox_replacement_ordering`
         // (gated `SANDBOX_REPLACEMENT_E2E`), not a check on a private tag.
-        for (agent_profile, use_tmux) in [
-            ("codex", false),
-            ("claude-code", false),
-            ("claude-code", true),
-            ("claude-code-cli", false),
-        ] {
-            let (config, agent_state, failures) = harness_inputs(use_tmux);
+        for agent_profile in ["codex", "claude-code", "claude-code-cli"] {
+            let (config, agent_state, failures) = harness_inputs();
             // `HarnessRuntime` has no `Debug`, so assert on the `is_ok()` bool.
             assert!(
                 build_harness(&config, &agent_state, &failures, agent_profile, None, None).is_ok(),
-                "{agent_profile} (tmux={use_tmux}) should construct"
+                "{agent_profile} should construct"
             );
         }
     }

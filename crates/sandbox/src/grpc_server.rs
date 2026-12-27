@@ -277,7 +277,7 @@ impl SandboxService for SandboxServiceImpl {
 
         // Only registered commands count. The agent's own turn subprocess is
         // never in the registry, so this is meaningful whether or not a turn is
-        // running, and it is identical in tmux mode.
+        // running.
         let commands: Vec<ManagedCommandProto> = context
             .commands
             .list()

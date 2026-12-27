@@ -1,16 +1,17 @@
 //! Continuing a past conversation, through `--resume` and through `--continue`.
 
 use crate::harness::{
-    Backend, LONG_TEST_TIMEOUT, TEST_MODEL, auth_env, collect_messages, e2e_options_with_cwd,
+    LONG_TEST_TIMEOUT, TEST_MODEL, auth_env, collect_messages, e2e_options_with_cwd,
     extract_result_text, fresh_test_cwd, init_tracing,
 };
 use claude_agent_sdk::ClaudeOptions;
 use claude_agent_sdk::SdkMessage;
 use claude_agent_sdk::api::messages::ResultMessage;
+use claude_agent_sdk::query;
 use claude_agent_sdk::transcript_dir;
 use tokio::time::timeout;
 
-async fn run_session_resume_recalls_context(backend: Backend) {
+async fn run_session_resume_recalls_context() {
     let tmp = fresh_test_cwd("resume");
 
     let base_options = || ClaudeOptions {
@@ -23,14 +24,13 @@ async fn run_session_resume_recalls_context(backend: Backend) {
     };
 
     // Turn 1: Ask the model to write code containing a distinctive string
-    let mut handle = backend
-        .start_one_shot(
-            "Write a Rust function called `get_answer()` that returns the &str \"blue elephant\". \
+    let mut handle = query(
+        "Write a Rust function called `get_answer()` that returns the &str \"blue elephant\". \
              Just show the function, nothing else.",
-            base_options(),
-        )
-        .await
-        .expect("Failed to start turn 1");
+        base_options(),
+    )
+    .await
+    .expect("Failed to start turn 1");
 
     let messages = collect_messages(&mut handle.messages).await;
 
@@ -61,13 +61,12 @@ async fn run_session_resume_recalls_context(backend: Backend) {
         ..base_options()
     };
 
-    let mut handle = backend
-        .start_one_shot(
-            "What string does the `get_answer()` function return? Reply with just the string value.",
-            resume_options,
-        )
-        .await
-        .expect("Failed to start turn 2");
+    let mut handle = query(
+        "What string does the `get_answer()` function return? Reply with just the string value.",
+        resume_options,
+    )
+    .await
+    .expect("Failed to start turn 2");
 
     let messages = collect_messages(&mut handle.messages).await;
 
@@ -99,31 +98,15 @@ async fn run_session_resume_recalls_context(backend: Backend) {
 
 #[tokio::test]
 #[ignore]
-async fn test_session_resume_recalls_context_subprocess() {
-    skip_unless_subprocess_e2e!();
+async fn test_session_resume_recalls_context() {
+    skip_unless_e2e!();
     init_tracing();
-    timeout(
-        LONG_TEST_TIMEOUT,
-        run_session_resume_recalls_context(Backend::Subprocess),
-    )
-    .await
-    .expect("Test timed out");
+    timeout(LONG_TEST_TIMEOUT, run_session_resume_recalls_context())
+        .await
+        .expect("Test timed out");
 }
 
-#[tokio::test]
-#[ignore]
-async fn test_session_resume_recalls_context_tmux() {
-    skip_unless_tmux_e2e!();
-    init_tracing();
-    timeout(
-        LONG_TEST_TIMEOUT,
-        run_session_resume_recalls_context(Backend::Tmux),
-    )
-    .await
-    .expect("Test timed out");
-}
-
-async fn run_session_continue_recalls_context(backend: Backend) {
+async fn run_session_continue_recalls_context() {
     let tmp = fresh_test_cwd("continue");
 
     let base_options = || ClaudeOptions {
@@ -136,14 +119,13 @@ async fn run_session_continue_recalls_context(backend: Backend) {
     };
 
     // Turn 1: Ask the model to write code containing a distinctive string
-    let mut handle = backend
-        .start_one_shot(
-            "Write a Rust function called `get_answer()` that returns the &str \"purple giraffe\". \
+    let mut handle = query(
+        "Write a Rust function called `get_answer()` that returns the &str \"purple giraffe\". \
              Just show the function, nothing else.",
-            base_options(),
-        )
-        .await
-        .expect("Failed to start turn 1");
+        base_options(),
+    )
+    .await
+    .expect("Failed to start turn 1");
 
     let messages = collect_messages(&mut handle.messages).await;
 
@@ -162,13 +144,12 @@ async fn run_session_continue_recalls_context(backend: Backend) {
         ..base_options()
     };
 
-    let mut handle = backend
-        .start_one_shot(
-            "What string does the `get_answer()` function return? Reply with just the string value.",
-            continue_options,
-        )
-        .await
-        .expect("Failed to start turn 2");
+    let mut handle = query(
+        "What string does the `get_answer()` function return? Reply with just the string value.",
+        continue_options,
+    )
+    .await
+    .expect("Failed to start turn 2");
 
     let messages = collect_messages(&mut handle.messages).await;
 
@@ -184,28 +165,12 @@ async fn run_session_continue_recalls_context(backend: Backend) {
 
 #[tokio::test]
 #[ignore]
-async fn test_session_continue_recalls_context_subprocess() {
-    skip_unless_subprocess_e2e!();
+async fn test_session_continue_recalls_context() {
+    skip_unless_e2e!();
     init_tracing();
-    timeout(
-        LONG_TEST_TIMEOUT,
-        run_session_continue_recalls_context(Backend::Subprocess),
-    )
-    .await
-    .expect("Test timed out");
-}
-
-#[tokio::test]
-#[ignore]
-async fn test_session_continue_recalls_context_tmux() {
-    skip_unless_tmux_e2e!();
-    init_tracing();
-    timeout(
-        LONG_TEST_TIMEOUT,
-        run_session_continue_recalls_context(Backend::Tmux),
-    )
-    .await
-    .expect("Test timed out");
+    timeout(LONG_TEST_TIMEOUT, run_session_continue_recalls_context())
+        .await
+        .expect("Test timed out");
 }
 
 fn result_cost(messages: &[SdkMessage]) -> f64 {
@@ -230,14 +195,13 @@ async fn wait_for_exit(handle: &claude_agent_sdk::query::QueryHandle) {
 #[tokio::test]
 #[ignore]
 async fn test_resumed_result_reports_the_runs_own_cost() {
-    skip_unless_subprocess_e2e!();
+    skip_unless_e2e!();
     init_tracing();
     let tmp = fresh_test_cwd("resume-cost");
     let base_options = || e2e_options_with_cwd(Some(&tmp));
 
     let run = async {
-        let mut handle = Backend::Subprocess
-            .start_one_shot("Reply with the word apple.", base_options())
+        let mut handle = query("Reply with the word apple.", base_options())
             .await
             .expect("Failed to start turn 1");
         // Resume as soon as the `Result` arrives, as the sandbox does, while
@@ -256,8 +220,7 @@ async fn test_resumed_result_reports_the_runs_own_cost() {
             resume: Some(session_id.clone()),
             ..base_options()
         };
-        let mut handle = Backend::Subprocess
-            .start_one_shot("Reply with the word pear.", resume_options)
+        let mut handle = query("Reply with the word pear.", resume_options)
             .await
             .expect("Failed to start turn 2");
         let turn2 = collect_messages(&mut handle.messages).await;

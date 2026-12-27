@@ -17,7 +17,7 @@ use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
 use claude_agent_sdk::api::messages::ResultMessage;
-use claude_agent_sdk::{ClaudeOptions, ContentBlock, SdkMessage, query, query_tmux};
+use claude_agent_sdk::{ClaudeOptions, ContentBlock, SdkMessage, query};
 
 const TEST_MODEL: &str = "claude-haiku-4-5-20251001";
 
@@ -181,230 +181,8 @@ async fn background_bash_is_killed_when_print_process_exits() {
     );
 }
 
-/// Contrast: under tmux the CLI (TUI) stays alive after the turn's Result, so
-/// the `run_in_background` job keeps running — why the sandbox skips the
-/// background-completion watch in tmux mode.
-///
-/// Requires `CLAUDE_TMUX_E2E=1` and the `tmux` binary on PATH.
-#[tokio::test]
-#[ignore = "requires claude CLI + API key + tmux (CLAUDE_TMUX_E2E=1)"]
-async fn background_bash_survives_under_tmux() {
-    if std::env::var("CLAUDE_TMUX_E2E").as_deref() != Ok("1") {
-        eprintln!("Skipping tmux background E2E test (set CLAUDE_TMUX_E2E=1 to run)");
-        return;
-    }
-    if std::process::Command::new("tmux")
-        .arg("-V")
-        .output()
-        .is_err()
-    {
-        eprintln!("Skipping tmux background E2E test: `tmux` not on PATH");
-        return;
-    }
-
-    let cwd = fresh_cwd();
-    let marker = cwd.join("bg.log");
-    let marker_str = marker.to_string_lossy().to_string();
-    let bg_cmd = format!(
-        "for i in $(seq 1 {WRITER_ITERS}); do echo \"line $i\" >> {marker_str}; sleep 1; done"
-    );
-    let prompt = format!(
-        "Use the Bash tool with run_in_background set to true to start EXACTLY this command, \
-         then immediately end your turn. Do NOT wait for it. Command: {bg_cmd}"
-    );
-
-    let options = ClaudeOptions {
-        model: Some(TEST_MODEL.to_string()),
-        max_turns: Some(2),
-        allow_dangerously_skip_permissions: Some(true),
-        allowed_tools: Some(vec!["Bash".to_string()]),
-        cwd: Some(cwd.to_string_lossy().into_owned()),
-        env: auth_env(),
-        ..Default::default()
-    };
-
-    // Hold the handle for the whole test so the tmux session stays alive.
-    let mut handle = query_tmux(&prompt, options)
-        .await
-        .expect("failed to start tmux query");
-
-    let mut saw_result = false;
-    while let Some(msg) = handle.messages.recv().await {
-        if let Ok(SdkMessage::Result(_)) = msg {
-            saw_result = true;
-            break;
-        }
-    }
-    assert!(saw_result, "never received a Result message (tmux)");
-
-    let count_at_result = line_count(&marker);
-    eprintln!("[tmux] lines at result = {count_at_result}");
-
-    // Watch for continued growth after the Result.
-    let result_at = Instant::now();
-    let mut last = count_at_result;
-    let mut last_growth_at = result_at;
-    while result_at.elapsed() < OBSERVE_AFTER_RESULT {
-        let now = line_count(&marker);
-        if now != last {
-            eprintln!(
-                "[tmux +{:>4.1}s after result] lines = {now}",
-                result_at.elapsed().as_secs_f64()
-            );
-            last = now;
-            last_growth_at = Instant::now();
-        }
-        tokio::time::sleep(Duration::from_millis(500)).await;
-    }
-
-    let final_count = line_count(&marker);
-    let quiet_for = last_growth_at.elapsed().as_secs_f64();
-    eprintln!("[tmux] final lines = {final_count}; quiet_for={quiet_for:.1}s");
-
-    // The persistent TUI keeps the job alive: the file should still be growing
-    // near the end of the observation window.
-    assert!(
-        final_count > count_at_result,
-        "background writer made no progress after Result under tmux (final={final_count}) — \
-         expected it to keep running"
-    );
-    assert!(
-        quiet_for < 3.0,
-        "background writer stopped growing under tmux (final={final_count}) — expected the \
-         persistent TUI to keep it alive"
-    );
-
-    eprintln!(
-        "CONTRAST: under tmux the run_in_background job kept running after Result \
-         ({final_count} lines and counting)."
-    );
-}
-
-/// The CLI's `Monitor` tool needs the process to outlive the turn — true for
-/// tmux's persistent TUI, false for one-shot `claude -p` — so the sandbox
-/// allows it only in tmux mode.
-///
-/// Proves an autonomous second turn fires once a Monitor-armed background job
-/// finishes. Requires `CLAUDE_TMUX_E2E=1` and `tmux` on PATH.
-#[tokio::test]
-#[ignore = "requires claude CLI + API key + tmux (CLAUDE_TMUX_E2E=1)"]
-async fn monitor_retriggers_turn_under_tmux() {
-    if std::env::var("CLAUDE_TMUX_E2E").as_deref() != Ok("1") {
-        eprintln!("Skipping tmux Monitor E2E test (set CLAUDE_TMUX_E2E=1 to run)");
-        return;
-    }
-    if std::process::Command::new("tmux")
-        .arg("-V")
-        .output()
-        .is_err()
-    {
-        eprintln!("Skipping tmux Monitor E2E test: `tmux` not on PATH");
-        return;
-    }
-
-    let cwd = fresh_cwd();
-    let marker = cwd.join("monitor.log");
-    let marker_str = marker.to_string_lossy().to_string();
-    const SENTINEL: &str = "MONITOR_FINISHED_OK";
-
-    // A background job that finishes after ~10s, then writes the sentinel.
-    let bg_cmd = format!("sleep 10 && echo {SENTINEL} > {marker_str}");
-    let prompt = format!(
-        "Do exactly these steps and nothing else:\n\
-         1. Use the Bash tool with run_in_background set to true to start this command: {bg_cmd}\n\
-         2. Then use the Monitor tool to watch that background shell and notify you when it \
-            completes.\n\
-         3. Immediately end your turn. Do NOT poll it, do NOT sleep, do NOT read output yet.\n\
-         Later, when you are notified the background shell finished, use the Bash tool to run \
-         `cat {marker_str}` and reply with a single line: MARKER=<its contents>."
-    );
-
-    let options = ClaudeOptions {
-        model: Some(TEST_MODEL.to_string()),
-        // Enough turns for the Bash+Monitor turn and the Monitor-triggered
-        // follow-up. Do NOT restrict allowed_tools — Monitor is a deferred
-        // tool the agent loads via ToolSearch on demand.
-        max_turns: Some(6),
-        allow_dangerously_skip_permissions: Some(true),
-        cwd: Some(cwd.to_string_lossy().into_owned()),
-        env: auth_env(),
-        ..Default::default()
-    };
-
-    // Hold the handle for the whole test so the tmux session stays alive and
-    // can deliver the Monitor event as a second turn.
-    let mut handle = query_tmux(&prompt, options)
-        .await
-        .expect("failed to start tmux query");
-
-    let started = Instant::now();
-    let overall_timeout = Duration::from_mins(2);
-    let mut results = 0u32;
-    let mut saw_monitor_tool_use = false;
-
-    while let Some(remaining) = overall_timeout.checked_sub(started.elapsed()) {
-        let recv = tokio::time::timeout(remaining, handle.messages.recv()).await;
-        let msg = match recv {
-            Err(_) => break,   // overall window elapsed
-            Ok(None) => break, // stream closed
-            Ok(Some(m)) => m.expect("error receiving message"),
-        };
-        match msg {
-            SdkMessage::Assistant(a) => {
-                for block in &a.message.content {
-                    if let ContentBlock::ToolUse { name, .. } = block
-                        && name == "Monitor"
-                    {
-                        saw_monitor_tool_use = true;
-                        eprintln!(
-                            "[{:>5.1}s] agent invoked Monitor",
-                            started.elapsed().as_secs_f64()
-                        );
-                    }
-                }
-            }
-            SdkMessage::Result(_) => {
-                results += 1;
-                eprintln!(
-                    "[{:>5.1}s] Result #{results} (marker present: {})",
-                    started.elapsed().as_secs_f64(),
-                    marker.exists()
-                );
-                // First Result = the Bash+Monitor turn ended. Keep consuming
-                // to catch the Monitor-triggered second turn. Once we have the
-                // second Result there is nothing more to wait for.
-                if results >= 2 {
-                    break;
-                }
-            }
-            _ => {}
-        }
-    }
-
-    assert!(
-        saw_monitor_tool_use,
-        "agent never invoked the Monitor tool — cannot conclude Monitor works under tmux"
-    );
-    assert!(
-        results >= 2,
-        "expected a second turn triggered autonomously by the Monitor event, but only saw \
-         {results} Result message(s) — the persistent TUI did not re-enter a turn"
-    );
-    let final_marker = std::fs::read_to_string(&marker).unwrap_or_default();
-    assert!(
-        final_marker.contains(SENTINEL),
-        "background job's marker was never written/read (got {final_marker:?})"
-    );
-
-    eprintln!(
-        "MONITOR (tmux): agent armed Monitor, the background job's completion re-triggered a \
-         second turn autonomously, and that turn read the marker ({SENTINEL})."
-    );
-}
-
-/// Negative counterpart to [`monitor_retriggers_turn_under_tmux`]: mirrors the
-/// sandbox's subprocess-mode Monitor disallow list (its watcher would die with
-/// the one-shot process before any event fires).
+/// The sandbox disallows the `Monitor` tool: its watcher would die with the
+/// one-shot process before any event fires.
 ///
 /// Proves Monitor never appears in the tool set nor succeeds, yet the turn
 /// still ends cleanly with a `Result`. Requires `CLAUDE_SDK_E2E=1`.
@@ -430,7 +208,7 @@ async fn monitor_disallowed_in_subprocess() {
         model: Some(TEST_MODEL.to_string()),
         max_turns: Some(3),
         allow_dangerously_skip_permissions: Some(true),
-        // Mirror the sandbox's subprocess-mode disallow list.
+        // Mirror the sandbox's disallow list.
         disallowed_tools: Some(vec!["Monitor".to_string(), "AskUserQuestion".to_string()]),
         cwd: Some(cwd.to_string_lossy().into_owned()),
         env: auth_env(),
@@ -502,7 +280,7 @@ async fn monitor_disallowed_in_subprocess() {
     );
     assert!(
         !monitor_succeeded,
-        "a Monitor tool call succeeded in subprocess mode even though Monitor is disallowed"
+        "a Monitor tool call succeeded even though Monitor is disallowed"
     );
 
     eprintln!(

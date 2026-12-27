@@ -1,8 +1,8 @@
 //! Completion watcher for commands registered through `moat cmd`.
 //!
-//! In subprocess mode each agent turn is a one-shot CLI process that exits when
-//! the turn's `result` arrives, so nothing re-triggers the agent when
-//! backgrounded work finishes. Armed at a clean turn end over the commands
+//! Each agent turn is a one-shot CLI process that exits when the turn's
+//! `result` arrives, so nothing re-triggers the agent when backgrounded work
+//! finishes. Armed at a clean turn end over the commands
 //! still owed a report, this job polls the registry and injects a synthetic
 //! user message on the first one to reach a terminal state — including a
 //! command that died before the watch armed, not just those still running.

@@ -57,7 +57,6 @@ pub struct SandboxShape {
     pub branch: Option<String>,
     pub headless: bool,
     pub agent_profile: Option<String>,
-    pub use_tmux: bool,
     /// Extra node labels for the pod, already resolved Loop-over-Workspace at
     /// Sandbox creation so a pod rebuild keeps the placement it started with.
     pub node_selector: Option<sqlx::types::Json<BTreeMap<String, String>>>,
@@ -505,7 +504,7 @@ impl LifecycleDao for PgLifecycleDao {
                       s.driver_user_id, t.reporter_user_id,
                       COALESCE(t.visibility = 'public', false) AS public,
                       (t.loop_id IS NOT NULL) AS loop_opened,
-                      s.branch, s.headless, s.agent_profile, s.use_tmux,
+                      s.branch, s.headless, s.agent_profile,
                       s.node_selector, s.stop_when_done, s.token_generation,
                       s.previous_tokens_until, s.resource_override
                FROM sandboxes s
@@ -1077,7 +1076,6 @@ mod tests {
             branch: None,
             headless: false,
             agent_profile: None,
-            use_tmux: false,
             node_selector: None,
             stop_when_done: false,
             token_generation: 1,

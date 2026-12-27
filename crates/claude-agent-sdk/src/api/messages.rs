@@ -424,8 +424,8 @@ pub struct ResultSuccess {
     pub num_turns: u32,
     pub result: String,
     /// This process's own cost, as `model_usage` is its own usage: the CLI
-    /// reports the Session's running totals, and the subprocess backend
-    /// subtracts the ones it resumed with. The tmux backend reports 0.0.
+    /// reports the Session's running totals, and `query` subtracts the ones it
+    /// resumed with.
     pub total_cost_usd: f64,
     pub usage: Usage,
     #[serde(rename = "modelUsage")]

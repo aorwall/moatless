@@ -41,7 +41,7 @@ impl PermissionHandler for CapturingPermissionHandler {
 #[tokio::test]
 #[ignore]
 async fn test_permission_handler_is_invoked() {
-    skip_unless_subprocess_e2e!();
+    skip_unless_e2e!();
     init_tracing();
 
     let result = timeout(TEST_TIMEOUT, async {
@@ -133,7 +133,7 @@ impl PermissionHandler for DenyAllPermissionHandler {
 #[tokio::test]
 #[ignore]
 async fn test_permission_handler_deny_blocks_tool() {
-    skip_unless_subprocess_e2e!();
+    skip_unless_e2e!();
     init_tracing();
 
     let result = timeout(TEST_TIMEOUT, async {

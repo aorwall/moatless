@@ -1,4 +1,4 @@
-//! Keep the `claude` argv within the kernel's and tmux's size limits: move an
+//! Keep the `claude` argv within the kernel's size limits: move an
 //! oversized system prompt into a file, and name the largest argument when a
 //! spawn still fails with `E2BIG`.
 

@@ -5,7 +5,7 @@
 //! behaviors ticket 06 requires: mid-execution injection, fingerprint
 //! replacement, harness-internal executions, cancellation, EOF, and queued
 //! input. The coordinator sees only the same [`Signal`] contract as the
-//! one-shot path; nothing here is tmux-specific.
+//! one-shot path.
 
 use crate::agent::harness::content::CanonicalContentBlock;
 

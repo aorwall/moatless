@@ -15,7 +15,6 @@ serde = { workspace = true, features = ["derive"] }
 serde_json = { workspace = true }
 thiserror = { workspace = true }
 tracing = { workspace = true }
-uuid = { workspace = true, features = ["v4"] }
 async-trait = { workspace = true }
 tempfile = { workspace = true }
 utoipa = { workspace = true, optional = true }
@@ -30,6 +29,7 @@ libc = "0.2"
 workspace = true
 
 [dev-dependencies]
+uuid = { workspace = true, features = ["v4"] }
 tokio = { workspace = true, features = ["full", "test-util"] }
 pretty_assertions = "1"
 tracing-subscriber = { workspace = true, features = ["env-filter"] }

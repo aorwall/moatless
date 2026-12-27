@@ -248,17 +248,14 @@ impl InteractivePermissionHandler {
 /// The Task's runtime mode, where this run can honour it; `None` leaves the
 /// configured `SANDBOX_PERMISSION_MODE`.
 ///
-/// tmux launches the TUI with `--dangerously-skip-permissions`, and a headless
-/// run has nobody to approve a call, so both run with full access rather than
-/// parking a call forever.
+/// A headless run has nobody to approve a call, so it runs with full access
+/// rather than parking a call forever.
 pub(super) fn runtime_mode(config: &Config, requested: Option<RuntimeMode>) -> Option<RuntimeMode> {
     let mode = requested?;
-    if mode != RuntimeMode::FullAccess && (config.use_tmux || config.headless) {
+    if mode != RuntimeMode::FullAccess && config.headless {
         tracing::warn!(
             task_id = %config.task_id,
             %mode,
-            use_tmux = config.use_tmux,
-            headless = config.headless,
             "Runtime mode needs a person to approve calls; running with full access"
         );
         return Some(RuntimeMode::FullAccess);
@@ -851,19 +848,15 @@ mod tests {
         }
     }
 
-    /// Nobody can answer a parked call under tmux or headless, so a gating
-    /// mode there runs with full access.
+    /// Nobody can answer a parked call in a headless run, so a gating mode
+    /// there runs with full access.
     #[test]
-    fn tmux_and_headless_runs_ignore_a_gating_runtime_mode() {
-        for (use_tmux, headless) in [(true, false), (false, true)] {
-            let mut config = crate::config::test_support::minimal_config();
-            config.use_tmux = use_tmux;
-            config.headless = headless;
-            assert_eq!(
-                runtime_mode(&config, Some(RuntimeMode::ApprovalRequired)),
-                Some(RuntimeMode::FullAccess),
-                "use_tmux={use_tmux} headless={headless}"
-            );
-        }
+    fn a_headless_run_ignores_a_gating_runtime_mode() {
+        let mut config = crate::config::test_support::minimal_config();
+        config.headless = true;
+        assert_eq!(
+            runtime_mode(&config, Some(RuntimeMode::ApprovalRequired)),
+            Some(RuntimeMode::FullAccess)
+        );
     }
 }

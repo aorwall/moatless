@@ -24,14 +24,7 @@ const CHANNEL_CAPACITY: usize = 256;
 pub struct QueryHandle {
     /// Stream of SDK messages from the Claude CLI.
     pub messages: mpsc::Receiver<Result<SdkMessage>>,
-    /// `None` for the subprocess transport, or if tmux could not be queried.
-    ///
-    /// Lets a caller tell the session apart from work it spawned: this PID and
-    /// its ancestors are the session, anything else is the agent's own
-    /// background work.
-    pub tmux_pane_pid: Option<u32>,
-    /// The commands the CLI's `initialize` response listed. Empty for the tmux
-    /// transport, which sends no `initialize`.
+    /// The commands the CLI's `initialize` response listed.
     pub slash_commands: Vec<SlashCommand>,
     orchestrator_handle: JoinHandle<()>,
     stdin_writer: Arc<dyn StdinWriter>,
@@ -167,35 +160,6 @@ impl QueryHandle {
     }
 }
 
-impl QueryHandle {
-    /// Construct a `QueryHandle` from raw parts, for the tmux backend which
-    /// skips the subprocess orchestrator. `background_task` holds whatever
-    /// represents the session: the orchestrator for subprocess, the JSONL
-    /// tailer for tmux.
-    pub(crate) fn from_parts(
-        messages: mpsc::Receiver<Result<SdkMessage>>,
-        background_task: JoinHandle<()>,
-        stdin_writer: Arc<dyn StdinWriter>,
-        cancellation_token: CancellationToken,
-    ) -> Self {
-        Self {
-            messages,
-            tmux_pane_pid: None,
-            slash_commands: Vec::new(),
-            orchestrator_handle: background_task,
-            stdin_writer,
-            request_tracker: Arc::new(Mutex::new(RequestTracker::new())),
-            cancellation_token,
-        }
-    }
-
-    /// Record the tmux pane PID captured at session start.
-    pub(crate) fn with_tmux_pane_pid(mut self, pane_pid: Option<u32>) -> Self {
-        self.tmux_pane_pid = pane_pid;
-        self
-    }
-}
-
 impl Drop for QueryHandle {
     fn drop(&mut self) {
         // Cancel the token to ensure the orchestrator exits and the subprocess
@@ -327,7 +291,6 @@ pub async fn query(prompt: &str, options: ClaudeOptions) -> Result<QueryHandle> 
 
     Ok(QueryHandle {
         messages: message_rx,
-        tmux_pane_pid: None,
         slash_commands,
         orchestrator_handle,
         stdin_writer,
@@ -444,7 +407,6 @@ pub async fn query_streaming(options: ClaudeOptions) -> Result<QueryHandle> {
 
     Ok(QueryHandle {
         messages: message_rx,
-        tmux_pane_pid: None,
         slash_commands,
         orchestrator_handle,
         stdin_writer,

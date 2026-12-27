@@ -229,14 +229,9 @@ pub(crate) async fn build_provision_request(
     .await?;
 
     // The profile the pod boots its first harness with; a delivery naming
-    // another rebuilds it. The transport is fixed for the Sandbox lifetime.
+    // another rebuilds it.
     // Inserted after the workspace env so the Sandbox's selection overrides any
     // stray workspace-level `AGENT_PROFILE`.
-    if shape.use_tmux {
-        env_vars
-            .get_or_insert_with(std::collections::HashMap::new)
-            .insert("SANDBOX_USE_TMUX".to_string(), "true".to_string());
-    }
     if let Some(agent_profile) = shape.agent_profile.clone() {
         env_vars
             .get_or_insert_with(std::collections::HashMap::new)
@@ -900,7 +895,6 @@ mod tests {
                 branch: None,
                 headless: false,
                 agent_profile: None,
-                use_tmux: false,
                 node_selector: None,
                 stop_when_done: false,
                 token_generation: 1,

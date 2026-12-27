@@ -281,14 +281,9 @@ pub async fn fall_back_to_other_agent(state: &FallbackPorts, event: &AgentEvent)
         return;
     }
     let run_as = ScopeContext::user(run_as);
-    let sandbox_id = task.sandbox_id();
     let mut switched = None;
     for harness in targets {
-        let profile = match state
-            .task_switch
-            .profile_for(Some(sandbox_id), harness)
-            .await
-        {
+        let profile = match TaskSwitchService::profile_for(harness) {
             Ok(profile) => profile,
             Err(error) => {
                 tracing::warn!(task_id, %harness, %error, "Agent fallback found no profile");
@@ -618,10 +613,6 @@ mod tests {
         );
         assert_eq!(
             decide_default(&facts(AgentProfile::ClaudeCode)),
-            [Harness::Codex]
-        );
-        assert_eq!(
-            decide_default(&facts(AgentProfile::ClaudeCodeTui)),
             [Harness::Codex]
         );
         assert_eq!(

@@ -288,7 +288,7 @@ async fn drive_persistent_event(
             emit(signal_tx, Signal::Activity(activity)).await?;
             Ok(true)
         }
-        // The tmux transport never asks the CLI for one.
+        // Only the one-shot Claude CLI predicts one.
         Some(ProcessEvent::PromptSuggestion(_)) => Ok(true),
         Some(ProcessEvent::ExecutionEnded { termination }) => {
             // Terminal for the current execution; the process persists. Release

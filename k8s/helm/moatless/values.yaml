@@ -1125,12 +1125,9 @@ kubernetes:
         cpu: 100m
         memory: 128Mi
   # -- Extra environment variables injected into sandbox pods.
-  # Example: enable tmux-based Claude SDK transport:
-  #   - name: SANDBOX_USE_TMUX
-  #     value: "true"
-  # Example: change the Claude CLI permission mode for subprocess-transport pods
+  # Example: change the Claude CLI permission mode
   # (default: bypassPermissions; accepts default|acceptEdits|bypassPermissions|
-  # plan|delegate|dontAsk). Ignored in tmux mode, and for a Task whose
+  # plan|delegate|dontAsk). Ignored for a Task whose
   # runtime mode someone picked in T3 Code:
   #   - name: SANDBOX_PERMISSION_MODE
   #     value: "acceptEdits"

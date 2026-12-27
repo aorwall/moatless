@@ -9995,10 +9995,9 @@
       },
       "AgentProfile": {
         "type": "string",
-        "description": "A catalog entry: a harness plus transport, default model and credentials (e.g. \"claude-code-tui\").\nDeclaration order is the catalog's display order.",
+        "description": "A catalog entry: a harness plus transport, default model and credentials (e.g. \"claude-code-cli\").\nDeclaration order is the catalog's display order.",
         "enum": [
           "claude-code",
-          "claude-code-tui",
           "claude-code-cli",
           "claude-code-fable",
           "codex",
@@ -10508,7 +10507,7 @@
       },
       "BackgroundWatchJobInfo": {
         "type": "object",
-        "description": "Watch that re-triggers the agent once one of the registered commands\ncaptured at the end of a turn finishes (subprocess mode only).",
+        "description": "Watch that re-triggers the agent once one of the registered commands\ncaptured at the end of a turn finishes.",
         "required": [
           "commandCount",
           "commands"
@@ -16015,7 +16014,7 @@
           "total_cost_usd": {
             "type": "number",
             "format": "double",
-            "description": "This process's own cost, as `model_usage` is its own usage: the CLI\nreports the Session's running totals, and the subprocess backend\nsubtracts the ones it resumed with. The tmux backend reports 0.0."
+            "description": "This process's own cost, as `model_usage` is its own usage: the CLI\nreports the Session's running totals, and `query` subtracts the ones it\nresumed with."
           },
           "usage": {
             "$ref": "#/components/schemas/Usage"

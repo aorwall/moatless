@@ -179,16 +179,13 @@ pub struct Config {
     /// Global default Claude model (env: `DEFAULT_CLAUDE_CODE_MODEL`), used
     /// when neither request nor repo config set one
     pub default_model: Option<String>,
-    /// Use the tmux-based Claude Code SDK transport instead of
-    /// subprocess/NDJSON (env: `SANDBOX_USE_TMUX`).
-    pub use_tmux: bool,
     /// Deadline applied to a `moat cmd` command that declares none (env:
     /// `SANDBOX_COMMAND_DEFAULT_TIMEOUT_SECS`, default 4h); a command's own
     /// value overrides it either direction, past this default too.
     pub command_default_timeout_secs: u64,
     /// Permission mode for the Claude CLI outside plan mode (env:
     /// `SANDBOX_PERMISSION_MODE`); defaults to `bypassPermissions` so network
-    /// tools aren't denied, `plan` in plan mode; unused in tmux mode.
+    /// tools aren't denied, `plan` in plan mode.
     pub permission_mode: PermissionMode,
     /// Whether this sandbox snapshots its workspace to S3 (env:
     /// `WORKSPACE_SYNC_ENABLED`); when true, restores from S3 on boot and syncs
@@ -680,7 +677,6 @@ impl Config {
 
             frontend_url: env::var("FRONTEND_URL").ok(),
             default_model: env::var("DEFAULT_CLAUDE_CODE_MODEL").ok(),
-            use_tmux: env_flag_enabled("SANDBOX_USE_TMUX"),
             command_default_timeout_secs: env::var("SANDBOX_COMMAND_DEFAULT_TIMEOUT_SECS")
                 .ok()
                 .and_then(|v| v.parse().ok())
@@ -838,7 +834,6 @@ pub(crate) mod test_support {
             shared_browser_bin: None,
             frontend_url: None,
             default_model: None,
-            use_tmux: false,
             command_default_timeout_secs: crate::config::DEFAULT_COMMAND_TIMEOUT_SECS,
             permission_mode: PermissionMode::BypassPermissions,
             workspace_sync_enabled: false,

@@ -948,7 +948,6 @@ fn build_config(tmp: &TempDir, agent: EvalAgent) -> Config {
             .unwrap_or_else(|_| "/usr/local/bin/codex".to_string()),
         frontend_url: None,
         default_model: None,
-        use_tmux: false,
         command_default_timeout_secs: DEFAULT_COMMAND_TIMEOUT_SECS,
         workspace_restore_if_empty: false,
         home_dir: home.display().to_string(),

@@ -401,15 +401,15 @@ impl std::fmt::Display for Harness {
 }
 
 enum_with_all! {
-    /// A catalog entry: a harness plus transport, default model and credentials (e.g. "claude-code-tui").
+    /// A catalog entry: a harness plus transport, default model and credentials (e.g. "claude-code-cli").
     /// Declaration order is the catalog's display order.
     #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
     #[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
     #[serde(rename_all = "kebab-case")]
     pub enum AgentProfile {
+        /// Also reads [`CLAUDE_CODE_TUI_ID`].
+        #[serde(alias = "claude-code-tui")]
         ClaudeCode,
-        /// Claude Code over the tmux (interactive TUI) transport.
-        ClaudeCodeTui,
         /// Claude Code over the subprocess/NDJSON transport.
         ClaudeCodeCli,
         /// Claude Code pinned to the `fable` model.
@@ -424,12 +424,16 @@ enum_with_all! {
     }
 }
 
+/// The id of the removed terminal profile, read as [`AgentProfile::ClaudeCode`]
+/// and never written. `LOOP.md` files, event history and older `moat` CLIs still
+/// name it.
+const CLAUDE_CODE_TUI_ID: &str = "claude-code-tui";
+
 impl AgentProfile {
-    /// The wire and column value, e.g. `claude-code-tui`.
+    /// The wire and column value, e.g. `claude-code-cli`.
     pub fn as_str(self) -> &'static str {
         match self {
             Self::ClaudeCode => "claude-code",
-            Self::ClaudeCodeTui => "claude-code-tui",
             Self::ClaudeCodeCli => "claude-code-cli",
             Self::ClaudeCodeFable => "claude-code-fable",
             Self::Codex => "codex",
@@ -439,18 +443,19 @@ impl AgentProfile {
         }
     }
 
-    /// Parse a wire or column value; `None` for anything else.
+    /// Parse a wire or column value, [`CLAUDE_CODE_TUI_ID`] included; `None`
+    /// for anything else.
     pub fn parse(value: &str) -> Option<Self> {
+        if value == CLAUDE_CODE_TUI_ID {
+            return Some(Self::ClaudeCode);
+        }
         Self::ALL.iter().copied().find(|p| p.as_str() == value)
     }
 
     /// The harness this profile runs on.
     pub fn harness(self) -> Harness {
         match self {
-            Self::ClaudeCode
-            | Self::ClaudeCodeTui
-            | Self::ClaudeCodeCli
-            | Self::ClaudeCodeFable => Harness::ClaudeCode,
+            Self::ClaudeCode | Self::ClaudeCodeCli | Self::ClaudeCodeFable => Harness::ClaudeCode,
             Self::Codex => Harness::Codex,
             Self::Pi => Harness::Pi,
             Self::MiniSwe => Harness::MiniSwe,
@@ -464,7 +469,7 @@ impl AgentProfile {
     pub fn supported_runtime_modes(self) -> &'static [RuntimeMode] {
         match self {
             Self::ClaudeCode | Self::ClaudeCodeCli | Self::ClaudeCodeFable => RuntimeMode::ALL,
-            Self::ClaudeCodeTui | Self::Codex | Self::Pi | Self::MiniSwe | Self::Antigravity => {
+            Self::Codex | Self::Pi | Self::MiniSwe | Self::Antigravity => {
                 &[RuntimeMode::FullAccess]
             }
         }
@@ -617,14 +622,31 @@ mod agent_properties_tests {
     }
 
     #[test]
+    fn the_removed_tui_profile_reads_as_claude_code_and_is_never_written() {
+        assert_eq!(
+            AgentProfile::parse("claude-code-tui"),
+            Some(AgentProfile::ClaudeCode)
+        );
+        assert_eq!("claude-code-tui".parse(), Ok(AgentProfile::ClaudeCode));
+        let read: AgentProfile = serde_json::from_str(r#""claude-code-tui""#).unwrap();
+        assert_eq!(serde_json::to_string(&read).unwrap(), r#""claude-code""#);
+        assert!(
+            AgentProfile::ALL
+                .iter()
+                .all(|p| p.as_str() != "claude-code-tui")
+        );
+    }
+
+    #[test]
     fn only_a_profile_whose_transport_asks_offers_more_than_full_access() {
         assert_eq!(
             AgentProfile::ClaudeCode.supported_runtime_modes(),
             RuntimeMode::ALL
         );
-        for profile in [AgentProfile::ClaudeCodeTui, AgentProfile::Codex] {
-            assert_eq!(profile.supported_runtime_modes(), [RuntimeMode::FullAccess]);
-        }
+        assert_eq!(
+            AgentProfile::Codex.supported_runtime_modes(),
+            [RuntimeMode::FullAccess]
+        );
     }
 
     #[test]

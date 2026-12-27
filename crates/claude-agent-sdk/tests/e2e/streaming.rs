@@ -1,14 +1,15 @@
 //! Streaming handles: several user turns over one live process.
 
 use crate::harness::{
-    Backend, LONG_TEST_TIMEOUT, TEST_MODEL, auth_env, extract_assistant_text, extract_result_text,
+    LONG_TEST_TIMEOUT, TEST_MODEL, auth_env, extract_assistant_text, extract_result_text,
     fresh_test_cwd, init_tracing, send_text,
 };
 use claude_agent_sdk::ClaudeOptions;
 use claude_agent_sdk::SdkMessage;
+use claude_agent_sdk::query_streaming;
 use tokio::time::timeout;
 
-async fn run_streaming_client_multi_turn(backend: Backend) {
+async fn run_streaming_client_multi_turn() {
     let cwd = fresh_test_cwd("streaming-multi-turn");
     let options = ClaudeOptions {
         model: Some(TEST_MODEL.to_string()),
@@ -19,8 +20,7 @@ async fn run_streaming_client_multi_turn(backend: Backend) {
         ..Default::default()
     };
 
-    let mut client = backend
-        .start_streaming(options)
+    let mut client = query_streaming(options)
         .await
         .expect("Failed to start streaming query");
 
@@ -70,10 +70,8 @@ async fn run_streaming_client_multi_turn(backend: Backend) {
     );
 
     // Turn 2: Ask what number was remembered.
-    // For subprocess: the orchestrator exits after the first Result, so the
-    // send may fail or yield no messages — log and return without panicking.
-    // For tmux: the TUI keeps the channel open across turns; turn 2 is
-    // expected to succeed.
+    // The orchestrator exits after the first Result, so the send may fail or
+    // yield no messages — log and return without panicking.
     let send_result = send_text(
         &client,
         "What number did I ask you to remember? Reply with just the number.",
@@ -84,13 +82,9 @@ async fn run_streaming_client_multi_turn(backend: Backend) {
     match send_result {
         Ok(()) => {}
         Err(e) => {
-            assert!(
-                !backend.channel_stays_open_after_result(),
-                "Tmux turn 2 send failed unexpectedly: {e}"
-            );
             eprintln!(
                 "WARNING: Failed to send turn 2 message \
-                 (expected for subprocess where orchestrator exits on Result): {e}"
+                 (expected: the orchestrator exits on Result): {e}"
             );
             client.close();
             return;
@@ -115,12 +109,8 @@ async fn run_streaming_client_multi_turn(backend: Backend) {
     }
 
     if turn2_messages.is_empty() {
-        assert!(
-            !backend.channel_stays_open_after_result(),
-            "Tmux turn 2 produced no messages"
-        );
         eprintln!(
-            "WARNING: Turn 2 produced no messages. Subprocess multi-turn is \
+            "WARNING: Turn 2 produced no messages. Multi-turn is \
              not yet supported — the orchestrator exits after delivering a \
              Result message."
         );
@@ -141,26 +131,10 @@ async fn run_streaming_client_multi_turn(backend: Backend) {
 
 #[tokio::test]
 #[ignore]
-async fn test_streaming_client_multi_turn_subprocess() {
-    skip_unless_subprocess_e2e!();
+async fn test_streaming_client_multi_turn() {
+    skip_unless_e2e!();
     init_tracing();
-    timeout(
-        LONG_TEST_TIMEOUT,
-        run_streaming_client_multi_turn(Backend::Subprocess),
-    )
-    .await
-    .expect("Test timed out");
-}
-
-#[tokio::test]
-#[ignore]
-async fn test_streaming_client_multi_turn_tmux() {
-    skip_unless_tmux_e2e!();
-    init_tracing();
-    timeout(
-        LONG_TEST_TIMEOUT,
-        run_streaming_client_multi_turn(Backend::Tmux),
-    )
-    .await
-    .expect("Test timed out");
+    timeout(LONG_TEST_TIMEOUT, run_streaming_client_multi_turn())
+        .await
+        .expect("Test timed out");
 }

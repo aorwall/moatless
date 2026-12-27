@@ -238,7 +238,7 @@ export CODEX_CLI_PATH=/tmp/cli-probe/node_modules/.bin/codex
 unset CODEX_AUTH_JSON CLAUDE_CODE_OAUTH_TOKEN
 CLAUDE_SDK_E2E=1 CODEX_E2E=1 CLAUDE_TEST_MODEL=<claude-model> CODEX_TEST_MODEL=<codex-model> \
   cargo test -p moatless-sandbox --test agent_transport_e2e \
-  -- --ignored --nocapture --test-threads=1 --skip tmux
+  -- --ignored --nocapture --test-threads=1
 ```
 
 Confirm from the output that the candidates were the binaries under test, not
@@ -246,11 +246,6 @@ the image's: `Built agent options` prints `cli_path`, and the Codex app-server
 logs `user_agent=moatless-sandbox/<codex-version>`. A sandbox restart deletes
 `/tmp`, so a re-run after one silently falls back to `/usr/local/bin` and
 verifies the pin already in the image.
-
-`--skip tmux` is required: the tmux tests hang the run rather than failing (see
-`docs/deferred-changes.md`). They cover the same two CLIs over the TUI
-transport, so skipping them leaves that transport unverified — say so in the PR
-body rather than implying the whole suite ran.
 
 Both CLIs run on the backend's model gateway, the way a pod's agents do: the
 harness's `gateway()` reads `BACKEND_API_URL` and the task token in

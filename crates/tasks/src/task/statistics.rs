@@ -383,7 +383,7 @@ mod tests {
     #[test]
     fn turn_metrics_without_usage_fall_back_to_message_sum() {
         let a1 = assistant_message();
-        // A turn row that closed without usage (e.g. tmux, which reports none).
+        // A turn row that closed without usage.
         let turn = serde_json::json!({ "durationMs": 1200 });
 
         let stats = build_task_statistics(&task(), &[a1], &[response(10, 5, 3, 2)], &[], &[turn]);
@@ -391,8 +391,8 @@ mod tests {
         assert_eq!(stats.token_totals.output_tokens, 5);
     }
 
-    /// The tmux transport reports no per-model breakdown, but its usage totals
-    /// are still the run's own. An empty `modelUsage` must not demote them.
+    /// Usage totals without a per-model breakdown are still the run's own: an
+    /// empty `modelUsage` must not demote them.
     #[test]
     fn turn_metrics_without_a_model_breakdown_still_win() {
         let turn = serde_json::json!({

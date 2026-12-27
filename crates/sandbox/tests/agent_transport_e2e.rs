@@ -1,11 +1,9 @@
-//! E2E test of the production agent path (`spawn_agent`) over both transports.
+//! E2E test of the production agent path (`spawn_agent`) over a real CLI.
 //!
-//! `Config.use_tmux` switches between `claude_agent_sdk::query()` (subprocess,
-//! one process per turn) and `query_tmux_streaming()` (persistent tmux/TUI
-//! session); both share `build_options()`. Tests drive the coordinator with a
-//! no-op `BackendClient` and a real `claude` CLI, asserting `Idle` with no
-//! error. Gated behind `CLAUDE_SDK_E2E=1` / `CLAUDE_TMUX_E2E=1` and
-//! `#[ignore]`; binaries resolve from `CLAUDE_CLI_PATH` / `CODEX_CLI_PATH`.
+//! Tests drive the coordinator with a no-op `BackendClient` and a real `claude`
+//! or `codex`, asserting `Idle` with no error. Gated behind `CLAUDE_SDK_E2E=1` /
+//! `CODEX_E2E=1` and `#[ignore]`; binaries resolve from `CLAUDE_CLI_PATH` /
+//! `CODEX_CLI_PATH`.
 
 #![expect(
     clippy::unwrap_used,
@@ -53,8 +51,7 @@ fn claude_test_model() -> String {
 /// A no-tool prompt.
 ///
 /// `build_options` installs an interactive permission handler (not
-/// `--dangerously-skip-permissions`), and the tmux transport ignores it
-/// entirely, so a tool-using prompt would stall on a permission gate.
+/// `--dangerously-skip-permissions`), so a tool-using prompt would stall on a permission gate.
 const TEST_PROMPT: &str = "What is 2+2? Reply with only the number.";
 
 /// Codex model under test: the backend's default unless `CODEX_TEST_MODEL`
@@ -127,8 +124,8 @@ fn auth_credentials() -> HashMap<String, String> {
 /// Minimal `BackendClient` for driving the coordinator without a real backend.
 ///
 /// `get_credentials` returns the host auth token; events are recorded as
-/// `"<event_type>/<sub_type>"` strings, since polling can miss sub-millisecond
-/// Running windows when the tmux tailer delivers a whole turn in one batch.
+/// `"<event_type>/<sub_type>"` strings, since polling can miss a short
+/// Running window.
 struct NoopBackend {
     credentials: HashMap<String, String>,
     events: Arc<std::sync::Mutex<Vec<String>>>,
@@ -161,7 +158,7 @@ impl BackendClient for NoopBackend {
 
 // ── Actor wiring ────────────────────────────────────────────────────────────
 
-fn test_config(tmp: &TempDir, use_tmux: bool, agent_profile: &str) -> Config {
+fn test_config(tmp: &TempDir, agent_profile: &str) -> Config {
     let home = tmp.path().join("home");
     Config {
         port: 0,
@@ -191,7 +188,6 @@ fn test_config(tmp: &TempDir, use_tmux: bool, agent_profile: &str) -> Config {
             .unwrap_or_else(|_| "/usr/local/bin/codex".to_string()),
         frontend_url: None,
         default_model: None,
-        use_tmux,
         command_default_timeout_secs: moatless_sandbox::config::DEFAULT_COMMAND_TIMEOUT_SECS,
         home_dir: home.display().to_string(),
         codex_home_dir: home.join(".codex").display().to_string(),
@@ -199,8 +195,7 @@ fn test_config(tmp: &TempDir, use_tmux: bool, agent_profile: &str) -> Config {
         zone_ca_file: None,
         // Deliberately OUTSIDE `home/.claude` to mirror the cluster, where
         // CLAUDE_CONFIG_DIR=/opt/moatless/.claude but HOME=/home/moatless. This
-        // is what makes the tmux JSONL-discovery path bug reproducible: the SDK
-        // must resolve the transcript dir from CLAUDE_CONFIG_DIR, not $HOME.
+        // is what shows a lookup of the wrong directory: the SDK must resolve the transcript dir from CLAUDE_CONFIG_DIR, not $HOME.
         claude_config_dir: tmp.path().join("claude-config").display().to_string(),
         continues_last_session: true,
         git_clone_url: None,
@@ -239,10 +234,7 @@ type EventLog = Arc<std::sync::Mutex<Vec<String>>>;
 /// Spawn the production agent lifecycle task wired with a no-op backend.
 /// Returns the handle, the shared agent state, the published-event log, and the
 /// `TempDir` (kept alive by the caller).
-fn spawn_test_agent(
-    use_tmux: bool,
-    agent_profile: &str,
-) -> (AgentHandle, Arc<AgentState>, EventLog, TempDir) {
+fn spawn_test_agent(agent_profile: &str) -> (AgentHandle, Arc<AgentState>, EventLog, TempDir) {
     let tmp = TempDir::new().expect("create tempdir");
     // The harness persists credential files under these dirs. `claude-config`
     // is the cold CLAUDE_CONFIG_DIR (outside HOME) — see `test_config`.
@@ -282,7 +274,7 @@ fn spawn_test_agent(
         std::fs::write(tmp.path().join("home/.codex/auth.json"), auth_json)
             .expect("write Codex auth.json");
     }
-    let (handle, agent_state, events) = spawn_test_agent_in(&tmp, use_tmux, agent_profile);
+    let (handle, agent_state, events) = spawn_test_agent_in(&tmp, agent_profile);
     (handle, agent_state, events, tmp)
 }
 
@@ -290,7 +282,6 @@ fn spawn_test_agent(
 /// resume test to simulate a pod restart (new actor, same on-disk transcripts).
 fn spawn_test_agent_in(
     tmp: &TempDir,
-    use_tmux: bool,
     agent_profile: &str,
 ) -> (AgentHandle, Arc<AgentState>, EventLog) {
     use moatless_sandbox::agent::scheduled_job::{LateInjector, ScheduledJobRegistry};
@@ -308,13 +299,12 @@ fn spawn_test_agent_in(
         tokio_util::sync::CancellationToken::new(),
     );
     let events = GrpcEventPublisher::new(outbox);
-    let config = Arc::new(test_config(tmp, use_tmux, agent_profile));
+    let config = Arc::new(test_config(tmp, agent_profile));
 
     // Mirrors the cluster: the `claude` child inherits CLAUDE_CONFIG_DIR from
-    // the process env, not `options.env`, and the SDK's tmux JSONL discovery
-    // must resolve the same dir. Set it here, different from $HOME/.claude,
-    // deliberately: that's what catches the SDK polling the wrong directory
-    // and timing out with JsonlNotFound.
+    // the process env, not `options.env`. Set it here, different from
+    // $HOME/.claude, deliberately: that's what catches a transcript lookup in
+    // the wrong directory.
     #[expect(
         unsafe_code,
         reason = "the SDK and the CLI read CLAUDE_CONFIG_DIR from the process env"
@@ -392,9 +382,9 @@ async fn wait_until_not_running(agent_state: &AgentState, timeout: Duration, wha
     }
 }
 
-async fn run_agent_roundtrip(use_tmux: bool) {
+async fn run_agent_roundtrip() {
     init_tracing();
-    let (handle, agent_state, events, _tmp) = spawn_test_agent(use_tmux, "claude-code");
+    let (handle, agent_state, events, _tmp) = spawn_test_agent("claude-code");
 
     // `send` resolves on SessionInit (session started), not on completion.
     let ack = handle.send(
@@ -440,11 +430,11 @@ async fn run_agent_roundtrip(use_tmux: bool) {
 /// Drives `spawn_agent` with `agent_profile = "codex"`, routing through the real
 /// `codex app-server --stdio` subprocess.
 ///
-/// Codex ignores `use_tmux`; mirrors `run_agent_roundtrip` minus the
-/// Claude-specific tmux/`session_context_lost` assertions.
+/// Mirrors `run_agent_roundtrip` minus the Claude-specific
+/// `session_context_lost` assertion.
 async fn run_codex_roundtrip() {
     init_tracing();
-    let (handle, agent_state, _events, _tmp) = spawn_test_agent(false, "codex");
+    let (handle, agent_state, _events, _tmp) = spawn_test_agent("codex");
 
     let ack = handle.send(
         TEST_PROMPT.to_string(),
@@ -486,12 +476,9 @@ async fn run_codex_roundtrip() {
 
 /// Restart-resume body: turn 1 runs on actor A, A is stopped (pod-restart
 /// analogue), and turn 2 resumes via `resume_session_id` on a fresh actor B.
-///
-/// `claude --resume <id>` appends to the existing `<id>.jsonl`, so discovery
-/// must target it directly or it times out with `JsonlNotFound`.
-async fn run_agent_resume(use_tmux: bool) {
+async fn run_agent_resume() {
     init_tracing();
-    let (handle, agent_state, _events, tmp) = spawn_test_agent(use_tmux, "claude-code");
+    let (handle, agent_state, _events, tmp) = spawn_test_agent("claude-code");
 
     // ── Turn 1: fresh session on actor A ────────────────────────────────────
     let ack = handle.send(
@@ -522,7 +509,7 @@ async fn run_agent_resume(use_tmux: bool) {
 
     // ── Simulated pod restart: stop actor A, spawn actor B on the same dirs ──
     drop(handle.stop(StopSource::User).await);
-    let (handle, agent_state, _events2) = spawn_test_agent_in(&tmp, use_tmux, "claude-code");
+    let (handle, agent_state, _events2) = spawn_test_agent_in(&tmp, "claude-code");
 
     // ── Turn 2: resume the turn-1 session by id on actor B ───────────────────
     let ack = handle.send(
@@ -562,181 +549,7 @@ async fn run_agent_resume(use_tmux: bool) {
     drop(handle.stop(StopSource::User).await);
 }
 
-/// Multi-turn persistent-session body (tmux): one lifecycle task, two sends.
-///
-/// Turn 1 spawns the persistent TUI; turn 2 must be pasted into the same live
-/// session (same `session_id`, no respawn) — the coordinator keeps the handle
-/// alive across the turn boundary.
-async fn run_agent_multi_turn(use_tmux: bool) {
-    init_tracing();
-    let (handle, agent_state, _events, _tmp) = spawn_test_agent(use_tmux, "claude-code");
-
-    // ── Turn 1 ───────────────────────────────────────────────────────────────
-    let ack = handle.send(
-        TEST_PROMPT.to_string(),
-        Some(claude_test_model()),
-        None,
-        None,
-        None,
-        None,
-        false,
-        None,  // fork
-        false, // switch_harness
-        None,  // max_budget_usd
-        None,  // runtime_mode
-        false, // prompt_suggestions
-        false, // background_compaction
-    );
-    let session_id = tokio::time::timeout(Duration::from_secs(90), ack)
-        .await
-        .expect("turn 1: timed out waiting for session start")
-        .expect("turn 1: session failed to start (ack sender dropped)")
-        .session_id;
-    assert!(!session_id.is_empty(), "expected a non-empty session id");
-
-    wait_until_not_running(&agent_state, Duration::from_mins(2), "turn 1").await;
-    let error = agent_state.last_error().await;
-    assert!(error.is_none(), "turn 1 finished with error: {error:?}");
-
-    // ── Turn 2: pasted into the live session ─────────────────────────────────
-    let ack = handle.send(
-        "What is 3+3? Reply with only the number.".to_string(),
-        Some(claude_test_model()),
-        None,
-        None,
-        None,
-        None,
-        false,
-        None,  // fork
-        false, // switch_harness
-        None,  // max_budget_usd
-        None,  // runtime_mode
-        false, // prompt_suggestions
-        false, // background_compaction
-    );
-    let second_id = tokio::time::timeout(Duration::from_secs(90), ack)
-        .await
-        .expect("turn 2: timed out waiting for ack")
-        .expect("turn 2: ack sender dropped")
-        .session_id;
-    assert_eq!(
-        second_id, session_id,
-        "turn 2 must run in the same persistent session"
-    );
-
-    wait_until_not_running(&agent_state, Duration::from_mins(2), "turn 2").await;
-    let error = agent_state.last_error().await;
-    assert!(error.is_none(), "turn 2 finished with error: {error:?}");
-    assert_eq!(agent_state.status().await, AgentStatus::Idle);
-
-    drop(handle.stop(StopSource::User).await);
-}
-
-/// CLI-internal wakeup body (tmux): the actor must detect and publish a turn
-/// the CLI starts on its own, with no sandbox-initiated send.
-///
-/// Completion is asserted on the published-event log, not status polling (see
-/// [`NoopBackend`]).
-async fn run_agent_internal_wakeup(use_tmux: bool) {
-    init_tracing();
-    let (handle, agent_state, events, _tmp) = spawn_test_agent(use_tmux, "claude-code");
-
-    let count = |needle: &str| {
-        events
-            .lock()
-            .expect("event log poisoned")
-            .iter()
-            .filter(|e| e.as_str() == needle)
-            .count()
-    };
-
-    let ack = handle.send(
-        "Call the ScheduleWakeup tool exactly once with delaySeconds=5, \
-         prompt=\"Reply with only the word DONE\", reason=\"e2e test\". \
-         After calling it, reply with only the word SCHEDULED."
-            .to_string(),
-        Some(claude_test_model()),
-        None,
-        None,
-        None,
-        None,
-        false,
-        None,  // fork
-        false, // switch_harness
-        None,  // max_budget_usd
-        None,  // runtime_mode
-        false, // prompt_suggestions
-        false, // background_compaction
-    );
-    let session_id = tokio::time::timeout(Duration::from_secs(90), ack)
-        .await
-        .expect("turn 1: timed out waiting for session start")
-        .expect("turn 1: session failed to start (ack sender dropped)")
-        .session_id;
-    assert!(!session_id.is_empty(), "expected a non-empty session id");
-
-    wait_until_not_running(&agent_state, Duration::from_mins(2), "turn 1").await;
-    let error = agent_state.last_error().await;
-    assert!(error.is_none(), "turn 1 finished with error: {error:?}");
-    assert_eq!(count("EVENT_TYPE_AGENT/completed"), 1, "turn 1 completed");
-
-    // The CLI clamps `delaySeconds` to a 60s minimum (next minute boundary,
-    // so up to ~2min), then fires the wakeup turn inside the live TUI. Wait
-    // for the coordinator to surface it as a full second turn cycle.
-    let deadline = tokio::time::Instant::now() + Duration::from_mins(4);
-    loop {
-        if count("EVENT_TYPE_AGENT/completed") >= 2 {
-            break;
-        }
-        assert!(
-            tokio::time::Instant::now() < deadline,
-            "internal wakeup turn never completed; events: {:?}",
-            events.lock().expect("event log poisoned")
-        );
-        tokio::time::sleep(Duration::from_millis(200)).await;
-    }
-
-    // The internally-started turn must have published its own turn-start pair.
-    assert!(
-        count("EVENT_TYPE_AGENT/started") >= 2,
-        "expected a second agent/started for the CLI-internal turn; events: {:?}",
-        events.lock().expect("event log poisoned")
-    );
-    assert!(
-        count("EVENT_TYPE_TASK_TURN/active") >= 2,
-        "expected a second taskTurn/active for the CLI-internal turn; events: {:?}",
-        events.lock().expect("event log poisoned")
-    );
-
-    let error = agent_state.last_error().await;
-    assert!(
-        error.is_none(),
-        "internal wakeup turn finished with error: {error:?}"
-    );
-    assert_eq!(agent_state.status().await, AgentStatus::Idle);
-
-    drop(handle.stop(StopSource::User).await);
-}
-
 // ── Tests ───────────────────────────────────────────────────────────────────
-
-/// True when the tmux E2E tier is enabled (`CLAUDE_TMUX_E2E=1`) AND a `tmux`
-/// binary is available on PATH. Prints the skip reason otherwise.
-fn tmux_e2e_enabled(what: &str) -> bool {
-    if std::env::var("CLAUDE_TMUX_E2E").as_deref() != Ok("1") {
-        eprintln!("Skipping {what} (set CLAUDE_TMUX_E2E=1 to run)");
-        return false;
-    }
-    if std::process::Command::new("tmux")
-        .arg("-V")
-        .output()
-        .is_err()
-    {
-        eprintln!("Skipping {what} (tmux binary not found on PATH)");
-        return false;
-    }
-    true
-}
 
 /// Subprocess transport (`-p` / NDJSON). Gated on `CLAUDE_SDK_E2E=1`.
 #[tokio::test]
@@ -746,7 +559,19 @@ async fn test_spawn_agent_subprocess() {
         eprintln!("Skipping subprocess E2E test (set CLAUDE_SDK_E2E=1 to run)");
         return;
     }
-    run_agent_roundtrip(false).await;
+    run_agent_roundtrip().await;
+}
+
+/// Turn 1 on actor A; A is stopped (pod-restart analogue); turn 2 on a fresh
+/// actor B resumes by `session_id`. Gated on `CLAUDE_SDK_E2E=1`.
+#[tokio::test]
+#[ignore]
+async fn test_resume_agent_subprocess() {
+    if std::env::var("CLAUDE_SDK_E2E").as_deref() != Ok("1") {
+        eprintln!("Skipping resume E2E test (set CLAUDE_SDK_E2E=1 to run)");
+        return;
+    }
+    run_agent_resume().await;
 }
 
 /// A restore with no session on disk, then a real `--resume`, must classify as
@@ -767,7 +592,7 @@ async fn run_missing_session_resume_is_lost() {
             .await
             .expect("create dir");
     }
-    let config = test_config(&tmp, false, "claude-code");
+    let config = test_config(&tmp, "claude-code");
 
     // The absent restore target: the fresh, isolated CLAUDE_CONFIG_DIR holds no
     // sessions, so `projects/` (where the CLI writes and looks up transcripts,
@@ -858,49 +683,4 @@ async fn test_spawn_agent_codex() {
         return;
     }
     run_codex_roundtrip().await;
-}
-
-/// Tmux transport. Gated on `CLAUDE_TMUX_E2E=1` and requires `tmux` on PATH.
-#[tokio::test]
-#[ignore]
-async fn test_spawn_agent_tmux() {
-    if !tmux_e2e_enabled("tmux E2E test") {
-        return;
-    }
-    run_agent_roundtrip(true).await;
-}
-
-/// Tmux restart-resume. Turn 1 on actor A; A is stopped (pod-restart analogue);
-/// turn 2 on a fresh actor B resumes by `session_id`, guarding against the
-/// `JsonlNotFound` resume-discovery regression.
-#[tokio::test]
-#[ignore]
-async fn test_resume_agent_tmux() {
-    if !tmux_e2e_enabled("tmux resume E2E test") {
-        return;
-    }
-    run_agent_resume(true).await;
-}
-
-/// Tmux persistent multi-turn: two sends on one actor must share the same live
-/// session (turn 2 is pasted into the running TUI, not respawned).
-#[tokio::test]
-#[ignore]
-async fn test_multi_turn_agent_tmux() {
-    if !tmux_e2e_enabled("tmux multi-turn E2E test") {
-        return;
-    }
-    run_agent_multi_turn(true).await;
-}
-
-/// Tmux CLI-internal wakeup: the CLI's own `ScheduleWakeup` timer fires inside
-/// the persistent TUI and starts a turn with no sandbox send; the coordinator
-/// must surface and complete it.
-#[tokio::test]
-#[ignore]
-async fn test_internal_wakeup_agent_tmux() {
-    if !tmux_e2e_enabled("tmux internal-wakeup E2E test") {
-        return;
-    }
-    run_agent_internal_wakeup(true).await;
 }

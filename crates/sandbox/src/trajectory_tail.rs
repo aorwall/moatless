@@ -30,8 +30,7 @@ use crate::backend_client::TrajectoryRead;
 use crate::config::Config;
 use crate::image_sizes::{ImageSize, embedded_image_sizes};
 
-/// How often a live session is read when no file event arrives, as the tmux
-/// tailer polls.
+/// How often a live session is read when no file event arrives.
 pub const FALLBACK_POLL: Duration = Duration::from_millis(100);
 
 /// Kept well under [`sandbox_proto::client::MAX_GRPC_MESSAGE_SIZE`]; a single

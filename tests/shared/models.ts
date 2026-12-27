@@ -15,7 +15,5 @@ export const VENDORED_MODEL = {
  */
 export function defaultModel(agentProfile: string): string | undefined {
   if (agentProfile === 'codex') return CODEX_MODEL
-  return ['claude-code', 'claude-code-cli', 'claude-code-tui'].includes(agentProfile)
-    ? CLAUDE_MODEL
-    : undefined
+  return ['claude-code', 'claude-code-cli'].includes(agentProfile) ? CLAUDE_MODEL : undefined
 }

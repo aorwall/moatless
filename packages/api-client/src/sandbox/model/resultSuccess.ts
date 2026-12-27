@@ -29,8 +29,8 @@ export interface ResultSuccess {
   structured_output?: ResultSuccessStructuredOutput;
   /**
      * This process's own cost, as `model_usage` is its own usage: the CLI
-     * reports the Session's running totals, and the subprocess backend
-     * subtracts the ones it resumed with. The tmux backend reports 0.0.
+     * reports the Session's running totals, and `query` subtracts the ones it
+     * resumed with.
      */
   total_cost_usd: number;
   usage: Usage;

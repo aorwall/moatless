@@ -90,7 +90,7 @@ impl JobInjector for LateInjector {
 pub enum JobKind {
     Wakeup,
     /// Watches `run_in_background` jobs that outlived a turn and re-triggers
-    /// the agent once they finish (subprocess mode only).
+    /// the agent once they finish.
     BackgroundWatch,
 }
 
