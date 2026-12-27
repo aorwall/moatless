@@ -142,26 +142,13 @@ test.describe('Chain 2: Task Ownership', () => {
     if (ctx.taskId) {
       await alice.deleteTask(ctx.taskId).catch(() => {})
     }
-    if (ctx.repositoryId) {
-      await alice.deleteRepository(ctx.repositoryId).catch(() => {})
-    }
   })
 
-  // Setup: Alice creates a repository only she can see
-  test('Setup: Alice creates a user-scoped repo', async ({ alice }) => {
-    const repo = await alice.createRepository({
-      name: scopedName(`Task Scope Repo ${suffix}`),
-      kind: 'template',
-      scope: 'user',
-    })
-    ctx.repositoryId = repo.id
-  })
+  // ─── AUTH-23: Create a task of her own ───────────────────────────────
 
-  // ─── AUTH-23: Create task under user-scoped repository ───────────────
-
-  test('AUTH-23: Create task under user-scoped repository', async ({ alice }) => {
+  test('AUTH-23: Alice creates a task in a shared Workspace', async ({ alice, api }) => {
     const task = await alice.createVibeTask({
-      templateId: ctx.repositoryId!,
+      workspaceId: (await api.ensureTemplateWorkspace()).id,
       name: scopedName(`Scoped Task ${suffix}`),
     })
 
@@ -313,16 +300,11 @@ test.describe('Standalone: Access Control Filtering', () => {
 
   // ─── AUTH-26: Listing tasks filters by scope ─────────────────────────
 
-  test('AUTH-26: Listing tasks filters by scope', async ({ alice, bob }) => {
+  test('AUTH-26: Listing tasks filters by scope', async ({ alice, bob, api }) => {
     const suffix = Date.now().toString(36)
 
-    const repo = await alice.createRepository({
-      name: scopedName(`Task Filter Repo ${suffix}`),
-      kind: 'template',
-      scope: 'user',
-    })
     const task = await alice.createVibeTask({
-      templateId: repo.id,
+      workspaceId: (await api.ensureTemplateWorkspace()).id,
       name: scopedName(`Scoped Task ${suffix}`),
     })
 
@@ -336,7 +318,6 @@ test.describe('Standalone: Access Control Filtering', () => {
       expect(aliceTasks.some((t) => t.taskId === task.taskId)).toBe(true)
     } finally {
       await alice.deleteTask(task.taskId).catch(() => {})
-      await alice.deleteRepository(repo.id).catch(() => {})
     }
   })
 })

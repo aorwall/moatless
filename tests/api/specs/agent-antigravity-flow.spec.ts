@@ -3,6 +3,7 @@ import { readdir, rm } from 'node:fs/promises'
 import { join } from 'node:path'
 import { findNamedFileWithContent } from '../../shared/content-helpers'
 import { EventStream } from '../../shared/event-stream'
+import { CLAUDE_MODEL } from '../../shared/models'
 import { missingCapability, profile } from '../../shared/profile'
 import { scopedName } from '../../shared/run-scope'
 import { expect, test } from '../fixtures/api-fixtures'
@@ -253,7 +254,7 @@ test('AGY-switch: Claude history survives a switch into Antigravity and back', a
       workspaceId: workspace.id,
       name: scopedName('agy-switch'),
       agentProfile: 'claude-code-cli',
-      model: 'haiku',
+      model: CLAUDE_MODEL,
       message: `Remember ${first} only in this conversation. Use no tools. Reply OK.`,
     })
     taskId = task.taskId
@@ -289,10 +290,10 @@ test('AGY-switch: Claude history survives a switch into Antigravity and back', a
       .map((b) => (b.type === 'text' ? b.text : ''))
       .join('\n')
     expect(text, 'Antigravity lost the source Claude conversation').toContain(first)
-    await api.switchProfile(taskId, 'claude-code-cli', 'haiku')
+    await api.switchProfile(taskId, 'claude-code-cli', CLAUDE_MODEL)
     await api.postMessage(taskId, {
       message: 'Without reading files, list the FIRST and SECOND values I told you.',
-      model: 'haiku',
+      model: CLAUDE_MODEL,
     })
     expect(
       await events.waitForNthEvent(

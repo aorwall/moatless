@@ -1,13 +1,11 @@
 /**
  * Chain: Sealed data gate (Task access, phase 3)
  *
- * A sealed task's sandbox lists tasks with its own token. Its clearance reaches
- * only the Tasks its Sandbox runs, so it lists only itself.
- * The data gate is log-only for one release: the listing still returns the
- * owner's other tasks, and the call writes one `gate="data"` line counting
- * them and sampling a few. The enforcing release asserts the listing instead.
+ * An open task and a sealed one, each read through the other's own sandbox
+ * token. A sealed Sandbox reads the open task's files; the open one gets "not
+ * found" for the sealed task's, and the refusal is in the decision log.
  *
- * Chain: DATA-01 → DATA-02
+ * Chain: DATA-01 → DATA-02 → DATA-03
  */
 
 import { readFile, stat } from 'node:fs/promises'
@@ -24,41 +22,34 @@ import { waitForSandboxReady } from '../steps'
 /** `workspace_id` of the key `scripts/local-e2e/run.sh` declares. */
 const SEALED_WORKSPACE = 'ws_e2e-sealed'
 
-/** The data gate's lines the backend wrote for `sandboxId`. */
-async function hidden(sandboxId: string): Promise<string[]> {
+/** The workspace refusals the backend logged for the caller `sandboxId`. */
+async function refusals(sandboxId: string): Promise<string[]> {
   const log = await readFile(process.env.E2E_BACKEND_LOG!, 'utf8')
   return log
     .split('\n')
     .filter(
       (line) =>
-        line.includes('clearance does not cover the writer') &&
-        (line.includes(`sandbox_id=${sandboxId}`) || line.includes(`"sandbox_id":"${sandboxId}"`)),
+        line.includes('clearance does not cover the Sealed workspace') &&
+        line.includes(`"sandbox_id":"${sandboxId}"`),
     )
 }
 
-/** How many records a decision line says it hides. */
-function hiddenCount(line: string): number {
-  return Number(/hidden[=:"]+(\d+)/.exec(line)?.[1] ?? 0)
-}
-
-/** Whether a decision line samples `id` among the records it hides. */
-function samples(line: string, id: string): boolean {
-  const ids = /record_ids[=:"]+(\[[^\]]*\])/.exec(line)?.[1] ?? ''
-  return ids.includes(id)
-}
-
-/** The sandbox token `sandbox-local` persisted under the task's runtime dir. */
-async function sandboxToken(runtimeDir: string): Promise<string> {
+/** A client logged in with the token of the task's own sandbox. */
+async function sandboxOf(taskId: string): Promise<Moat> {
+  const runtimeDir = join(process.env.E2E_LOCAL_SANDBOX_ROOT!, 'tasks', taskId, 'runtime')
   const path = join(runtimeDir, '.user_auth_token')
-  const deadline = Date.now() + 30_000
-  while (Date.now() < deadline) {
-    if (await stat(path).catch(() => null)) {
-      return (await readFile(path, 'utf8')).trim()
-    }
-    await new Promise((resolve) => setTimeout(resolve, 500))
-  }
-  throw new Error(`no sandbox token at ${path}`)
+  await expect
+    .poll(() => stat(path).then(Boolean, () => false), { message: `no sandbox token at ${path}` })
+    .toBe(true)
+  return new Moat(profile(), {
+    USER_AUTH_TOKEN: (await readFile(path, 'utf8')).trim(),
+    RUNTIME_DIR: runtimeDir,
+    MOATLESS_API_KEY: '',
+  })
 }
+
+const listFiles = (sandbox: Moat, taskId: string) =>
+  sandbox.raw('GET', `/api/sandbox/v1/tasks/${taskId}/files/list?path=.&recursive=false`)
 
 test.describe('Chain: Sealed data gate', () => {
   const reason = missingCapability('sealedWorkspace')
@@ -73,49 +64,36 @@ test.describe('Chain: Sealed data gate', () => {
   })
 
   test('DATA-01: The owner has an open task and a sealed one', async ({ api }, testInfo) => {
-    testInfo.setTimeout(budget('sandboxReady'))
+    testInfo.setTimeout(budget('sandboxReady', 'sandboxReady'))
     const workspace = await api.ensureTemplateWorkspace()
     const open = await api.createVibeTask({ workspaceId: workspace.id, name: 'data-gate-open' })
     ctx.set('openTaskId', open.taskId)
     const sealed = await api.createVibeTask({ workspaceId: SEALED_WORKSPACE, name: 'data-gate' })
     ctx.taskId = sealed.taskId
-    const { ready } = await waitForSandboxReady(api, sealed.taskId)
-    expect(ready, 'the sealed task sandbox did not become ready').toBe(true)
-    const runtimeDir = join(process.env.E2E_LOCAL_SANDBOX_ROOT!, 'tasks', sealed.taskId, 'runtime')
-    ctx.set('runtimeDir', runtimeDir)
-    ctx.set('token', await sandboxToken(runtimeDir))
-    const task = (await api.getTask(sealed.taskId)) as TaskResponse & { sandboxId?: string | null }
-    expect(task.sandboxId, 'the sealed task names no Sandbox').toBeTruthy()
-    ctx.set('sandboxId', task.sandboxId!)
+    for (const taskId of [open.taskId, sealed.taskId]) {
+      const { ready } = await waitForSandboxReady(api, taskId)
+      expect(ready, `the sandbox of ${taskId} did not become ready`).toBe(true)
+    }
+    const task = (await api.getTask(open.taskId)) as TaskResponse & { sandboxId?: string | null }
+    expect(task.sandboxId, 'the open task names no Sandbox').toBeTruthy()
+    ctx.set('openSandboxId', task.sandboxId!)
     progress(`Sealed task ${sealed.taskId} beside open task ${open.taskId}`)
   })
 
-  test('DATA-02: The sealed task lists only itself', async () => {
-    const own = ctx.taskId!
+  test('DATA-02: The sealed task reads the open one', async () => {
     const openTask = ctx.get<string>('openTaskId')!
-    const sandbox = new Moat(profile(), {
-      USER_AUTH_TOKEN: ctx.get<string>('token')!,
-      RUNTIME_DIR: ctx.get<string>('runtimeDir')!,
-      MOATLESS_API_KEY: '',
-    })
-    const response = await sandbox.raw('GET', '/api/v1/tasks?limit=200')
+    const sealed = await sandboxOf(ctx.taskId!)
+    const response = await sealed.raw('GET', '/api/v1/tasks?limit=200')
     expect(response.status).toBe(200)
-    const listed = ((response.body as { items?: { taskId: string }[] }).items ?? []).map(
-      (task) => task.taskId,
-    )
-    expect(listed, 'the log-only gate still lists the open task').toContain(openTask)
+    const listed = (response.body as { items?: { taskId: string }[] }).items ?? []
+    expect(listed.map((task) => task.taskId)).toContain(openTask)
+    expect((await listFiles(sealed, openTask)).status).toBe(200)
+  })
 
-    const lines = (await hidden(ctx.get<string>('sandboxId')!)).filter((line) =>
-      /record[=:"]+task_list/.test(line),
-    )
-    const others = listed.filter((id) => id !== own)
-    expect(
-      Math.max(0, ...lines.map(hiddenCount)),
-      'one data-gate line counts every other listed task',
-    ).toBeGreaterThanOrEqual(others.length)
-    expect(
-      lines.filter((line) => samples(line, own)),
-      'the sealed task would hide itself',
-    ).toEqual([])
+  test('DATA-03: The open task reads no file of the sealed one', async () => {
+    const open = await sandboxOf(ctx.get<string>('openTaskId')!)
+    expect((await listFiles(open, ctx.get<string>('openTaskId')!)).status).toBe(200)
+    expect((await listFiles(open, ctx.taskId!)).status).toBe(404)
+    expect(await refusals(ctx.get<string>('openSandboxId')!)).not.toEqual([])
   })
 })

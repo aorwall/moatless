@@ -7,7 +7,7 @@
  *   TASK-09.2: Create task without agent profile (400)
  *   TASK-09.3: Create task with unknown agent profile (400)
  *   TASK-10: Create task in a missing workspace (404)
- *   TASK-11: Send message to closed task (409)
+ *   TASK-11: A person's message reopens a closed task (200)
  *   TASK-12.1: Switch to the current agent profile (200, unchanged)
  *   TASK-12.2: Switch to an unknown agent profile (400)
  *   TASK-12.3: Switch to a tmux profile in a non-tmux Sandbox (409)
@@ -60,19 +60,20 @@ test('TASK-10: Create task in a missing workspace (404)', async ({ api }) => {
   expect(response.body).toBeDefined()
 })
 
-// ─── TASK-11: Send message to closed task (rejected — 409) ──────────────
+// ─── TASK-11: A person's message reopens a closed task (200) ────────────
 
-test('TASK-11: Send message to closed task (409)', async ({ api }) => {
+test("TASK-11: A person's message reopens a closed task (200)", async ({ api }) => {
   // Setup: create a task, then close it
   const repo = await api.ensureTemplateRepository()
   const { taskId } = await createTaskWithMessage(api, repo.id, 'Temp task for close test')
 
   await api.closeTask(taskId)
 
-  // Act: send message to the closed task — a closed task is terminal
-  const response = await api.sendMessageRaw(taskId, 'This should fail because the task is closed')
+  // An agent's message is refused instead; the suite sends as a person.
+  const response = await api.sendMessageRaw(taskId, 'Reply with OK.')
 
-  expect(response.status).toBe(409)
+  expect(response.status).toBe(200)
+  expect((await api.getTask(taskId)).status).toBe('open')
 
   // Cleanup
   await api.deleteTask(taskId).catch(() => {})

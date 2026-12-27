@@ -16,6 +16,7 @@
 
 import { EventStream } from '../../shared/event-stream'
 import type { MoatApi } from '../../shared/moat-api'
+import { CLAUDE_MODEL, CODEX_MODEL } from '../../shared/models'
 import { type Capabilities, missingCapability, profile } from '../../shared/profile'
 import { expect, test } from '../fixtures/api-fixtures'
 import { stopSandbox, waitForSandboxReady } from '../steps'
@@ -35,14 +36,14 @@ const HARNESSES: Harness[] = [
     scenario: 'AGENT-09.1',
     agentProfile: 'claude-code-cli',
     credentials: 'claudeCredentials',
-    model: 'haiku',
+    model: CLAUDE_MODEL,
     modelPrefix: 'claude-',
   },
   {
     scenario: 'AGENT-09.2',
     agentProfile: 'codex',
     credentials: 'codexConnection',
-    model: 'gpt-5.5',
+    model: CODEX_MODEL,
     modelPrefix: 'gpt-',
   },
 ]

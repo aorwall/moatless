@@ -1,8 +1,9 @@
-name: E2E (manual)
+name: E2E
 
-# End-to-end suites are expensive (live Claude/Codex/OpenAI calls, full Docker
-# stack) and need secrets, so they stay OFF automatic CI. Trigger this manually
-# (Actions → E2E → Run workflow) or on a schedule via the fork's own automation.
+# End-to-end suites make live model calls and need secrets, so no pull request or
+# release waits for them. The API suite runs every night on `main`; anything here
+# can be dispatched (Actions → E2E → Run workflow). A failed night opens the issue
+# "Nightly E2E run is failing", or comments on it, and a green one closes it.
 #
 # The API suite in `tests/` is the E2E suite. It runs through
 # scripts/local-e2e/run.sh under the `local` profile: the backend runs as a
@@ -15,7 +16,8 @@ name: E2E (manual)
 # `ANTHROPIC_API_KEY` and `OPENAI_API_KEY`, beside base URLs that name the hub.
 # Required repo secrets:
 #   CLIPROXY_API_KEY  — an inference api-key minted in the hub's management UI
-#   E2E_GITHUB_PAT    — repo-clone / Playwright api suite
+#   E2E_GITHUB_PAT    — creates the repositories some chains push to; those
+#                       chains skip without it
 # Required repo variables:
 #   CLIPROXY_URL      — the hub's public URL
 #   E2E_LARGE_RUNNER  — runner label for the heavy jobs (default ubuntu-latest)
@@ -36,6 +38,8 @@ name: E2E (manual)
 # CI run, and a dispatch here is its own run with no such cache to read.
 
 on:
+  schedule:
+    - cron: '17 2 * * *'
   workflow_dispatch:
     inputs:
       run_playwright:
@@ -79,7 +83,33 @@ env:
 
   CLIPROXY_URL: ${{ vars.CLIPROXY_URL }}
 
+concurrency:
+  group: e2e-${{ github.event_name }}-${{ github.ref }}
+
+permissions:
+  contents: read
+
 jobs:
+  # ── What the run needs from the repository's settings and the model hub ──
+  preflight:
+    name: Check settings and models
+    # A copy of this repository has no hub, so its schedule does nothing.
+    if: >-
+      (github.event_name == 'schedule' && github.repository == 'soaplabs/moatless')
+      || inputs.run_playwright || inputs.run_trajectory_cli
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      codex: ${{ steps.check.outputs.codex }}
+      playwright: ${{ github.event_name == 'schedule' || inputs.run_playwright }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - id: check
+        env:
+          CLIPROXY_API_KEY: ${{ secrets.CLIPROXY_API_KEY }}
+          E2E_GITHUB_PAT_SET: ${{ secrets.E2E_GITHUB_PAT != '' }}
+        run: .github/scripts/e2e-preflight.sh
+
   # ── The binaries the suite runs against ──
   #
   # Same container, same preamble and same cache key as ci.yml's `build-rust`.
@@ -92,8 +122,10 @@ jobs:
   # never write to it.
   build-binaries:
     name: Build backend, sandbox + moat CLI
-    if: inputs.run_playwright || inputs.run_trajectory_cli
+    needs: preflight
+    if: needs.preflight.outputs.playwright == 'true' || inputs.run_trajectory_cli
     runs-on: ${{ vars.E2E_LARGE_RUNNER || 'ubuntu-latest' }}
+    timeout-minutes: 60
     container:
       image: rust:1.97-bookworm
     env:
@@ -151,7 +183,7 @@ jobs:
       # `ci` inherits `release`, so the backend under test is optimised the way
       # the published image is — the suite is not exercising a debug build.
       - name: Build binaries (ci profile)
-        if: inputs.run_playwright
+        if: needs.preflight.outputs.playwright == 'true'
         run: cargo build --profile ci -p moatless-backend -p moatless-sandbox -p moatless-cli
 
       # The tier runs in the sandbox base image, which has the CLIs and no Rust,
@@ -179,7 +211,7 @@ jobs:
           fi
 
       - name: Upload binaries
-        if: inputs.run_playwright
+        if: needs.preflight.outputs.playwright == 'true'
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: e2e-binaries
@@ -202,9 +234,10 @@ jobs:
   # ── The E2E suite against a local backend and a per-run schema ──
   playwright:
     name: Playwright
-    needs: build-binaries
-    if: inputs.run_playwright
+    needs: [preflight, build-binaries]
+    if: needs.preflight.outputs.playwright == 'true'
     runs-on: ${{ vars.E2E_LARGE_RUNNER || 'ubuntu-latest' }}
+    timeout-minutes: 90
     container:
       image: ${{ vars.REGISTRY_ORG || 'aorwall' }}/moatless-sandbox-base:latest
     services:
@@ -261,12 +294,15 @@ jobs:
         env:
           LOCAL_E2E_BASE_ENV: ${{ runner.temp }}/backend.env
           LOCAL_E2E_BIN_DIR: /tmp/e2e-binaries
-          E2E_WORKERS: ${{ inputs.workers }}
+          E2E_WORKERS: ${{ inputs.workers || '3' }}
           GITHUB_PAT: ${{ secrets.E2E_GITHUB_PAT }}
+          # Reads the public fixture repository when there is no PAT.
+          E2E_CLONE_TOKEN: ${{ github.token }}
           ANTHROPIC_BASE_URL: ${{ env.CLIPROXY_URL }}
           ANTHROPIC_API_KEY: ${{ secrets.CLIPROXY_API_KEY }}
           OPENAI_BASE_URL: ${{ env.CLIPROXY_URL }}/v1
-          OPENAI_API_KEY: ${{ secrets.CLIPROXY_API_KEY }}
+          # Empty while the hub has no Codex account, so those chains skip.
+          OPENAI_API_KEY: ${{ needs.preflight.outputs.codex == 'true' && secrets.CLIPROXY_API_KEY || '' }}
         # --keep leaves the backend and sandbox logs for the upload below; the
         # service container, and its schema, go with the job.
         run: scripts/local-e2e/run.sh --skip-build --keep
@@ -282,6 +318,30 @@ jobs:
             /tmp/le-*/logs/
           if-no-files-found: ignore
 
+  # ── The failure notice of a scheduled run ──
+  nightly-report:
+    name: Report the nightly result
+    needs: [preflight, build-binaries, playwright]
+    if: always() && github.event_name == 'schedule' && needs.preflight.result != 'skipped'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - name: Open, update or close the issue
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          RESULT: ${{ needs.playwright.result == 'success' && 'success' || 'failure' }}
+          SUMMARY: >-
+            Settings and models: ${{ needs.preflight.result }}.
+            Build: ${{ needs.build-binaries.result }}.
+            Suite: ${{ needs.playwright.result }}.
+        run: .github/scripts/e2e-nightly-issue.sh "$RESULT" "$SUMMARY"
+
   # ── Real-CLI trajectory tier ──
   # Records, rebuilds, forks and resumes real Claude Code and Codex sessions
   # against an in-memory trajectory backend; no backend or database.
@@ -290,6 +350,7 @@ jobs:
     needs: build-binaries
     if: inputs.run_trajectory_cli
     runs-on: ${{ vars.E2E_LARGE_RUNNER || 'ubuntu-latest' }}
+    timeout-minutes: 60
     container:
       image: ${{ vars.REGISTRY_ORG || 'aorwall' }}/moatless-sandbox-base:latest
     steps:
@@ -317,6 +378,7 @@ jobs:
     name: claude-agent-sdk (Docker smoke)
     if: inputs.run_claude_sdk
     runs-on: ${{ vars.E2E_RUST_RUNNER || 'ubuntu-latest' }}
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - name: Run claude-agent-sdk smoke test in Docker
@@ -329,6 +391,7 @@ jobs:
     name: Claude sandbox transport (Docker E2E)
     if: inputs.run_claude_sandbox_transport
     runs-on: ${{ vars.E2E_RUST_RUNNER || 'ubuntu-latest' }}
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       # The image builds on the sandbox base image and fills a hosted runner's
@@ -354,6 +417,7 @@ jobs:
     name: Codex CLI (Docker E2E)
     if: inputs.run_codex_transport
     runs-on: ${{ vars.E2E_RUST_RUNNER || 'ubuntu-latest' }}
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       # The image builds on the sandbox base image and fills a hosted runner's
@@ -373,6 +437,7 @@ jobs:
     name: moat CLI agent evaluation
     if: inputs.run_agent_cli_eval
     runs-on: ${{ vars.E2E_RUST_RUNNER || 'ubuntu-latest' }}
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - name: Run moat CLI agent evaluation in Docker

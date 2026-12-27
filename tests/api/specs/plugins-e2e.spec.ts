@@ -30,7 +30,7 @@ const agentReason = missingCapability('claudeCredentials')
 
 const PLUGIN_GIT_URL = 'https://github.com/amekala/adspirer-mcp-plugin.git'
 const PLUGIN_NAME = 'adspirer-mcp-plugin'
-const PLUGIN_SKILL = 'ad-campaign-best-practices'
+const PLUGIN_SKILL = 'adspirer-google-ads'
 
 test.describe('Chain: Plugins E2E', () => {
   test.describe.configure({ mode: 'serial' })

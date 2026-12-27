@@ -54,16 +54,6 @@ const probes: Probe[] = [
     run: (s) => s.raw('GET', '/api/v1/secrets'),
   },
   {
-    name: 'list tasks across Workspaces',
-    operation: 'ReadTask(Other)',
-    run: (s) => s.raw('GET', '/api/v1/tasks'),
-  },
-  {
-    name: 'read another task',
-    operation: 'ReadTask(Other)',
-    run: (s) => s.raw('GET', `/api/v1/tasks/${OTHER_TASK}`),
-  },
-  {
     name: 'write files on another task',
     operation: 'DriveTask(Other)',
     run: (s) =>
@@ -171,7 +161,7 @@ test.describe('Chain: Sealed lockdown', () => {
     }
   })
 
-  test('SEALED-03: The task itself, the user directory and creating a task are not refused', async () => {
+  test('SEALED-03: Reading tasks, the user directory and creating a task are not refused', async () => {
     const own = ctx.taskId!
     const sandbox = new Moat(profile(), {
       USER_AUTH_TOKEN: ctx.get<string>('token')!,
@@ -180,6 +170,8 @@ test.describe('Chain: Sealed lockdown', () => {
     })
     const response = await sandbox.raw('GET', `/api/v1/tasks/${own}`)
     expect(response.status).toBe(200)
+    // Which rows the listing holds is the data gate's to decide, not the route's.
+    expect((await sandbox.raw('GET', '/api/v1/tasks')).status).toBe(200)
     expect((await sandbox.raw('GET', '/api/v1/users')).status).toBe(200)
     // An empty body: the decision is logged before validation refuses it,
     // so no task is created.
@@ -187,6 +179,7 @@ test.describe('Chain: Sealed lockdown', () => {
     const lines = await decisions(own)
     for (const operation of [
       'ReadTask(Own)',
+      'ReadTask(Other)',
       'Deployment { area: Users, write: false }',
       'CreateTask',
     ]) {

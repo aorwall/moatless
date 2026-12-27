@@ -42,6 +42,7 @@ import type {
 } from '@moatless/api-client/sandbox/model'
 import type { Moat, RawResponse } from './moat'
 import { MoatError } from './moat'
+import { defaultModel } from './models'
 import type { Profile } from './profile'
 import { scopedName } from './run-scope'
 import type {
@@ -201,6 +202,8 @@ export class MoatApi {
         name: TEMPLATE_REPOSITORY_NAME,
         kind: 'template',
         remoteUrl: fixture.templateUrl,
+        // Tasks of the seeded users run in its Workspace too.
+        scope: 'global',
       } as CreateRepositoryRequest)
     } catch (error) {
       // Workers create it lazily, so another worker may have won the race (409).
@@ -289,6 +292,7 @@ export class MoatApi {
     config: (TemplateTaskRequest | { workspaceId: string; name?: string; message?: string }) & {
       /** Harness to run under. Omitted uses the test suite's standard agent. */
       agentProfile?: string
+      /** Omitted takes `defaultModel` for the harness. */
       model?: string
       /**
        * `edit` or `plan`. Omitted means the backend's default. The CLI always
@@ -314,19 +318,23 @@ export class MoatApi {
       throw new Error('checkoutMode requires sameSandboxTaskId')
     }
 
+    const agentProfile = config.agentProfile ?? 'claude-code'
+    const model = config.model ?? defaultModel(agentProfile)
+
     if (config.agentMode) {
       if (config.sameSandboxTaskId || config.checkoutMode) {
         throw new Error('agentMode task creation cannot use same-sandbox CLI flags')
       }
       const created = this.expect<CreatedTask>(
         await this.moat.raw('POST', '/api/v1/tasks', {
-          ...('workspaceId' in config
-            ? { workspaceId: config.workspaceId }
-            : { repositoryId: config.templateId }),
+          workspaceId:
+            'workspaceId' in config
+              ? config.workspaceId
+              : (await this.ensureWorkspaceFor(config.templateId)).id,
           name: scopedName(config.name ?? 'task'),
           message: config.message,
-          agentProfile: config.agentProfile ?? 'claude-code',
-          model: config.model,
+          agentProfile,
+          model,
           agentMode: config.agentMode,
           headless: config.headless ?? true,
         }),
@@ -345,8 +353,8 @@ export class MoatApi {
       args.push('--workspace', (await this.ensureWorkspaceFor(config.templateId)).id)
     }
     if (config.message) args.push('--message', config.message)
-    args.push('--agent-profile', config.agentProfile ?? 'claude-code')
-    if (config.model) args.push('--model', config.model)
+    args.push('--agent-profile', agentProfile)
+    if (model) args.push('--model', model)
     if (config.headless !== undefined) args.push('--headless', String(config.headless))
     if (config.checkoutMode) args.push('--checkout-mode', config.checkoutMode)
     if (config.outputSchema) args.push('--output-schema', JSON.stringify(config.outputSchema))

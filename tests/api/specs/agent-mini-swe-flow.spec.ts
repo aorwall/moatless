@@ -3,6 +3,7 @@ import { readdir, rm } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import { findNamedFileWithContent } from '../../shared/content-helpers'
 import { EventStream } from '../../shared/event-stream'
+import { CLAUDE_MODEL, VENDORED_MODEL } from '../../shared/models'
 import { missingCapability, profile } from '../../shared/profile'
 import { scopedName } from '../../shared/run-scope'
 import { expect, test } from '../fixtures/api-fixtures'
@@ -24,7 +25,7 @@ test.describe('mini-swe-agent real-agent execution', () => {
         !process.env[key] && process.env.MINI_SWE_E2E_HUB !== '1',
         `${key} is required for real mini-swe-agent ${provider} execution`,
       )
-      const model = provider === 'anthropic' ? 'anthropic/claude-sonnet-5-5' : 'openai/gpt-6.1-sol'
+      const model = VENDORED_MODEL[provider]
       info.setTimeout(
         profile().timeouts.sandboxReady * 3 +
           profile().timeouts.agentIdle * 7 +
@@ -262,7 +263,7 @@ test('MINI-switch: Claude history survives a switch into mini-swe-agent and back
       workspaceId: workspace.id,
       name: scopedName('mini-switch'),
       agentProfile: 'claude-code-cli',
-      model: 'haiku',
+      model: CLAUDE_MODEL,
       message: `Remember ${first} only in this conversation. Use no tools. Reply OK.`,
     })
     taskId = task.taskId
@@ -276,10 +277,10 @@ test('MINI-switch: Claude history survives a switch into mini-swe-agent and back
       ),
       'Claude did not establish the source history',
     ).not.toBeNull()
-    await api.switchProfile(taskId, 'mini-swe', 'anthropic/claude-haiku-5-5')
+    await api.switchProfile(taskId, 'mini-swe', VENDORED_MODEL.anthropic)
     await api.postMessage(taskId, {
       message: `Remember ${second} only in this conversation. Without reading files, reply with the FIRST value I told you.`,
-      model: 'anthropic/claude-haiku-5-5',
+      model: VENDORED_MODEL.anthropic,
     })
     expect(
       await events.waitForNthEvent(
@@ -298,10 +299,10 @@ test('MINI-switch: Claude history survives a switch into mini-swe-agent and back
       .map((b) => (b.type === 'text' ? b.text : ''))
       .join('\n')
     expect(text, 'mini-swe-agent lost the source Claude conversation').toContain(first)
-    await api.switchProfile(taskId, 'claude-code-cli', 'haiku')
+    await api.switchProfile(taskId, 'claude-code-cli', CLAUDE_MODEL)
     await api.postMessage(taskId, {
       message: 'Without reading files, list the FIRST and SECOND values I told you.',
-      model: 'haiku',
+      model: CLAUDE_MODEL,
     })
     expect(
       await events.waitForNthEvent(
@@ -352,7 +353,7 @@ test('MINI-provider-switch: native history survives OpenAI to Anthropic and back
       workspaceId: workspace.id,
       name: scopedName('mini-provider-switch'),
       agentProfile: 'mini-swe',
-      model: 'openai/gpt-6.1-sol',
+      model: VENDORED_MODEL.openai,
       message: `Remember ${value} only in conversation. Use bash to print READY, then finish.`,
     })
     taskId = task.taskId
@@ -366,7 +367,7 @@ test('MINI-provider-switch: native history survives OpenAI to Anthropic and back
       ),
       'OpenAI did not establish native tool history',
     ).not.toBeNull()
-    for (const [index, model] of ['anthropic/claude-sonnet-5-5', 'openai/gpt-6.1-sol'].entries()) {
+    for (const [index, model] of [VENDORED_MODEL.anthropic, VENDORED_MODEL.openai].entries()) {
       await api.postMessage(taskId, {
         message: 'Without reading files, reply with the PROVIDER value I told you.',
         model,
@@ -414,8 +415,8 @@ test('MINI-skills: discovers a skill and follows its relative resource', async (
   const value = `RECEIPT-${crypto.randomUUID()}`
   const model =
     process.env.MINI_SWE_E2E_HUB === '1' || process.env.ANTHROPIC_API_KEY
-      ? 'anthropic/claude-sonnet-5-5'
-      : 'openai/gpt-6.1-sol'
+      ? VENDORED_MODEL.anthropic
+      : VENDORED_MODEL.openai
   try {
     const task = await api.createVibeTask({
       workspaceId: workspace.id,

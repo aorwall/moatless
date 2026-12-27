@@ -21,6 +21,7 @@
 import { findNamedFileWithContent } from '../../shared/content-helpers'
 import { EventStream } from '../../shared/event-stream'
 import type { MoatApi } from '../../shared/moat-api'
+import { CLAUDE_MODEL, CODEX_MODEL } from '../../shared/models'
 import { missingCapability, profile } from '../../shared/profile'
 import { expect, test } from '../fixtures/api-fixtures'
 import { stopSandbox, waitForSandboxReady } from '../steps'
@@ -28,8 +29,6 @@ import { stopSandbox, waitForSandboxReady } from '../steps'
 const FIRST_NAME = 'PERIWINKLE'
 const SECOND_NAME = 'SAFFRON'
 const FILE = 'release.txt'
-const CLAUDE_MODEL = 'haiku'
-const CODEX_MODEL = 'gpt-5.5'
 const LIST = 'List every release name I have told you so far, separated by commas. Use no tools.'
 
 /** The latest Turn's own assistant text and the model that wrote it. */
