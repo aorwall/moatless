@@ -387,7 +387,11 @@ fn repositories_of(sources: &[Source]) -> Vec<String> {
 #[tokio::test]
 async fn each_readable_repository_is_read_once_and_a_failure_is_reported() {
     let viewer = ScopeContext::user("user-1".to_string());
-    let (sources, errors) = sources(&every_project(), &repositories(), &viewer, &[], None)
+    let Sources {
+        read: sources,
+        errors,
+        ..
+    } = sources(&every_project(), &repositories(), &viewer, &[], None)
         .await
         .unwrap();
     assert_eq!(
@@ -410,9 +414,10 @@ async fn named_projects_narrow_the_listing() {
     let named = projects_named(&input(
         json!({ "projectIds": ["ws-3"], "projectId": "ws-2" }),
     ));
-    let (sources, _) = sources(&every_project(), &repositories(), &viewer, &named, None)
-        .await
-        .unwrap();
+    let Sources { read: sources, .. } =
+        sources(&every_project(), &repositories(), &viewer, &named, None)
+            .await
+            .unwrap();
     assert_eq!(
         repositories_of(&sources),
         vec!["ws-2 Acme/App", "ws-3 acme/api"]
@@ -423,9 +428,10 @@ async fn named_projects_narrow_the_listing() {
 async fn every_repository_a_project_places_is_listed() {
     let viewer = ScopeContext::user("user-1".to_string());
     let named = projects_named(&input(json!({ "projectId": "ws-3" })));
-    let (sources, _) = sources(&every_project(), &repositories(), &viewer, &named, None)
-        .await
-        .unwrap();
+    let Sources { read: sources, .. } =
+        sources(&every_project(), &repositories(), &viewer, &named, None)
+            .await
+            .unwrap();
     assert_eq!(
         repositories_of(&sources),
         vec!["ws-3 acme/api", "ws-3 acme/app"]
@@ -438,7 +444,7 @@ async fn a_repository_a_projects_task_works_in_is_listed_after_its_own() {
     let mut host = repositories();
     host.task_repositories = vec!["acme/web".into(), "ACME/app".into()];
     let named = projects_named(&input(json!({ "projectId": "ws-1" })));
-    let (sources, _) = sources(&every_project(), &host, &viewer, &named, None)
+    let Sources { read: sources, .. } = sources(&every_project(), &host, &viewer, &named, None)
         .await
         .unwrap();
     assert_eq!(
@@ -453,7 +459,11 @@ async fn a_failed_task_lookup_keeps_the_placed_repositories() {
     let mut host = repositories();
     host.task_repositories_fail = true;
     let named = projects_named(&input(json!({ "projectId": "ws-1" })));
-    let (sources, errors) = sources(&every_project(), &host, &viewer, &named, None)
+    let Sources {
+        read: sources,
+        errors,
+        ..
+    } = sources(&every_project(), &host, &viewer, &named, None)
         .await
         .unwrap();
     assert_eq!(repositories_of(&sources), vec!["ws-1 acme/app"]);
@@ -465,7 +475,7 @@ async fn a_continuation_reads_only_the_repositories_it_names() {
     let viewer = ScopeContext::user("user-1".to_string());
     let mut cursors = BTreeMap::new();
     cursors.insert("github.com acme/api".to_string(), "Y3Vy".to_string());
-    let (sources, _) = sources(
+    let Sources { read: sources, .. } = sources(
         &every_project(),
         &repositories(),
         &viewer,
@@ -489,4 +499,68 @@ async fn involvement_without_the_viewers_own_login_is_refused() {
     let (_, page) = read(&host, &viewer, &query, None, 10, &source()).await;
     assert!(matches!(page, Err(PullRequestError::Unavailable(message)) if message == NO_OWN_LOGIN));
     assert_eq!(host.listed.load(Ordering::SeqCst), 0);
+}
+
+/// `payload`'s answer where every repository's listing fails.
+async fn listed_by_a_failing_host(host: &ProjectRepositories, payload: Value) -> Value {
+    list(
+        &ReviewPorts {
+            conversations: &crate::dao::MockConversationDao::new(),
+            workspaces: &every_project(),
+            bound: &crate::ports::MockBoundPullRequestSource::new(),
+            host,
+        },
+        &ScopeContext::user("user-1".to_string()),
+        &input(payload),
+    )
+    .await
+    .unwrap()
+}
+
+#[tokio::test]
+async fn a_repository_whose_older_page_failed_is_asked_for_that_page_again() {
+    let host = repositories();
+    let cursors = json!({ "github.com acme/app": "Y3Vy" });
+    let payload = json!({ "cursors": cursors.clone(), "projectIds": ["ws-1"] });
+    let answer = listed_by_a_failing_host(&host, payload).await;
+    assert_eq!(host.listed.load(Ordering::SeqCst), 1);
+    assert_eq!(answer["nextCursors"], cursors);
+    assert_eq!(answer["truncated"], true);
+    assert_eq!(answer["errors"][0]["projectId"], "ws-1");
+}
+
+#[tokio::test]
+async fn a_repository_whose_project_could_not_be_resolved_keeps_its_place() {
+    let host = repositories();
+    // `ws-5`, whose repositories cannot be read, may be what places it.
+    let cursors = json!({ "github.com acme/lost": "Y3Vy" });
+    let answer = listed_by_a_failing_host(&host, json!({ "cursors": cursors.clone() })).await;
+    assert_eq!(answer["nextCursors"], cursors);
+
+    // One no readable project places any more is not asked for forever.
+    let named = json!({ "cursors": cursors, "projectIds": ["ws-1"] });
+    assert_eq!(
+        listed_by_a_failing_host(&host, named).await["nextCursors"],
+        json!({})
+    );
+}
+
+#[tokio::test]
+async fn a_repository_whose_tasks_could_not_be_read_keeps_its_place() {
+    let mut host = repositories();
+    host.task_repositories_fail = true;
+    let payload =
+        json!({ "cursors": { "github.com acme/worked-in": "Y3Vy" }, "projectIds": ["ws-1"] });
+    let answer = listed_by_a_failing_host(&host, payload).await;
+    assert_eq!(
+        answer["nextCursors"],
+        json!({ "github.com acme/worked-in": "Y3Vy" })
+    );
+}
+
+#[tokio::test]
+async fn a_first_page_that_failed_offers_nothing_older() {
+    let answer = listed_by_a_failing_host(&repositories(), json!({})).await;
+    assert_eq!(answer["nextCursors"], json!({}));
+    assert_eq!(answer["truncated"], false);
 }

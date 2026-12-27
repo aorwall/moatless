@@ -84,7 +84,11 @@ pub(crate) async fn list(
     let limit = input.limit.map_or(DEFAULT_LIMIT, |limit| {
         u32::try_from(limit.clamp(1, u64::from(MAX_LIMIT))).unwrap_or(MAX_LIMIT)
     });
-    let (mut sources, mut errors) = sources(
+    let Sources {
+        read: mut sources,
+        mut errors,
+        unresolved,
+    } = sources(
         ports.workspaces,
         ports.host,
         viewer,
@@ -117,7 +121,12 @@ pub(crate) async fn list(
     .await;
 
     let mut entries = Vec::new();
-    let mut next_cursors = Map::new();
+    // Where a repository that was not read resumes, so it is asked for that
+    // page again.
+    let mut next_cursors: Map<String, Value> = unresolved
+        .into_iter()
+        .map(|(key, cursor)| (key, json!(cursor)))
+        .collect();
     for (source, page) in reads {
         match page {
             Ok(PullRequestListPage { items, next_cursor }) => {
@@ -134,11 +143,16 @@ pub(crate) async fn list(
                     next_cursors.insert(source.cursor_key(), json!(cursor));
                 }
             }
-            Err(error) => errors.push(source_error(
-                &source.project_id,
-                &source.project_title,
-                &error,
-            )),
+            Err(error) => {
+                errors.push(source_error(
+                    &source.project_id,
+                    &source.project_title,
+                    &error,
+                ));
+                if let Some(cursor) = &source.cursor {
+                    next_cursors.insert(source.cursor_key(), json!(cursor));
+                }
+            }
         }
     }
     entries.sort_by(|a, b| b["updatedAt"].as_str().cmp(&a["updatedAt"].as_str()));
@@ -257,18 +271,28 @@ fn projects_named(input: &PullRequestListInput) -> Vec<String> {
     named
 }
 
+/// What a listing reads.
+struct Sources {
+    read: Vec<Source>,
+    /// An `errors` entry for each project whose placed repositories could not
+    /// be resolved.
+    errors: Vec<Value>,
+    /// A continuation's cursors for repositories no project was seen to name,
+    /// while some project's repositories could not all be resolved.
+    unresolved: BTreeMap<String, String>,
+}
+
 /// The repositories to read — each project's placed ones, then those its
 /// readable Tasks work in, as [`crate::pull_request_review::reach`] opens —
-/// each under the first project naming it, and an `errors` entry for each
-/// project whose placed repositories could not be resolved. A continuation
-/// reads only the repositories it names.
+/// each under the first project naming it. A continuation reads only the
+/// repositories it names.
 async fn sources(
     workspaces: &dyn WorkspaceListing,
     host: &dyn PullRequestReviewSource,
     viewer: &ScopeContext,
     named: &[String],
     cursors: Option<&BTreeMap<String, String>>,
-) -> Result<(Vec<Source>, Vec<Value>), PullRequestReviewError> {
+) -> Result<Sources, PullRequestReviewError> {
     let projects: Vec<(String, String)> = workspaces
         .list_readable_including(viewer, &[])
         .await?
@@ -283,6 +307,7 @@ async fn sources(
     // `buffered` keeps the projects' order, so the first project naming a
     // repository is the one that lists it.
     let resolved = futures::stream::iter(projects.into_iter().map(|(project_id, title)| async {
+        let mut complete = true;
         let repositories = match host.project_repositories(viewer, &project_id).await {
             // A failed Task lookup costs only the Tasks' repositories, never
             // the placed ones.
@@ -293,12 +318,13 @@ async fn sources(
                 }
                 Err(error) => {
                     tracing::warn!(?error, project_id, "Task repositories read failed");
+                    complete = false;
                     Ok(repositories)
                 }
             },
             Err(error) => Err(error),
         };
-        (project_id, title, repositories)
+        (project_id, title, repositories, complete)
     }))
     .buffered(CONCURRENCY)
     .collect::<Vec<_>>()
@@ -307,7 +333,10 @@ async fn sources(
     let mut seen = HashSet::new();
     let mut sources = Vec::new();
     let mut errors = Vec::new();
-    for (project_id, title, repositories) in resolved {
+    let mut all_resolved = true;
+    let mut unresolved = cursors.cloned().unwrap_or_default();
+    for (project_id, title, repositories, complete) in resolved {
+        all_resolved &= complete && repositories.is_ok();
         let repositories = match repositories {
             Ok(repositories) => repositories,
             Err(error) => {
@@ -321,8 +350,8 @@ async fn sources(
                 continue;
             }
             let cursor = match cursors {
-                Some(cursors) => match cursors.get(&key) {
-                    Some(cursor) => Some(cursor.clone()),
+                Some(_) => match unresolved.remove(&key) {
+                    Some(cursor) => Some(cursor),
                     None => continue,
                 },
                 None => None,
@@ -339,7 +368,14 @@ async fn sources(
             });
         }
     }
-    Ok((sources, errors))
+    if all_resolved {
+        unresolved.clear();
+    }
+    Ok(Sources {
+        read: sources,
+        errors,
+        unresolved,
+    })
 }
 
 fn list_query(input: &PullRequestListInput) -> PullRequestListQuery {
