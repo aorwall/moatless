@@ -240,6 +240,7 @@ async fn a_stop_leaves_an_unread_message_pending_and_unanswered() {
     assert!(steer.try_recv().is_err(), "unread is not delivered");
     s.tx.try_send(AgentCommand::Stop {
         source: StopSource::User,
+        run_id: None,
         ack: None,
     })
     .expect("channel open");
