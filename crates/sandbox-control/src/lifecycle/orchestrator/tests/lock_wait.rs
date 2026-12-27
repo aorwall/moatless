@@ -10,19 +10,28 @@ fn log(h: &Harness) -> Vec<String> {
 
 #[tokio::test]
 async fn a_task_closed_during_the_wait_is_not_brought_up() {
-    let h = harness_changed_under_lock(open_stopped(), closed_removed());
-    for result in [
-        h.lifecycle.start("t").await,
-        h.lifecycle.restart("t").await,
-        h.lifecycle.redeploy("t").await,
+    for kind in [
+        OperationKind::Start,
+        OperationKind::Restart,
+        OperationKind::Redeploy,
     ] {
-        assert!(matches!(result, Err(LifecycleError::NotAllowed { .. })));
+        // One each: the first wait leaves the store closed for the next.
+        let h = harness_changed_under_lock(open_stopped(), closed_removed());
+        let result = match kind {
+            OperationKind::Start => h.lifecycle.start("t").await,
+            OperationKind::Restart => h.lifecycle.restart("t").await,
+            _ => h.lifecycle.redeploy("t").await,
+        };
+        assert!(
+            matches!(result, Err(LifecycleError::NotAllowed { .. })),
+            "{kind:?}: {result:?}"
+        );
+        assert!(log(&h).is_empty(), "{kind:?}");
+        assert_eq!(
+            h.store.current().expect("intent").desired_state,
+            SandboxDesiredState::Removed
+        );
     }
-    assert!(log(&h).is_empty());
-    assert_eq!(
-        h.store.current().expect("intent").desired_state,
-        SandboxDesiredState::Removed
-    );
 }
 
 #[tokio::test]
