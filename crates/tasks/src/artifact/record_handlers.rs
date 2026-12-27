@@ -13,6 +13,7 @@ use crate::message::send::MessageSendService;
 use crate::task::operations::TaskCommands;
 use moatless_api_schemas::collection::ListCollectionRecordsResponse;
 use moatless_core::http_auth::AuthUser;
+use moatless_ports::sandbox::SandboxWaker;
 
 use super::error::ArtifactError;
 use super::operations::Artifacts;
@@ -60,6 +61,7 @@ pub async fn write_page_record(
     State(tasks): State<Arc<TaskCommands>>,
     State(artifacts): State<Arc<Artifacts>>,
     State(messages): State<Arc<MessageSendService>>,
+    State(waker): State<Arc<dyn SandboxWaker>>,
     Path(token): Path<String>,
     body: Bytes,
 ) -> Response {
@@ -67,6 +69,7 @@ pub async fn write_page_record(
         tasks.as_ref(),
         artifacts.as_ref(),
         messages.as_ref(),
+        waker.as_ref(),
         &token,
         &body,
     )

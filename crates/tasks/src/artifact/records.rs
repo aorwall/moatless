@@ -15,10 +15,12 @@ use crate::collection::keys::{MAX_RECORDS, checked, item_key};
 use crate::collection::service::to_response as collection_response;
 use crate::inbox::{DeliveryOptions, InboxItem, RecordNotice};
 use crate::message::send::MessageSendService;
+use crate::message::service::{TaskNotice, send_notice};
 use crate::scope_reach::{ScopeRef, can_read_scope};
 use crate::task::operations::TaskCommands;
 use moatless_api_schemas::artifact::RecordWriter;
 use moatless_api_schemas::collection::CollectionRecordResponse;
+use moatless_ports::sandbox::SandboxWaker;
 
 /// How much of a record's JSON the agent's message quotes.
 const NOTICE_DATA_CHARS: usize = 2000;
@@ -110,6 +112,7 @@ pub async fn write_from_page(
     tasks: &TaskCommands,
     artifacts: &Artifacts,
     messages: &MessageSendService,
+    waker: &dyn SandboxWaker,
     token: &str,
     body: &[u8],
 ) -> Result<ArtifactRecordResponse, ArtifactError> {
@@ -127,7 +130,7 @@ pub async fn write_from_page(
         ),
     };
     if notifies {
-        notify(messages, &row, &written, &claims).await;
+        notify(messages, waker, &row, &written, &claims).await;
     }
     Ok(to_response(written.record()))
 }
@@ -422,6 +425,7 @@ fn parse_write(body: &[u8]) -> Result<WriteArtifactRecordRequest, ArtifactError>
 /// steering in.
 async fn notify(
     messages: &MessageSendService,
+    waker: &dyn SandboxWaker,
     row: &Artifact,
     written: &Written,
     claims: &PageClaims,
@@ -454,37 +458,23 @@ async fn notify(
     };
     let event_id = format!("{}:{}:{at}", record.collection_id, record.key);
     let text = notice_text(row, written);
-    let sent = messages
-        .send_message_flow(
-            &row.task_id,
-            &text,
-            None,
-            None,
-            None,
-            &[],
-            &[],
-            true,
-            ExternalOrigin {
-                event_id: Some(&event_id),
-                adapter: Some(NOTICE_ADAPTER),
-                subject_key: Some(&row.slug),
-                author: Some(&claims.lgn),
-                sender_id: Some(&claims.sub),
-                ..ExternalOrigin::none()
-            },
-            false,
-            Some(&claims.sub),
-            &[],
-            None,
-            crate::inbox::Delivery::Queue,
-            None,
-            Some(RecordNotice {
-                keys: vec![record.key.clone()],
-                unlisted: 0,
-            }),
-            None,
-        )
-        .await;
+    let notice = TaskNotice {
+        text: &text,
+        origin: ExternalOrigin {
+            event_id: Some(&event_id),
+            adapter: Some(NOTICE_ADAPTER),
+            subject_key: Some(&row.slug),
+            author: Some(&claims.lgn),
+            sender_id: Some(&claims.sub),
+            ..ExternalOrigin::none()
+        },
+        sent_by: Some(&claims.sub),
+        record_notice: Some(RecordNotice {
+            keys: vec![record.key.clone()],
+            unlisted: 0,
+        }),
+    };
+    let sent = send_notice(messages, waker, &row.task_id, notice).await;
     if let Err(e) = sent {
         tracing::warn!(
             error = %e,

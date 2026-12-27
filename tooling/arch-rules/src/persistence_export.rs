@@ -572,11 +572,18 @@ const FEED_OPERATIONS: &[(&str, &str)] = &[
 
 /// Writes another crate makes inside its own transaction, enumerated path by
 /// path like [`FEED_OPERATIONS`]: removing a Task's secrets commits with the
-/// settle, close or turn end that ends them, rather than after it.
-const TRANSACTION_OPERATIONS: &[(&str, &str)] = &[(
-    "moatless-identity",
-    "secret::task_secrets::remove_task_secrets",
-)];
+/// settle, close or turn end that ends them, rather than after it, and storing
+/// one commits under the lock that keeps its Task open.
+const TRANSACTION_OPERATIONS: &[(&str, &str)] = &[
+    (
+        "moatless-identity",
+        "secret::task_secrets::remove_task_secrets",
+    ),
+    (
+        "moatless-identity",
+        "secret::task_secrets::store_task_secret",
+    ),
+];
 
 /// A live connection or transaction. `PgPool` is deliberately absent: the plan
 /// lets an owner's composition function take the shared pool.

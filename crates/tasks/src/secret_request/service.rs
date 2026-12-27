@@ -12,17 +12,20 @@ use moatless_core::secret_keys::{
 use moatless_identity::secret::error::SecretError;
 use moatless_identity::secret::schemas::PutSecretRequest;
 use moatless_identity::secret::service::{SecretService, SecretWriter};
-use moatless_identity::secret::task_secrets::TaskSecrets;
+use moatless_identity::secret::task_secrets::{TaskSecrets, store_task_secret};
+use moatless_ports::sandbox::SandboxWaker;
 use moatless_types::access_control::{Scope, ScopeContext};
 use moatless_types::activity::{SecretRequestAnswered, SecretRequestOutcome, SecretRequested};
 use moatless_types::credential_key::{GH_TOKEN, GIT_TOKEN};
 use moatless_types::secret::{SecretKind, SecretLifetime, SecretScope};
-use moatless_types::task::{ExternalOrigin, Task};
+use moatless_types::task::{ExternalOrigin, Task, TaskStatus};
+use sqlx::{Postgres, Transaction};
 use uuid::Uuid;
 
 use super::dao;
 use super::error::SecretRequestError;
 use crate::message::send::MessageSendService;
+use crate::message::service::{TaskNotice, send_notice};
 use crate::task::operations::TaskCommands;
 
 const MAX_LABEL_CHARS: usize = 120;
@@ -99,6 +102,7 @@ pub struct SecretRequests {
     secrets: Arc<SecretService>,
     task_secrets: Arc<TaskSecrets>,
     messages: Arc<MessageSendService>,
+    waker: Arc<dyn SandboxWaker>,
 }
 
 impl SecretRequests {
@@ -108,6 +112,7 @@ impl SecretRequests {
         secrets: Arc<SecretService>,
         task_secrets: Arc<TaskSecrets>,
         messages: Arc<MessageSendService>,
+        waker: Arc<dyn SandboxWaker>,
     ) -> Self {
         Self {
             db,
@@ -115,6 +120,7 @@ impl SecretRequests {
             secrets,
             task_secrets,
             messages,
+            waker,
         }
     }
 
@@ -196,23 +202,52 @@ impl SecretRequests {
             lifetime,
             replace,
         } = pasted;
-        let actor = &viewer.user_id;
-        let saved = if replace {
-            self.task_secrets
-                .save(task_id, actor, &key, &value, lifetime)
-                .await
-                .map(Some)
+        if self
+            .store(viewer, task_id, &key, &value, lifetime, replace)
+            .await?
+        {
+            Ok(())
         } else {
-            self.task_secrets
-                .create(task_id, actor, &key, &value, lifetime)
-                .await
-        };
-        match saved.map_err(store_error)? {
-            Some(_) => Ok(()),
-            None => Err(SecretRequestError::KeyTaken(key)),
+            Err(SecretRequestError::KeyTaken(key))
         }
     }
 
+    /// Saves `value` on the Task while it is held open. Returns `false`, having
+    /// changed nothing, when the Task holds `key` and `replace` is not set.
+    async fn store(
+        &self,
+        viewer: &ScopeContext,
+        task_id: &str,
+        key: &str,
+        value: &str,
+        lifetime: SecretLifetime,
+        replace: bool,
+    ) -> Result<bool, SecretRequestError> {
+        let sealed = self
+            .task_secrets
+            .seal(task_id, &viewer.user_id, key, value, lifetime)
+            .map_err(store_error)?;
+        let mut tx = self.open_task(task_id).await?;
+        let stored = store_task_secret(&mut tx, &sealed, replace).await?;
+        tx.commit().await?;
+        Ok(stored)
+    }
+
+    /// A transaction to save a task secret in, which keeps `task_id` open
+    /// until it ends.
+    async fn open_task(
+        &self,
+        task_id: &str,
+    ) -> Result<Transaction<'static, Postgres>, SecretRequestError> {
+        let mut tx = self.db.begin().await?;
+        match dao::hold_open(&mut tx, task_id).await? {
+            Some(true) => Ok(tx),
+            Some(false) => Err(SecretRequestError::TaskClosed),
+            None => Err(SecretRequestError::TaskNotFound(task_id.to_string())),
+        }
+    }
+
+    /// `task_id`, which `ctx` can change and which is not closed.
     async fn writable_task(
         &self,
         ctx: &ScopeContext,
@@ -228,6 +263,9 @@ impl SecretRequests {
                 "Only someone who can change this thread can ask for, answer or save its secrets."
                     .to_string(),
             ));
+        }
+        if task.status == TaskStatus::Closed {
+            return Err(SecretRequestError::TaskClosed);
         }
         Ok(task)
     }
@@ -247,11 +285,11 @@ impl SecretRequests {
             ));
         }
         let saved = match saved_to {
-            SavedTo::Task(lifetime) => self
-                .task_secrets
-                .save(task_id, &viewer.user_id, &asked.key, &value, lifetime)
-                .await
-                .map(drop),
+            SavedTo::Task(lifetime) => {
+                self.store(viewer, task_id, &asked.key, &value, lifetime, true)
+                    .await?;
+                return Ok(());
+            }
             SavedTo::Scope(scope) => {
                 let req = PutSecretRequest {
                     scope: Some(scope),
@@ -285,32 +323,17 @@ impl SecretRequests {
     ) {
         let text = notice_text(asked, answered, saved_to);
         let event_id = format!("secret_request:{}", asked.request_id);
-        let sent = self
-            .messages
-            .send_message_flow(
-                task_id,
-                &text,
-                None,
-                None,
-                None,
-                &[],
-                &[],
-                true,
-                ExternalOrigin {
-                    event_id: Some(&event_id),
-                    author: Some(&answered.answered_by_login),
-                    ..ExternalOrigin::none()
-                },
-                false,
-                Some(&answered.answered_by),
-                &[],
-                None,
-                crate::inbox::Delivery::Queue,
-                None,
-                None,
-                None,
-            )
-            .await;
+        let notice = TaskNotice {
+            text: &text,
+            origin: ExternalOrigin {
+                event_id: Some(&event_id),
+                author: Some(&answered.answered_by_login),
+                ..ExternalOrigin::none()
+            },
+            sent_by: Some(&answered.answered_by),
+            record_notice: None,
+        };
+        let sent = send_notice(&self.messages, self.waker.as_ref(), task_id, notice).await;
         if let Err(e) = sent {
             tracing::warn!(
                 error = %e,

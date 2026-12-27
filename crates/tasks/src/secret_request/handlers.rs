@@ -23,7 +23,8 @@ use super::service::{NewSecretRequest, SecretRequests};
     responses(
         (status = 200, description = "Request shown in the thread", body = SecretRequestResponse),
         (status = 400, description = "Invalid request", body = moatless_api_schemas::error::ErrorBody),
-        (status = 404, description = "Task not found", body = moatless_api_schemas::error::ErrorBody)
+        (status = 404, description = "Task not found", body = moatless_api_schemas::error::ErrorBody),
+        (status = 409, description = "Task is closed", body = moatless_api_schemas::error::ErrorBody)
     )
 )]
 pub async fn create_secret_request(

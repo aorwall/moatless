@@ -410,6 +410,7 @@ impl AppState {
             secrets.clone(),
             task_secrets.clone(),
             message_send.clone(),
+            sandbox_waker.clone(),
         ));
         let task_requests = Arc::new(TaskRequests::new(
             pool.clone(),

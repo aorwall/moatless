@@ -58,7 +58,43 @@ pub async fn remove_task_secrets(
     task_dao::remove(conn, task_id, turn, removal.reason()).await
 }
 
-/// Saves, lists and hands out task secrets.
+/// A value [`TaskSecrets::seal`] encrypted, for [`store_task_secret`] to write.
+pub struct SealedTaskSecret {
+    id: String,
+    task_id: String,
+    key: String,
+    lifetime: SecretLifetime,
+    value: EncryptedSecretValue,
+    actor_id: String,
+}
+
+/// Store `sealed`, or return `false`, having changed nothing, when the Task
+/// already holds its key and `replace` is not set.
+///
+/// The caller has checked that the actor may write the Task. `conn` is its
+/// transaction, holding the Task open: a row stored after the close that
+/// deletes a Task's secrets would outlive it.
+pub async fn store_task_secret(
+    conn: &mut PgConnection,
+    sealed: &SealedTaskSecret,
+    replace: bool,
+) -> Result<bool, sqlx::Error> {
+    let insert = TaskSecretInsert {
+        id: &sealed.id,
+        task_id: &sealed.task_id,
+        key: &sealed.key,
+        lifetime: sealed.lifetime.as_str(),
+        value: &sealed.value,
+        actor_id: &sealed.actor_id,
+    };
+    if replace {
+        PgTaskSecretDao::replace(conn, insert).await?;
+        return Ok(true);
+    }
+    Ok(PgTaskSecretDao::create(conn, insert).await?.is_some())
+}
+
+/// Seals, lists and hands out task secrets.
 pub struct TaskSecrets {
     secrets: PgTaskSecretDao,
     cipher: Option<Arc<dyn SecretCipher>>,
@@ -69,57 +105,26 @@ impl TaskSecrets {
         Self { secrets, cipher }
     }
 
-    /// Save `value` as `key` on `task_id`, replacing any value the key held
-    /// there. The caller has checked that `actor_id` may write the Task.
-    pub async fn save(
+    /// `value` encrypted to be stored as `key` on `task_id`, or why no task
+    /// secret may hold it. Writes nothing.
+    pub fn seal(
         &self,
         task_id: &str,
         actor_id: &str,
         key: &str,
         value: &str,
         lifetime: SecretLifetime,
-    ) -> Result<TaskSecretMetadata, SecretError> {
+    ) -> Result<SealedTaskSecret, SecretError> {
         let id = uuid::Uuid::new_v4().to_string();
-        let encrypted = self.checked(&id, key, value)?;
-        let row = self
-            .secrets
-            .replace(TaskSecretInsert {
-                id: &id,
-                task_id,
-                key,
-                lifetime: lifetime.as_str(),
-                value: &encrypted,
-                actor_id,
-            })
-            .await?;
-        metadata(row)
-    }
-
-    /// Save `value` as `key` on `task_id`, or `None`, having changed nothing,
-    /// when the Task already holds `key`. The caller has checked that
-    /// `actor_id` may write the Task.
-    pub async fn create(
-        &self,
-        task_id: &str,
-        actor_id: &str,
-        key: &str,
-        value: &str,
-        lifetime: SecretLifetime,
-    ) -> Result<Option<TaskSecretMetadata>, SecretError> {
-        let id = uuid::Uuid::new_v4().to_string();
-        let encrypted = self.checked(&id, key, value)?;
-        self.secrets
-            .create(TaskSecretInsert {
-                id: &id,
-                task_id,
-                key,
-                lifetime: lifetime.as_str(),
-                value: &encrypted,
-                actor_id,
-            })
-            .await?
-            .map(metadata)
-            .transpose()
+        let value = self.checked(&id, key, value)?;
+        Ok(SealedTaskSecret {
+            id,
+            task_id: task_id.to_string(),
+            key: key.to_string(),
+            lifetime,
+            value,
+            actor_id: actor_id.to_string(),
+        })
     }
 
     /// `value` encrypted for the row `id`, or why no task secret may hold it
@@ -241,11 +246,9 @@ mod tests {
             .unwrap();
         let secrets = TaskSecrets::new(PgTaskSecretDao(pool), None);
 
-        let saved = secrets
-            .save("t1", "u1", "PLAIN", "a\0b", SecretLifetime::Turn)
-            .await;
+        let sealed = secrets.seal("t1", "u1", "PLAIN", "a\0b", SecretLifetime::Turn);
 
-        assert!(matches!(saved, Err(SecretError::BadRequest(_))));
+        assert!(matches!(sealed, Err(SecretError::BadRequest(_))));
     }
 
     #[test]

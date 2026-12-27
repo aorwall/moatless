@@ -366,6 +366,9 @@ fn answer_error(error: SecretRequestError) -> SecretRequestAnswerError {
         SecretRequestError::Forbidden(message) | SecretRequestError::BadRequest(message) => {
             SecretRequestAnswerError::Refused(message)
         }
+        closed @ SecretRequestError::TaskClosed => {
+            SecretRequestAnswerError::Refused(closed.to_string())
+        }
         other @ (SecretRequestError::Store(_) | SecretRequestError::Db(_)) => {
             SecretRequestAnswerError::Failed(moatless_core::error::causal_chain(&other))
         }

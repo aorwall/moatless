@@ -22,6 +22,10 @@ pub enum SecretRequestError {
     #[error("{0}")]
     Forbidden(String),
 
+    /// A close deletes the Task's secrets, so none may be saved after it.
+    #[error("This thread is closed. Reopen it or send it a message, then save the secret.")]
+    TaskClosed,
+
     #[error("This secret request was already answered")]
     AlreadyAnswered,
 
@@ -41,7 +45,9 @@ impl IntoResponse for SecretRequestError {
             Self::TaskNotFound(_) | Self::NotFound(_) => (StatusCode::NOT_FOUND, self.to_string()),
             Self::BadRequest(_) => (StatusCode::BAD_REQUEST, self.to_string()),
             Self::Forbidden(_) => (StatusCode::FORBIDDEN, self.to_string()),
-            Self::AlreadyAnswered | Self::KeyTaken(_) => (StatusCode::CONFLICT, self.to_string()),
+            Self::TaskClosed | Self::AlreadyAnswered | Self::KeyTaken(_) => {
+                (StatusCode::CONFLICT, self.to_string())
+            }
             Self::Store(_) | Self::Db(_) => {
                 tracing::error!(
                     error = %moatless_core::error::causal_chain(&self),

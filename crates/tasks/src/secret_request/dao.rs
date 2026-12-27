@@ -1,13 +1,14 @@
 //! Secret request persistence: the two task events and their activities.
 //! Callers check Task access first; neither event carries a scope column.
 
+use sqlx::PgConnection;
 use uuid::Uuid;
 
 use crate::conversation::projector::Projector;
 use crate::task_event::dao::latest_turn_event;
 use moatless_core::db::DbPool;
 use moatless_types::activity::{ActivityKind, SecretRequestAnswered, SecretRequested};
-use moatless_types::task::TaskSubType;
+use moatless_types::task::{TaskStatus, TaskSubType};
 
 /// Store `asked` as its task event and project its activity, in one
 /// transaction so the card appears with the event.
@@ -81,6 +82,21 @@ pub(crate) async fn record_answer(
     Projector.on_task_event(&mut tx, &event).await?;
     tx.commit().await?;
     Ok(true)
+}
+
+/// Whether `task_id` is open, held so until `conn`'s transaction ends: a close
+/// updates the Task row, so it waits, then deletes what the transaction saved.
+/// `None` when there is no such Task.
+pub(crate) async fn hold_open(
+    conn: &mut PgConnection,
+    task_id: &str,
+) -> Result<Option<bool>, sqlx::Error> {
+    let status: Option<String> =
+        sqlx::query_scalar("SELECT status FROM tasks WHERE task_id = $1 FOR SHARE")
+            .bind(task_id)
+            .fetch_optional(conn)
+            .await?;
+    Ok(status.map(|status| status != TaskStatus::Closed.as_str()))
 }
 
 fn answered_event_id(request_id: &str) -> String {

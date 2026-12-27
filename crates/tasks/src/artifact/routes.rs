@@ -19,6 +19,7 @@ use crate::task::switch::TaskSwitchService;
 use moatless_core::config::Config;
 use moatless_core::http_auth::UserTokenVerifier;
 use moatless_ports::identity::{SecretCatalog, UserResolver};
+use moatless_ports::sandbox::SandboxWaker;
 use moatless_workspace_ports::{RepositoryReader, WorkspaceResolver};
 
 #[derive(OpenApi)]
@@ -50,6 +51,7 @@ where
     Arc<Artifacts>: FromRef<S>,
     Arc<TaskCommands>: FromRef<S>,
     Arc<MessageSendService>: FromRef<S>,
+    Arc<dyn SandboxWaker>: FromRef<S>,
     Arc<dyn UserTokenVerifier>: FromRef<S>,
     Arc<Config>: FromRef<S>,
     Arc<dyn WorkspaceResolver>: FromRef<S>,

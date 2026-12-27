@@ -5,7 +5,7 @@
 //! sandbox. [`send_message_flow`](super::send::MessageSendService::send_message_flow)
 //! is persistence alone, so adapters and loops call it directly.
 
-use crate::inbox::Delivery;
+use crate::inbox::{Delivery, RecordNotice};
 use crate::task::error::TaskError;
 use crate::task::models::{Task, TaskStatus};
 use crate::task::operations::TaskCommands;
@@ -17,6 +17,7 @@ use moatless_core::events::EventPublisher;
 use moatless_ports::sandbox::{AgentStopOutcome, SandboxLifecycle, SandboxWaker};
 use moatless_types::access_control::ScopeContext;
 use moatless_types::agent::AgentMode;
+use moatless_types::task::ExternalOrigin;
 
 use super::error::MessageError;
 use super::send::MessageSendService;
@@ -132,10 +133,10 @@ pub async fn send_user_message(
                     &message.file_ids,
                     &message.contexts,
                     message.resume,
-                    moatless_types::task::ExternalOrigin {
+                    ExternalOrigin {
                         sender_id: None,
                         source_task_id: message.source_task_id.as_deref(),
-                        ..moatless_types::task::ExternalOrigin::none()
+                        ..ExternalOrigin::none()
                     },
                     message.start_fresh,
                     Some(sender.user_id),
@@ -322,6 +323,61 @@ pub async fn start_queued_message(
     resume_queue(tasks, message_send, sandbox_waker, sender, task_id).await?;
     Ok(true)
 }
+
+/// What the platform tells a Task's agent about something that happened
+/// outside its turn.
+pub struct TaskNotice<'a> {
+    pub text: &'a str,
+    /// With an `adapter`, its `event_id` makes a redelivery a no-op.
+    pub origin: ExternalOrigin<'a>,
+    /// The person whose act the notice reports.
+    pub sent_by: Option<&'a str>,
+    pub record_notice: Option<RecordNotice>,
+}
+
+/// Queue `notice` for `task_id`'s next turn and wake its sandbox to fetch it.
+///
+/// A closed Task takes no Message and is not woken. A failed wake is only
+/// logged: the stored notice is what the reconciler wakes from.
+pub async fn send_notice(
+    message_send: &MessageSendService,
+    sandbox_waker: &dyn SandboxWaker,
+    task_id: &str,
+    notice: TaskNotice<'_>,
+) -> Result<(), MessageError> {
+    let stored = message_send
+        .send_message_flow(
+            task_id,
+            notice.text,
+            None,
+            None,
+            None,
+            &[],
+            &[],
+            true,
+            notice.origin,
+            false,
+            notice.sent_by,
+            &[],
+            None,
+            Delivery::Queue,
+            None,
+            notice.record_notice,
+            None,
+        )
+        .await?;
+    // `None` is a closed Task, or a redelivery whose first delivery woke it.
+    if stored.is_some()
+        && let Err(error) = sandbox_waker.wake(task_id).await
+    {
+        tracing::warn!(%error, task_id, "Failed to wake a Task for a notice");
+    }
+    Ok(())
+}
+
+#[cfg(all(test, feature = "db-tests"))]
+#[path = "notice_db_tests.rs"]
+mod notice_db_tests;
 
 #[cfg(all(test, feature = "db-tests"))]
 #[path = "service_restart_db_tests.rs"]

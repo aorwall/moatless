@@ -32,14 +32,18 @@ fn value() -> EncryptedSecretValue {
 
 async fn save(dao: &PgTaskSecretDao, task_id: &str, key: &str, lifetime: &str) -> String {
     let id = uuid::Uuid::new_v4().to_string();
-    dao.replace(TaskSecretInsert {
-        id: &id,
-        task_id,
-        key,
-        lifetime,
-        value: &value(),
-        actor_id: "user-1",
-    })
+    let mut conn = dao.0.acquire().await.unwrap();
+    PgTaskSecretDao::replace(
+        &mut conn,
+        TaskSecretInsert {
+            id: &id,
+            task_id,
+            key,
+            lifetime,
+            value: &value(),
+            actor_id: "user-1",
+        },
+    )
     .await
     .unwrap();
     id
@@ -253,6 +257,7 @@ async fn a_create_leaves_a_held_key_alone(pool: PgPool) {
     let dao = PgTaskSecretDao(pool.clone());
     let first = save(&dao, "t1", "TOKEN", "task").await;
 
+    let mut conn = pool.acquire().await.unwrap();
     let value = value();
     let mut insert = TaskSecretInsert {
         id: "second",
@@ -262,12 +267,22 @@ async fn a_create_leaves_a_held_key_alone(pool: PgPool) {
         value: &value,
         actor_id: "user-1",
     };
-    assert!(dao.create(insert).await.unwrap().is_none());
+    assert!(
+        PgTaskSecretDao::create(&mut conn, insert)
+            .await
+            .unwrap()
+            .is_none()
+    );
     assert_eq!(dao.list("t1").await.unwrap()[0].record.id, first);
     assert_eq!(audit_results(&pool, "create").await.len(), 1);
 
     insert.key = "OTHER";
-    assert!(dao.create(insert).await.unwrap().is_some());
+    assert!(
+        PgTaskSecretDao::create(&mut conn, insert)
+            .await
+            .unwrap()
+            .is_some()
+    );
     assert_eq!(keys(&dao, "t1").await, ["OTHER", "TOKEN"]);
     assert_eq!(audit_results(&pool, "create").await.len(), 2);
 }

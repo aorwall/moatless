@@ -4,6 +4,7 @@
 use moatless_core::config::Config;
 use moatless_core::sandbox_jwt::generate_user_auth_token;
 use moatless_identity::secret::service::SecretWriter;
+use moatless_identity::secret::task_secrets::store_task_secret;
 use moatless_ports::sandbox::SandboxError;
 use moatless_tasks::task::test_support as tasks;
 use moatless_types::access_control::ScopeContext;
@@ -157,11 +158,12 @@ async fn a_stored_secret_never_reaches_the_sandbox_environment(pool: PgPool) {
 #[sqlx::test]
 async fn a_joined_task_reads_stored_secrets_but_no_task_secret(pool: PgPool) {
     let ports = seeded(&pool).await;
-    ports
+    let sealed = ports
         .task_secrets
-        .save("joined", "owner", "ONE_OFF", "v", SecretLifetime::Task)
-        .await
+        .seal("joined", "owner", "ONE_OFF", "v", SecretLifetime::Task)
         .unwrap();
+    let mut conn = pool.acquire().await.unwrap();
+    store_task_secret(&mut conn, &sealed, true).await.unwrap();
 
     let stored = run(&ports, "joined", &["SHARED"]).await.unwrap();
     assert_eq!(stored["SHARED"], "stored-SHARED");

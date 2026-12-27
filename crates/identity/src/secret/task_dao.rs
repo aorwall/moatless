@@ -1,7 +1,7 @@
 //! Task secret persistence: `secrets` rows with `scope = 'task'`, and the
 //! `secret_audit_events` row each write and removal leaves.
 
-use sqlx::{AssertSqlSafe, PgConnection};
+use sqlx::{AssertSqlSafe, Connection as _, PgConnection};
 
 use super::dao::SECRET_COLUMNS;
 use super::models::{EncryptedSecretValue, SecretRecord};
@@ -44,12 +44,12 @@ pub(crate) struct PgTaskSecretDao(pub(crate) DbPool);
 
 impl PgTaskSecretDao {
     /// Replace `key` on the Task with a fresh row, so a re-saved value starts
-    /// unused. One transaction: the old value is never gone without the new.
+    /// unused. One savepoint: the old value is never gone without the new.
     pub(crate) async fn replace(
-        &self,
+        conn: &mut PgConnection,
         input: TaskSecretInsert<'_>,
     ) -> Result<TaskSecretRow, sqlx::Error> {
-        let mut tx = self.0.begin().await?;
+        let mut tx = conn.begin().await?;
         sqlx::query("DELETE FROM secrets WHERE scope = 'task' AND task_id = $1 AND key = $2")
             .bind(input.task_id)
             .bind(input.key)
@@ -63,10 +63,10 @@ impl PgTaskSecretDao {
     /// Save `key` on the Task, or `None`, having written nothing, when the
     /// Task already holds it.
     pub(crate) async fn create(
-        &self,
+        conn: &mut PgConnection,
         input: TaskSecretInsert<'_>,
     ) -> Result<Option<TaskSecretRow>, sqlx::Error> {
-        let mut tx = self.0.begin().await?;
+        let mut tx = conn.begin().await?;
         let row = match insert(&mut tx, &input).await {
             Err(sqlx::Error::Database(error)) if error.is_unique_violation() => return Ok(None),
             inserted => inserted?,

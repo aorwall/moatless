@@ -3,8 +3,8 @@
 
 use super::*;
 use moatless_tasks::secret_request::error::SecretRequestError;
-use moatless_tasks::secret_request::service::PastedSecret;
-use moatless_types::secret::SecretLifetime;
+use moatless_tasks::secret_request::service::{Answer, NewSecretRequest, PastedSecret};
+use moatless_types::secret::{SecretLifetime, SecretScope};
 
 fn pasted(key: &str, value: &str, replace: bool) -> PastedSecret {
     PastedSecret {
@@ -141,5 +141,128 @@ async fn a_name_or_a_task_that_could_never_use_the_key_is_refused(pool: PgPool) 
             panic!("{key}: {refused:?}");
         };
         assert!(message.contains(says), "{message}");
+    }
+}
+
+async fn secrets_on(pool: &PgPool, task_id: &str) -> i64 {
+    sqlx::query_scalar("SELECT count(*) FROM secrets WHERE task_id = $1")
+        .bind(task_id)
+        .fetch_one(pool)
+        .await
+        .unwrap()
+}
+
+async fn close(pool: &PgPool, task_id: &str) {
+    let closed = moatless_backend::compose::compose(pool.clone(), &common::test_config(), None)
+        .tasks
+        .update_status_if_not_closed(task_id, TaskStatus::Closed, &viewer(USER_1))
+        .await
+        .unwrap();
+    assert!(closed);
+}
+
+#[sqlx::test]
+async fn a_closed_task_takes_no_secret(pool: PgPool) {
+    seed_project(&pool, USER_1).await;
+    seed_task(&pool, "t-closed", USER_1).await;
+    let requests = test_app_state(pool.clone()).secret_requests;
+    requests
+        .request(
+            &viewer(USER_1),
+            "t-closed",
+            NewSecretRequest {
+                key: "API_KEY".to_string(),
+                scope: SecretScope::Task,
+                kind: None,
+                lifetime: None,
+                label: None,
+                reason: String::new(),
+            },
+        )
+        .await
+        .expect("asked");
+    let activity_id: uuid::Uuid = sqlx::query_scalar(
+        "SELECT activity_id FROM conversation_activities \
+          WHERE task_id = 't-closed' AND kind = 'secret_requested'",
+    )
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    close(&pool, "t-closed").await;
+
+    let saved = save(&pool, USER_1, "t-closed", pasted("OTHER_KEY", "v", false)).await;
+    assert!(
+        matches!(saved, Err(SecretRequestError::TaskClosed)),
+        "{saved:?}"
+    );
+    for save_to_user in [false, true] {
+        let answered = requests
+            .answer(
+                &viewer(USER_1),
+                "alice",
+                "t-closed",
+                activity_id,
+                Answer::Save {
+                    value: "v".to_string(),
+                    save_to_user,
+                    lifetime: None,
+                },
+            )
+            .await;
+        assert!(
+            matches!(answered, Err(SecretRequestError::TaskClosed)),
+            "{answered:?}"
+        );
+    }
+    let stored: i64 = sqlx::query_scalar("SELECT count(*) FROM secrets")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(stored, 0);
+}
+
+/// The save's first read still sees the Task open, so only the lock it takes
+/// before writing notices the close.
+#[sqlx::test]
+async fn a_close_that_commits_first_refuses_the_save(pool: PgPool) {
+    seed_project(&pool, USER_1).await;
+    seed_task(&pool, "t-closing", USER_1).await;
+    for replace in [false, true] {
+        sqlx::query("UPDATE tasks SET status = 'open' WHERE task_id = 't-closing'")
+            .execute(&pool)
+            .await
+            .unwrap();
+        let mut closing = pool.begin().await.unwrap();
+        sqlx::query("UPDATE tasks SET status = 'closed' WHERE task_id = 't-closing'")
+            .execute(&mut *closing)
+            .await
+            .unwrap();
+        let saving = {
+            let pool = pool.clone();
+            tokio::spawn(async move {
+                save(&pool, USER_1, "t-closing", pasted("API_KEY", "v", replace)).await
+            })
+        };
+        while !saving.is_finished() {
+            let waiting: bool = sqlx::query_scalar(
+                "SELECT EXISTS (SELECT 1 FROM pg_stat_activity \
+                  WHERE datname = current_database() AND wait_event_type = 'Lock')",
+            )
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+            if waiting {
+                break;
+            }
+            tokio::task::yield_now().await;
+        }
+        closing.commit().await.unwrap();
+
+        let saved = saving.await.unwrap();
+        assert!(
+            matches!(saved, Err(SecretRequestError::TaskClosed)),
+            "replace {replace}: {saved:?}"
+        );
+        assert_eq!(secrets_on(&pool, "t-closing").await, 0);
     }
 }
