@@ -184,4 +184,12 @@ impl TaskTurns {
             tracing::warn!(task_id, stopped_by, %error, "Could not record who stopped the turn");
         }
     }
+
+    /// See [`TaskTurnDao::hold_restarted_messages`]. A failure is logged rather
+    /// than returned: the stop itself has been taken.
+    pub async fn hold_restarted_messages(&self, task_id: &str) {
+        if let Err(error) = self.store.hold_restarted_messages(task_id).await {
+            tracing::warn!(task_id, %error, "Could not hold a restart's Message for a stop");
+        }
+    }
 }

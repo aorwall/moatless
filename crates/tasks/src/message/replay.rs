@@ -68,6 +68,7 @@ pub fn fallback_replay(task_id: &str, turn_number: i32, items: &[InboxItem]) -> 
                 resume: last.options.resume,
                 start_fresh: last.options.start_fresh,
                 queue: output_schema.is_some(),
+                after_stop: false,
                 output_schema,
                 contexts: items
                     .iter()

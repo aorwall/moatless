@@ -345,7 +345,7 @@ impl ThreadCommandSink for AppStateCommands {
             message_uuid: Some(turn.message_uuid),
             file_ids,
             skills: turn.skills,
-            queue: turn.queue,
+            delivery: moatless_tasks::inbox::Delivery::from_queue(turn.queue),
             output_schema: turn.output_schema,
             ..Default::default()
         };

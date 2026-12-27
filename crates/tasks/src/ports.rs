@@ -493,7 +493,7 @@ impl MessageAcceptor for crate::message::send::MessageSendService {
             &turn.skills,
             None,
             // `queue`: see `MessageAcceptor`.
-            true,
+            crate::inbox::Delivery::Queue,
             None,
             None,
             turn.output_schema,

@@ -11,6 +11,7 @@ use sqlx::PgPool;
 use super::*;
 use crate::message::send::SelfEchoGuard;
 use crate::task::test_support::seed_bare_task;
+use crate::task_turn::models::{TurnStatus, TurnTransition};
 
 const MESSAGE: &str = "00000000-0000-4000-8000-000000000001";
 
@@ -38,6 +39,7 @@ impl SandboxWaker for Awake {
 struct FakeSandbox {
     pool: PgPool,
     stops: Mutex<Vec<(Option<String>, i64)>>,
+    outcome: AgentStopOutcome,
 }
 
 #[async_trait::async_trait]
@@ -59,7 +61,7 @@ impl SandboxLifecycle for FakeSandbox {
             .lock()
             .unwrap()
             .push((run_id.map(str::to_string), stored));
-        AgentStopOutcome::Stopped
+        self.outcome
     }
     async fn remove(&self, _: &str, _: ArchiveRetention) -> Result<(), SandboxOpError> {
         unreachable!("a restart removes no sandbox")
@@ -104,6 +106,7 @@ impl Fixture {
             sandbox: FakeSandbox {
                 pool: pool.clone(),
                 stops: Mutex::new(Vec::new()),
+                outcome: AgentStopOutcome::Stopped,
             },
             pool,
             events: RecordingPublisher::new(),
@@ -147,6 +150,49 @@ impl Fixture {
             },
         )
         .await
+    }
+
+    /// The person's plain Stop of `turn_number`, which the sandbox answers with
+    /// `outcome`.
+    async fn stop(&mut self, turn_number: i32, outcome: AgentStopOutcome) {
+        self.sandbox.outcome = outcome;
+        crate::task::stop::stop_agent(
+            &crate::compose::task_graph(self.pool.clone()).tasks(),
+            &self.turns,
+            &self.sandbox,
+            Some(&self.events),
+            &ScopeContext::user("user-1".to_string()),
+            "t1",
+            Some(turn_number),
+        )
+        .await
+        .unwrap();
+    }
+
+    /// Which Tasks the reaper and the reconciler wake once Turn 1 ends as
+    /// stopped by a person.
+    async fn woken_after_the_turn_stops(&self) -> (Vec<String>, Vec<String>) {
+        self.turns
+            .project_turn(
+                "t1",
+                1,
+                None,
+                TurnTransition::Terminal(TurnStatus::Stopped),
+                chrono::Utc::now(),
+            )
+            .await
+            .unwrap();
+        let later = chrono::Utc::now() + chrono::Duration::minutes(1);
+        let reaped = crate::inbox::dao::stranded(&self.pool, later)
+            .await
+            .unwrap()
+            .into_iter()
+            .map(|(task_id, _)| task_id)
+            .collect();
+        let reconciled = crate::inbox::dao::members_awaiting_dispatch(&self.pool, "t1")
+            .await
+            .unwrap();
+        (reaped, reconciled)
     }
 
     fn stops(&self) -> Vec<(Option<String>, i64)> {
@@ -246,4 +292,70 @@ async fn a_restart_of_an_ended_turn_queues_behind_the_newer_one(pool: PgPool) {
 
     assert_eq!(sent.unwrap().as_deref(), Some(MESSAGE));
     assert_eq!(fixture.stops(), []);
+}
+
+/// The turn ends after the Message is stored, as a turn a person stopped with
+/// work queued does, but this person asked for the Message to run.
+#[sqlx::test]
+async fn a_restart_whose_stop_is_not_confirmed_runs_once_the_turn_ends(pool: PgPool) {
+    let mut fixture = Fixture::new(pool).await;
+    fixture.sandbox.outcome = AgentStopOutcome::Unresponsive;
+    fixture
+        .restart("user-1", Some(1), None, message())
+        .await
+        .unwrap();
+
+    let (reaped, reconciled) = fixture.woken_after_the_turn_stops().await;
+
+    assert_eq!(reaped, ["t1"]);
+    assert_eq!(reconciled, ["t1"]);
+}
+
+/// Its own stop did nothing, so the Message is one more in the queue the
+/// person's next Stop holds.
+#[sqlx::test]
+async fn a_restart_whose_stop_was_ignored_is_held_by_a_later_stop(pool: PgPool) {
+    let mut fixture = Fixture::new(pool).await;
+    fixture.sandbox.outcome = AgentStopOutcome::Superseded;
+    fixture
+        .restart("user-1", Some(1), None, message())
+        .await
+        .unwrap();
+
+    let (reaped, reconciled) = fixture.woken_after_the_turn_stops().await;
+
+    assert!(reaped.is_empty(), "the reaper wakes {reaped:?}");
+    assert!(reconciled.is_empty(), "the reconciler wakes {reconciled:?}");
+}
+
+#[sqlx::test]
+async fn a_restarts_message_is_held_by_a_stop_pressed_after_it(pool: PgPool) {
+    let mut fixture = Fixture::new(pool).await;
+    fixture.sandbox.outcome = AgentStopOutcome::Unresponsive;
+    fixture
+        .restart("user-1", Some(1), None, message())
+        .await
+        .unwrap();
+
+    fixture.stop(1, AgentStopOutcome::Stopped).await;
+
+    let (reaped, reconciled) = fixture.woken_after_the_turn_stops().await;
+    assert!(reaped.is_empty(), "the reaper wakes {reaped:?}");
+    assert!(reconciled.is_empty(), "the reconciler wakes {reconciled:?}");
+}
+
+#[sqlx::test]
+async fn an_ignored_stop_does_not_hold_a_restarts_message(pool: PgPool) {
+    let mut fixture = Fixture::new(pool).await;
+    fixture.sandbox.outcome = AgentStopOutcome::Unresponsive;
+    fixture
+        .restart("user-1", Some(1), None, message())
+        .await
+        .unwrap();
+
+    fixture.stop(1, AgentStopOutcome::Superseded).await;
+
+    let (reaped, reconciled) = fixture.woken_after_the_turn_stops().await;
+    assert_eq!(reaped, ["t1"]);
+    assert_eq!(reconciled, ["t1"]);
 }

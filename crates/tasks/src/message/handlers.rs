@@ -85,7 +85,7 @@ pub async fn send_message(
             skills: req.skills,
             message_uuid: idempotent_id,
             tool_response,
-            queue: req.queue,
+            delivery: crate::inbox::Delivery::from_queue(req.queue),
             output_schema: None,
         },
     )

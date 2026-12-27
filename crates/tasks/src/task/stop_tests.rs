@@ -102,6 +102,7 @@ fn turns_at(latest: i32) -> MockTaskTurnDao {
     turns
         .expect_run_of_turn()
         .returning(|_, turn| Ok(Some(format!("run-{turn}"))));
+    turns.expect_hold_restarted_messages().returning(|_| Ok(()));
     turns
 }
 
@@ -409,6 +410,9 @@ async fn a_stop_without_a_known_run_stops_whatever_is_running() {
     unreadable
         .expect_run_of_turn()
         .returning(|_, _| Err(sqlx::Error::PoolTimedOut));
+    unreadable
+        .expect_hold_restarted_messages()
+        .returning(|_| Ok(()));
     for (turns, asked) in [(turns_at(3), None), (unreadable, Some(3))] {
         let sandbox = FakeSandbox::answering(AgentStopOutcome::Stopped);
         let events = RecordingPublisher::new();

@@ -305,7 +305,7 @@ impl SecretRequests {
                 Some(&answered.answered_by),
                 &[],
                 None,
-                true,
+                crate::inbox::Delivery::Queue,
                 None,
                 None,
                 None,

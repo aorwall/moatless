@@ -6,8 +6,8 @@ use std::sync::Arc;
 
 use crate::conversation::projector::Projector;
 use crate::inbox::{
-    AdapterChannel, ChildOutcome, DeliveryOptions, ExternalSender, InboxContext, InboxItem,
-    InboxOrigin, InboxService, NewInboxItem, QueueSlot, RecordNotice,
+    AdapterChannel, ChildOutcome, Delivery, DeliveryOptions, ExternalSender, InboxContext,
+    InboxItem, InboxOrigin, InboxService, NewInboxItem, QueueSlot, RecordNotice,
 };
 use crate::message::dao::MessageDao;
 use crate::message::models::MessageType;
@@ -599,9 +599,7 @@ impl MessageSendService {
         // it retries. Other callers pass `None` for a fresh uuid. A client-supplied id is checked against the whole
         // table before any write — see the guard below.
         message_uuid: Option<String>,
-        // Hold the Message until the active turn ends rather than steering it
-        // in. See [`DeliveryOptions::queue`].
-        queue: bool,
+        delivery: Delivery,
         child_outcome: Option<ChildOutcome>,
         record_notice: Option<RecordNotice>,
         // See [`DeliveryOptions::output_schema`].
@@ -719,7 +717,8 @@ impl MessageSendService {
                     .collect(),
                 tool_response: None,
                 agent_fallback: false,
-                queue: queue || output_schema.is_some(),
+                queue: delivery != Delivery::Steer || output_schema.is_some(),
+                after_stop: delivery == Delivery::AfterStop,
                 output_schema,
                 child_outcome,
                 record_notice,
@@ -1307,7 +1306,7 @@ mod db_tests {
             Some("user-1"),
             &[],
             message_uuid,
-            false,
+            Delivery::Steer,
             None,
             None,
             None,

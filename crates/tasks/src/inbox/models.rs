@@ -112,6 +112,10 @@ pub struct DeliveryOptions {
     /// steering into it. A pod that does not ask to hold these steers them.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub queue: bool,
+    /// Sent by a "Stop and send" that stopped the turn before this one, so that
+    /// stop does not hold it; `queue` is set too. A later plain Stop clears it.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub after_stop: bool,
     /// The JSON Schema this item's turn must return a value for. The item is
     /// sent with `queue` and delivered alone, so the schema binds one turn.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -123,6 +127,25 @@ pub struct DeliveryOptions {
     /// This item is an `artifact` notice, and these are the records it reports.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub record_notice: Option<RecordNotice>,
+}
+
+/// When a Message may reach the agent, against the turn that is active.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum Delivery {
+    /// Into the active turn.
+    #[default]
+    Steer,
+    /// See [`DeliveryOptions::queue`].
+    Queue,
+    /// See [`DeliveryOptions::after_stop`].
+    AfterStop,
+}
+
+impl Delivery {
+    /// A client's own choice, which its `queue` flag carries.
+    pub fn from_queue(queue: bool) -> Self {
+        if queue { Self::Queue } else { Self::Steer }
+    }
 }
 
 /// The records one pending `artifact` notice reports. The same reader's write
@@ -160,6 +183,7 @@ impl Default for DeliveryOptions {
             tool_response: None,
             agent_fallback: false,
             queue: false,
+            after_stop: false,
             child_outcome: None,
             record_notice: None,
         }

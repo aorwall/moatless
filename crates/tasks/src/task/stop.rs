@@ -27,6 +27,7 @@ pub async fn stop_task(
 ) -> Result<(), TaskError> {
     let task = require_write(tasks, scope_ctx, task_id).await?;
     turns.mark_stopped_by(task_id, stopped_by).await;
+    turns.hold_restarted_messages(task_id).await;
 
     let others = other_sandbox_members(tasks, &task, task_id).await?;
     if !others.is_empty() {
@@ -59,7 +60,11 @@ pub async fn stop_agent(
     turn_number: Option<i32>,
 ) -> Result<AgentStopOutcome, TaskError> {
     require_write(tasks, scope_ctx, task_id).await?;
-    stop_agent_of(turns, sandbox, events, task_id, turn_number).await
+    let outcome = stop_agent_of(turns, sandbox, events, task_id, turn_number).await?;
+    if outcome != AgentStopOutcome::Superseded {
+        turns.hold_restarted_messages(task_id).await;
+    }
+    Ok(outcome)
 }
 
 /// [`stop_agent`] once the caller holds write access.

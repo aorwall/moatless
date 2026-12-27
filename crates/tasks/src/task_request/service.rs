@@ -456,7 +456,7 @@ impl TaskRequests {
                 Some(sent_by).filter(|id| !id.is_empty()),
                 &[],
                 None,
-                true,
+                crate::inbox::Delivery::Queue,
                 None,
                 None,
                 None,

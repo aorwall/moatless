@@ -173,6 +173,10 @@ impl TaskTurnDao for RecordingTurns {
         unreachable!("mark_stop_unresponsive is the Stop path")
     }
 
+    async fn hold_restarted_messages(&self, _task_id: &str) -> Result<(), sqlx::Error> {
+        unreachable!("hold_restarted_messages is the Stop path")
+    }
+
     async fn mark_stopped_by(
         &self,
         _task_id: &str,

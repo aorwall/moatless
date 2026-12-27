@@ -5,6 +5,7 @@
 //! sandbox. [`send_message_flow`](super::send::MessageSendService::send_message_flow)
 //! is persistence alone, so adapters and loops call it directly.
 
+use crate::inbox::Delivery;
 use crate::task::error::TaskError;
 use crate::task::models::{Task, TaskStatus};
 use crate::task::operations::TaskCommands;
@@ -13,7 +14,7 @@ use crate::task::service::reopen_task_for;
 use crate::task::stop::stop_agent_of;
 use crate::task_turn::operations::TaskTurns;
 use moatless_core::events::EventPublisher;
-use moatless_ports::sandbox::{SandboxLifecycle, SandboxWaker};
+use moatless_ports::sandbox::{AgentStopOutcome, SandboxLifecycle, SandboxWaker};
 use moatless_types::access_control::ScopeContext;
 use moatless_types::agent::AgentMode;
 
@@ -43,8 +44,7 @@ pub struct UserMessage {
     /// halves are required; one alone is treated as a plain message, matching
     /// what the HTTP path did before this was extracted.
     pub tool_response: Option<ToolResponse>,
-    /// Wait for the active turn to end rather than steering into it.
-    pub queue: bool,
+    pub delivery: Delivery,
     /// See [`crate::inbox::DeliveryOptions::output_schema`].
     pub output_schema: Option<serde_json::Value>,
 }
@@ -141,7 +141,7 @@ pub async fn send_user_message(
                     Some(sender.user_id),
                     &message.skills,
                     message.message_uuid,
-                    message.queue,
+                    message.delivery,
                     None,
                     None,
                     message.output_schema,
@@ -187,9 +187,10 @@ pub async fn restart_with_message(
     if !message_send.check_user_message(task_id, &message).await? {
         return Ok(None);
     }
+    let mut delivery = Delivery::Queue;
     // A closed Task runs no turn; the send reopens it.
     if task.status != TaskStatus::Closed {
-        stop_agent_of(
+        let outcome = stop_agent_of(
             restart.turns,
             restart.sandbox,
             restart.events,
@@ -201,9 +202,12 @@ pub async fn restart_with_message(
             TaskError::Db(e) => MessageError::Db(e),
             e => MessageError::Internal(format!("stop failed: {e}")),
         })?;
+        if outcome != AgentStopOutcome::Superseded {
+            delivery = Delivery::AfterStop;
+        }
     }
     let message = UserMessage {
-        queue: true,
+        delivery,
         ..message
     };
     send_user_message(tasks, message_send, sandbox_waker, sender, task_id, message).await

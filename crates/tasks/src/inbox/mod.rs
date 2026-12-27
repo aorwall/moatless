@@ -14,7 +14,7 @@ pub mod view;
 
 pub(crate) use dao::QueueSlot;
 pub use models::{
-    AdapterChannel, ChildOutcome, DeliveryOptions, ExternalSender, InboxContext, InboxItem,
-    InboxOrigin, InboxStatus, NewInboxItem, RecordNotice, RunStamp,
+    AdapterChannel, ChildOutcome, Delivery, DeliveryOptions, ExternalSender, InboxContext,
+    InboxItem, InboxOrigin, InboxStatus, NewInboxItem, RecordNotice, RunStamp,
 };
 pub(crate) use service::{InboxService, PENDING_LIMIT};

@@ -186,7 +186,7 @@ where
                         fm.sent_by.as_deref(),
                         &fm.skills,
                         fm.message_uuid,
-                        false,
+                        crate::inbox::Delivery::Steer,
                         None,
                         None,
                         fm.output_schema,

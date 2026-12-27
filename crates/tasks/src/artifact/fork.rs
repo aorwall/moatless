@@ -183,7 +183,7 @@ where
             Some(scope.user_id.as_str()),
             &[],
             None,
-            false,
+            crate::inbox::Delivery::Steer,
             None,
             None,
             None,

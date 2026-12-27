@@ -476,7 +476,7 @@ async fn notify(
             Some(&claims.sub),
             &[],
             None,
-            true,
+            crate::inbox::Delivery::Queue,
             None,
             Some(RecordNotice {
                 keys: vec![record.key.clone()],

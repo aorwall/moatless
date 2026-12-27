@@ -218,6 +218,7 @@ fn inbox_item(
             tool_response: msg.tool_response.clone(),
             agent_fallback: false,
             queue: false,
+            after_stop: false,
             child_outcome: None,
             record_notice: None,
         },

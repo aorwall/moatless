@@ -914,7 +914,7 @@ async fn send_from_task(state: &AppState, source_task_id: &str, task_id: &str, t
             None,
             &[],
             None,
-            false,
+            moatless_tasks::inbox::Delivery::Steer,
             None,
             None,
             None,

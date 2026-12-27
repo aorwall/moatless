@@ -291,6 +291,9 @@ pub trait TaskTurnDao: Send + Sync {
     /// Record `stopped_by` as the Task that asked the newest turn to stop,
     /// keeping the first one. `false` when that turn is not `active`.
     async fn mark_stopped_by(&self, task_id: &str, stopped_by: &str) -> Result<bool, sqlx::Error>;
+
+    /// Let a plain Stop hold what an earlier "Stop and send" left pending.
+    async fn hold_restarted_messages(&self, task_id: &str) -> Result<(), sqlx::Error>;
 }
 
 /// The next free turn number for a task.
@@ -949,6 +952,10 @@ impl TaskTurnDao for PgTaskTurnDao {
         record_turn_change(&mut tx, task_id, result.rows_affected(), false).await?;
         tx.commit().await?;
         Ok(result.rows_affected() > 0)
+    }
+
+    async fn hold_restarted_messages(&self, task_id: &str) -> Result<(), sqlx::Error> {
+        crate::inbox::dao::clear_after_stop(&self.0, task_id).await
     }
 
     async fn mark_stopped_by(&self, task_id: &str, stopped_by: &str) -> Result<bool, sqlx::Error> {

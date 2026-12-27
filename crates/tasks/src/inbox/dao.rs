@@ -116,15 +116,16 @@ macro_rules! waits {
     };
 }
 
-/// An item `i` a person's Stop holds: one that `waits!` and was sent before the
-/// Task's newest turn was stopped. Only a wake nobody asked for reads this; the
-/// next send opens a turn that takes the held items too.
+/// An item `i` a person's Stop holds: one that `waits!`, is not `after_stop`
+/// and was sent before the Task's newest turn was stopped. Only a wake nobody
+/// asked for reads this; the next send takes the held items too.
 ///
-/// The turn's first `stopped` event names who stopped it, since a later idle
-/// stop of the Sandbox logs its own. A platform stop holds nothing.
+/// The turn's first `stopped` event names who stopped it: a later idle stop of
+/// the Sandbox logs its own. A platform stop holds nothing.
 fn held_by_stop() -> String {
     format!(
-        r#"{waits} AND EXISTS (
+        r#"{waits} AND NOT COALESCE((i.delivery_options ->> 'afterStop')::boolean, false)
+            AND EXISTS (
               SELECT 1 FROM task_turns last
                WHERE last.task_id = i.task_id AND last.status = '{stopped_turn}'
                  AND (last.ended_at IS NULL OR i.created_at <= last.ended_at)
@@ -235,6 +236,22 @@ pub(crate) async fn steer(pool: &DbPool, task_id: &str, id: Uuid) -> Result<bool
     .fetch_optional(pool)
     .await?;
     Ok(steered.is_some())
+}
+
+/// Drop `after_stop` from `task_id`'s pending items, so [`held_by_stop`] covers
+/// them again.
+pub(crate) async fn clear_after_stop(pool: &DbPool, task_id: &str) -> Result<(), sqlx::Error> {
+    sqlx::query(
+        r#"UPDATE task_inbox
+              SET delivery_options = delivery_options - 'afterStop'
+            WHERE task_id = $1 AND status = $2
+              AND delivery_options ? 'afterStop'"#,
+    )
+    .bind(task_id)
+    .bind(InboxStatus::Pending.as_str())
+    .execute(pool)
+    .await
+    .map(|_| ())
 }
 
 /// Withdraw one pending `queue` item before any turn takes it. `false` when it
