@@ -9,6 +9,8 @@ pub(crate) trait Transport: Send {
     async fn read_message(&mut self) -> Result<Option<RawStdoutMessage>>;
     /// Close the transport and clean up resources.
     async fn close(&mut self);
+    /// Like [`Self::close`], without first letting the CLI finish.
+    async fn kill(&mut self);
 }
 
 /// Trait for writing JSON lines to the CLI's stdin.

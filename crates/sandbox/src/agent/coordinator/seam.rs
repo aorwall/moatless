@@ -59,7 +59,7 @@ pub struct Coordinator {
     /// dropped.
     pending_inputs: HashMap<InputId, Input>,
     /// The input that opened the latest turn, which a retry of it re-drives. An
-    /// input injected mid-turn does not replace it.
+    /// input injected mid-turn replaces it only once the turn has answered it.
     turn_input: Option<Input>,
     /// When the last rate-limited liveness event was published.
     last_activity_publish: Option<Instant>,
@@ -162,8 +162,9 @@ impl Coordinator {
     }
 
     /// Submit input and register its acknowledgement. Opening-turn inputs ack
-    /// on [`Signal::InputAccepted`]; inputs injected into an active turn ack
-    /// only after later non-terminal output from that turn.
+    /// on [`Signal::InputAccepted`]; inputs injected into an active turn ack on
+    /// [`Signal::InputRead`], or for a harness that reports only their
+    /// acceptance, after later non-terminal output from that turn.
     pub async fn submit(
         &mut self,
         input: Input,
@@ -177,6 +178,21 @@ impl Coordinator {
     /// Cancel the active execution. Idempotent (see [`HarnessRuntime::cancel`]).
     pub fn cancel(&self) {
         self.harness.cancel();
+    }
+
+    /// Ack the injected inputs the agent has not read: a question waits for its
+    /// answer, which the dispatcher cannot deliver while an ack is outstanding,
+    /// and the agent reads nothing until it has that answer.
+    ///
+    /// The turn still takes them, but a Stop or a crash before then loses them.
+    pub(crate) fn release_unread_inputs(&mut self) {
+        if !self.turn_active || self.opening_input.is_some() {
+            return;
+        }
+        for (input, ack) in std::mem::take(&mut self.pending_acks) {
+            self.send_run_ack(input, ack, "question open");
+        }
+        self.ack_accepted_injected_inputs("question open");
     }
 
     /// Drive signals until one execution reaches its terminal signal
@@ -309,6 +325,20 @@ impl Coordinator {
                     }
                 } else if self.opening_input.as_ref() == Some(&input) {
                     self.opening_input = None;
+                }
+            }
+            Signal::InputRead {
+                input,
+                follows_answer,
+            } => {
+                let read = self.pending_inputs.remove(&input);
+                // A retry from here on must not answer the first prompt again.
+                if follows_answer && read.is_some() {
+                    self.turn_input = read;
+                }
+                self.keep_session_on_retry();
+                if let Some(ack) = self.pending_acks.remove(&input) {
+                    self.send_run_ack(input, ack, "read");
                 }
             }
             Signal::Source(_) => self.ack_accepted_injected_inputs("source"),
@@ -479,8 +509,21 @@ impl Coordinator {
         }
     }
 
+    /// Make a retry of the turn resume its session, which now holds an input
+    /// that is not delivered again: a fresh or forked one would lose it.
+    fn keep_session_on_retry(&mut self) {
+        if let Some(input) = &mut self.turn_input {
+            input.start_fresh = false;
+            input.fork = None;
+            input.switch_harness = false;
+        }
+    }
+
     fn ack_accepted_injected_inputs(&mut self, reason: &'static str) {
         let acks = std::mem::take(&mut self.accepted_injected_acks);
+        if !acks.is_empty() {
+            self.keep_session_on_retry();
+        }
         for (input, ack) in acks {
             self.send_run_ack(input, ack, reason);
         }

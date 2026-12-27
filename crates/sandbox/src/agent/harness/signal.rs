@@ -1,12 +1,9 @@
 //! The command/signal vocabulary at the external harness seam.
 //!
-//! The coordinator submits [`Input`], cancels the active execution, and
-//! consumes an ordered [`Signal`] stream. Three orderings: opening a new
-//! execution is `ExecutionStarted → InputAccepted → Source* →
-//! ExecutionFinished`; joining an active one is `InputAccepted →
-//! (Source*/Activity*)*`, with no new `ExecutionStarted` (`ExecutionFinished`
-//! may arrive first); a harness-internal execution is `ExecutionStarted
-//! (internal) → Source* → ExecutionFinished`.
+//! A new execution is `ExecutionStarted → InputAccepted → Source* →
+//! ExecutionFinished`, a harness-internal one the same without `InputAccepted`.
+//! Joining an active one is a bare `InputAccepted`, or `InputRead` where the
+//! harness can tell; `ExecutionFinished` may arrive first.
 
 use std::collections::HashMap;
 
@@ -240,6 +237,14 @@ pub enum Signal {
     /// acknowledges opening inputs after this, against the current Run. For
     /// active-execution injections, it waits for later non-terminal output.
     InputAccepted { input: InputId },
+    /// The agent took an injected input into the conversation, so its next model
+    /// request carries it: delivered, whatever happens to the execution.
+    /// `follows_answer` when it was taken after the execution had answered
+    /// everything before it, which leaves only this input to answer.
+    InputRead {
+        input: InputId,
+        follows_answer: bool,
+    },
     /// One native content block, in native order.
     Source(CanonicalContentBlock),
     /// Liveness / tool progress; never Message content.

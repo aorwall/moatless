@@ -24,6 +24,10 @@ impl Transport for MockTransport {
     async fn close(&mut self) {
         self.rx.close();
     }
+
+    async fn kill(&mut self) {
+        self.rx.close();
+    }
 }
 
 /// A mock stdin writer that captures all written lines.

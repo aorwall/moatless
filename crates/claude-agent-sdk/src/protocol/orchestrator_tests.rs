@@ -14,6 +14,7 @@ mod tests {
     use crate::error::Result;
     use crate::protocol::orchestrator::Orchestrator;
     use crate::protocol::request_tracker::RequestTracker;
+    use crate::protocol::unread_prompts::UnreadPrompts;
     use crate::session_cost::SessionCost;
     use crate::transport::mock::{MockStdinWriter, MockTransport};
 
@@ -31,6 +32,7 @@ mod tests {
         request_tracker: Arc<Mutex<RequestTracker>>,
         /// Cancellation token
         cancel: CancellationToken,
+        unread: UnreadPrompts,
     }
 
     impl TestHarness {
@@ -47,6 +49,7 @@ mod tests {
             let (stdin_writer, stdin_rx) = MockStdinWriter::new();
             let request_tracker = Arc::new(Mutex::new(RequestTracker::new()));
             let cancel = CancellationToken::new();
+            let unread = UnreadPrompts::default();
 
             let transport = MockTransport::new(msg_rx);
 
@@ -59,6 +62,7 @@ mod tests {
                 cancel.clone(),
                 SessionCost::default(),
                 prompt_suggestion_wait,
+                unread.clone(),
             );
 
             Self {
@@ -67,6 +71,7 @@ mod tests {
                 stdin_rx,
                 request_tracker,
                 cancel,
+                unread,
             }
         }
 
@@ -691,6 +696,7 @@ mod tests {
             cancel.clone(),
             SessionCost::default(),
             None,
+            UnreadPrompts::default(),
         );
 
         // Drop the feeder to signal EOF
@@ -780,5 +786,116 @@ mod tests {
         let result =
             tokio::time::timeout(std::time::Duration::from_millis(100), h.stdin_rx.recv()).await;
         assert!(result.is_err()); // Timeout — no response written
+    }
+
+    // ============================================================
+    // Messages sent during the turn
+    // ============================================================
+
+    fn sdk(json: serde_json::Value) -> RawStdoutMessage {
+        RawStdoutMessage::Sdk(Box::new(
+            SdkMessage::from_value(json).expect("an SDK message"),
+        ))
+    }
+
+    fn lifecycle(uuid: &str, state: &str) -> RawStdoutMessage {
+        sdk(serde_json::json!({
+            "type": "command_lifecycle", "command_uuid": uuid, "state": state
+        }))
+    }
+
+    fn result(is_error: bool) -> RawStdoutMessage {
+        sdk(serde_json::json!({
+            "type": "result", "subtype": "success", "uuid": "r", "session_id": "s",
+            "duration_ms": 1, "duration_api_ms": 1, "is_error": is_error, "num_turns": 1,
+            "result": "", "total_cost_usd": 0.0,
+            "usage": {"input_tokens": 1, "output_tokens": 1},
+            "modelUsage": {}, "permission_denials": []
+        }))
+    }
+
+    /// The next forwarded message, or `None` once the stream has ended.
+    async fn next(h: &mut TestHarness) -> Option<SdkMessage> {
+        tokio::time::timeout(std::time::Duration::from_secs(60), h.sdk_rx.recv())
+            .await
+            .expect("the stream neither ended nor moved")
+            .map(|message| message.expect("no stream error"))
+    }
+
+    /// The CLI holds a message it gets during its last answer until after the
+    /// `result`: ending the stream there loses the answer to it.
+    #[tokio::test]
+    async fn a_result_with_a_message_unread_does_not_end_the_stream() {
+        let mut h = TestHarness::new(None);
+        assert!(h.unread.sending("steer"));
+        for message in [
+            lifecycle("steer", "queued"),
+            result(false),
+            lifecycle("steer", "started"),
+            result(false),
+        ] {
+            h.feed(message).await;
+        }
+
+        for _ in 0..4 {
+            assert!(next(&mut h).await.is_some());
+        }
+        assert!(next(&mut h).await.is_none(), "the answer's result ends it");
+        assert!(
+            !h.unread.sending("late"),
+            "and nothing can be sent after it"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_message_taken_during_the_turn_leaves_its_result_the_last() {
+        let mut h = TestHarness::new(None);
+        assert!(h.unread.sending("steer"));
+        h.feed(lifecycle("steer", "started")).await;
+        h.feed(result(false)).await;
+
+        assert!(next(&mut h).await.is_some());
+        assert!(next(&mut h).await.is_some());
+        assert!(next(&mut h).await.is_none());
+    }
+
+    /// The CLI takes the message before a kill can reach it, so the caller has to
+    /// learn that a retry finds it in the transcript.
+    #[tokio::test]
+    async fn a_failed_result_ends_the_stream_once_the_message_is_taken() {
+        let mut h = TestHarness::new(None);
+        assert!(h.unread.sending("steer"));
+        h.feed(result(true)).await;
+        assert!(matches!(next(&mut h).await, Some(SdkMessage::Result(_))));
+        assert!(!h.unread.sending("late"), "the turn is over");
+        h.feed(lifecycle("steer", "started")).await;
+
+        assert!(matches!(
+            next(&mut h).await,
+            Some(SdkMessage::PromptLifecycle(_))
+        ));
+        assert!(next(&mut h).await.is_none());
+    }
+
+    #[tokio::test]
+    async fn a_dropped_message_ends_the_wait_at_once() {
+        let mut h = TestHarness::new(None);
+        assert!(h.unread.sending("steer"));
+        h.feed(result(false)).await;
+        h.feed(lifecycle("steer", "refused")).await;
+
+        assert!(next(&mut h).await.is_some());
+        assert!(next(&mut h).await.is_some());
+        assert!(next(&mut h).await.is_none());
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_message_the_cli_never_takes_does_not_hold_the_stream_open() {
+        let mut h = TestHarness::new(None);
+        assert!(h.unread.sending("steer"));
+        h.feed(result(false)).await;
+
+        assert!(next(&mut h).await.is_some());
+        assert!(next(&mut h).await.is_none());
     }
 }

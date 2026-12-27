@@ -27,7 +27,7 @@ mod transport;
 pub use api::content::{ApiMessage, ContentBlock};
 pub use api::hooks::HookEvent;
 pub use api::mcp::{McpConnectionStatus, McpServerConfig, McpServerStatus, McpSetServersResult};
-pub use api::messages::{MessagePriority, SdkMessage};
+pub use api::messages::{MessagePriority, PromptState, SdkMessage};
 pub use api::options::ClaudeOptions;
 pub use api::permissions::{PermissionHandler, PermissionMode, PermissionResult};
 pub use error::{Result, SdkError};

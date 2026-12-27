@@ -238,6 +238,7 @@ impl CoordinatorService {
         heartbeat: Heartbeat,
     ) {
         let task_id = self.config.task_id.clone();
+        let agent_state = Arc::clone(&self.agent_state);
         info!(task_id = %task_id, "CoordinatorService started");
 
         // Per-turn cancellation token: refreshed on each ExecutionStarted so
@@ -503,6 +504,8 @@ impl CoordinatorService {
                         break;
                     }
                 }
+
+                () = agent_state.prompt_parked() => self.coordinator.release_unread_inputs(),
 
                 // When the turn's cancel token fires (set via
                 // `agent_state.set_running(turn_cancel)`), forward cancellation
@@ -906,6 +909,10 @@ impl CoordinatorService {
         };
         if self.coordinator.submit(input, ack).await.is_err() {
             // HarnessClosed — the signal loop will see None next.
+        }
+        // One that parked while this Send was being built woke the loop too early.
+        if self.agent_state.has_pending_prompt().await {
+            self.coordinator.release_unread_inputs();
         }
     }
 

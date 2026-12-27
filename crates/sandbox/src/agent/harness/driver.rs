@@ -264,6 +264,18 @@ async fn drive_persistent_event(
             }
             Ok(true)
         }
+        Some(ProcessEvent::InputRead {
+            input,
+            follows_answer,
+        }) => {
+            state.pending.retain(|id| id != &input);
+            let read = Signal::InputRead {
+                input,
+                follows_answer,
+            };
+            emit(signal_tx, read).await?;
+            Ok(true)
+        }
         Some(ProcessEvent::Block(block)) => {
             if state.active && state.accepted {
                 emit(signal_tx, Signal::Source(block)).await?;
@@ -596,6 +608,10 @@ async fn run_execution<P: AgentProcess>(
                             // emitted so it never precedes `ExecutionStarted`.
                             pending_accept = Some(input);
                         }
+                    }
+                    Some(ProcessEvent::InputRead { input, follows_answer }) => {
+                        injected_inputs.retain(|submitted| submitted.id != input);
+                        emit(signal_tx, Signal::InputRead { input, follows_answer }).await?;
                     }
                     Some(ProcessEvent::Block(block)) => {
                         if started && accepted {

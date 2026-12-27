@@ -19,6 +19,8 @@ pub struct AgentState {
     inner: RwLock<AgentInner>,
     /// Woken on every transition out of a turn: idle, error or stop.
     turn_ended: Notify,
+    /// Holds a permit from a prompt parking until the lifecycle task sees it.
+    prompt_parked: Notify,
 }
 
 struct AgentInner {
@@ -60,6 +62,7 @@ impl AgentState {
                 messages_pending: false,
             }),
             turn_ended: Notify::new(),
+            prompt_parked: Notify::new(),
         }
     }
 
@@ -194,7 +197,14 @@ impl AgentState {
             return false;
         }
         inner.pending_prompt = Some(prompt);
+        drop(inner);
+        self.prompt_parked.notify_one();
         true
+    }
+
+    /// Wait for the next prompt to park. One waiter only, the lifecycle task.
+    pub(crate) async fn prompt_parked(&self) {
+        self.prompt_parked.notified().await;
     }
 
     /// Take the pending prompt (removes it from state).

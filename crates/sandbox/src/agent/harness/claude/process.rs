@@ -1,9 +1,11 @@
 use super::{ClaudeConfig, classify, fork, session};
-use std::collections::VecDeque;
+use std::collections::{HashMap, VecDeque};
 use std::sync::Arc;
 
 use claude_agent_sdk::api::content::{ApiMessage, ContentBlock, Usage};
-use claude_agent_sdk::api::messages::{MessagePriority, ResultMessage, UserMessage};
+use claude_agent_sdk::api::messages::{
+    MessagePriority, PromptState, ResultMessage, ResultSuccess, UserMessage,
+};
 use claude_agent_sdk::{QueryHandle, SdkMessage, query};
 use tokio_util::sync::CancellationToken;
 use tracing::warn;
@@ -100,6 +102,55 @@ fn run_totals(result: &ResultMessage) -> RunTotals {
     }
 }
 
+/// Add an answer's totals to those of `result`, the next one in the same Turn.
+///
+/// The CLI counts usage, turns and `duration_ms` per result, and the SDK nets
+/// the cost to one; `duration_api_ms` already runs over the whole process.
+fn add_answered(result: &mut ResultMessage, answered: &ResultSuccess) {
+    let (usage, model_usage, cost, num_turns, duration_ms) = match result {
+        ResultMessage::Success(r) => (
+            &mut r.usage,
+            &mut r.model_usage,
+            &mut r.total_cost_usd,
+            &mut r.num_turns,
+            &mut r.duration_ms,
+        ),
+        ResultMessage::Error(r) => (
+            &mut r.usage,
+            &mut r.model_usage,
+            &mut r.total_cost_usd,
+            &mut r.num_turns,
+            &mut r.duration_ms,
+        ),
+    };
+    let sum = |a: Option<u64>, b: Option<u64>| a.map_or(b, |a| Some(a + b.unwrap_or(0)));
+    usage.input_tokens += answered.usage.input_tokens;
+    usage.output_tokens += answered.usage.output_tokens;
+    usage.cache_creation_input_tokens = sum(
+        usage.cache_creation_input_tokens,
+        answered.usage.cache_creation_input_tokens,
+    );
+    usage.cache_read_input_tokens = sum(
+        usage.cache_read_input_tokens,
+        answered.usage.cache_read_input_tokens,
+    );
+    *cost += answered.total_cost_usd;
+    *num_turns += answered.num_turns;
+    *duration_ms += answered.duration_ms;
+    for (model, before) in &answered.model_usage {
+        let Some(usage) = model_usage.get_mut(model) else {
+            model_usage.insert(model.clone(), before.clone());
+            continue;
+        };
+        usage.input_tokens += before.input_tokens;
+        usage.output_tokens += before.output_tokens;
+        usage.cache_read_input_tokens += before.cache_read_input_tokens;
+        usage.cache_creation_input_tokens += before.cache_creation_input_tokens;
+        usage.web_search_requests += before.web_search_requests;
+        usage.cost_usd += before.cost_usd;
+    }
+}
+
 /// One Claude CLI subprocess for a single Turn.
 pub(crate) struct ClaudeProcess {
     cfg: ClaudeConfig,
@@ -109,8 +160,18 @@ pub(crate) struct ClaudeProcess {
     /// `InputAccepted`) waiting to be drained one at a time by [`Self::next`].
     pending: VecDeque<ProcessEvent>,
     input_id: Option<InputId>,
-    /// The Turn's prompt is a CLI command, whose result carries no model turn.
+    /// What the next result answers includes a CLI command, whose result
+    /// carries no model turn.
     slash_command: bool,
+    /// Injected inputs the CLI has not taken into the conversation, each with
+    /// whether it is a CLI command. Keyed by the uuid the CLI reports it under.
+    unread: HashMap<String, bool>,
+    /// The answers of this Turn so far, summed.
+    answered: Option<Box<ResultSuccess>>,
+    /// The result that ends the Turn unless the CLI takes an unread input after
+    /// it. A completed one then joins `answered`, since the CLI answers that
+    /// input next; a failed one ends the Turn, whose retry answers it.
+    held: Option<(ResultMessage, ProcessTermination)>,
     /// The CLI was asked for a prompt suggestion after this Turn's result.
     suggests_prompt: bool,
     session_ready: bool,
@@ -134,18 +195,18 @@ pub(crate) struct ClaudeProcess {
 
 /// Build the `UserMessage` frame for an input injected into a running Session.
 ///
-/// `Next` is load-bearing: it folds the message into the running execution
-/// (an extra internal turn) while still emitting one `Result` — the only way
-/// the one-shot transport carries an injected input. `Now` means *interrupt*,
-/// abandoning in-flight work, and must not be used here.
-fn user_message(text: &str, session_id: &str) -> UserMessage {
+/// `Next` is load-bearing: the message joins the next model request, or, past
+/// the last one, gets an answer with a `Result` of its own. `Now` means
+/// *interrupt* and would abandon in-flight work. The `uuid` makes the CLI
+/// report when it takes the message.
+fn user_message(input: &Input, session_id: &str) -> UserMessage {
     UserMessage {
-        uuid: None,
+        uuid: Some(input.id.0.clone()),
         session_id: session_id.to_string(),
         message: ApiMessage {
             role: "user".to_string(),
             content: vec![ContentBlock::Text {
-                text: text.to_string(),
+                text: input.text.clone(),
             }],
             usage: None,
             model: None,
@@ -179,6 +240,9 @@ impl ClaudeProcess {
             pending: VecDeque::new(),
             input_id: None,
             slash_command: false,
+            unread: HashMap::new(),
+            answered: None,
+            held: None,
             suggests_prompt: false,
             session_ready: false,
             input_accepted: false,
@@ -253,18 +317,21 @@ impl ClaudeProcess {
                     self.normalizer.progress_activity(&progress),
                 ));
             }
-            SdkMessage::Result(result) => {
+            SdkMessage::PromptLifecycle(prompt) => {
+                self.absorb_prompt_state(prompt.command_uuid, prompt.state);
+            }
+            SdkMessage::Result(mut result) => {
                 if let Some(window) = context_window(&result, self.last_response.as_ref()) {
                     self.pending.push_back(ProcessEvent::ContextWindow(window));
                 }
-                // The terminal `ResultMessage` is the only trustworthy source of
-                // the run's cost and token totals: Claude's per-message
-                // `output_tokens` is sampled before the response finished.
-                self.pending
-                    .push_back(ProcessEvent::RunTotals(run_totals(&result)));
-                self.pending.push_back(ProcessEvent::Terminated {
-                    termination: classify::classify_result(&result, self.slash_command),
-                });
+                let termination = classify::classify_result(&result, self.slash_command);
+                if let Some(answered) = self.answered.take() {
+                    add_answered(&mut result, &answered);
+                }
+                self.held = Some((result, termination));
+                if self.unread.is_empty() {
+                    self.terminate();
+                }
             }
             SdkMessage::PromptSuggestion(suggestion) => {
                 self.pending
@@ -274,6 +341,50 @@ impl ClaudeProcess {
             // committed content block for this path.
             _ => {}
         }
+    }
+
+    fn absorb_prompt_state(&mut self, uuid: String, state: PromptState) {
+        if state == PromptState::Queued {
+            return;
+        }
+        let Some(is_command) = self.unread.remove(&uuid) else {
+            return;
+        };
+        // One the CLI dropped stays with the driver, which submits it again.
+        // `Completed` alone also counts as read: the CLI is done with it.
+        if state != PromptState::Dropped {
+            let answer = self.held.take_if(|(result, termination)| {
+                matches!(result, ResultMessage::Success(_))
+                    && *termination == ProcessTermination::Completed
+            });
+            let follows_answer = answer.is_some();
+            if let Some((ResultMessage::Success(answer), _)) = answer {
+                self.answered = Some(Box::new(answer));
+            }
+            self.slash_command = is_command || (self.slash_command && !follows_answer);
+            self.pending.push_back(ProcessEvent::InputRead {
+                input: InputId(uuid),
+                follows_answer,
+            });
+        }
+        if self.unread.is_empty() {
+            self.terminate();
+        }
+    }
+
+    /// End the process on the `held` result, returning whether there was one.
+    /// The `ResultMessage` is the only trustworthy source of the run's cost and
+    /// token totals: Claude's per-message `output_tokens` is sampled before the
+    /// response finished.
+    fn terminate(&mut self) -> bool {
+        let Some((result, termination)) = self.held.take() else {
+            return false;
+        };
+        self.pending
+            .push_back(ProcessEvent::RunTotals(run_totals(&result)));
+        self.pending
+            .push_back(ProcessEvent::Terminated { termination });
+        true
     }
 
     /// Resolve the resume mode for this input.
@@ -330,14 +441,13 @@ impl ClaudeProcess {
 impl AgentProcess for ClaudeProcess {
     async fn submit(&mut self, input: Input) -> Result<(), HarnessError> {
         // A live handle means an earlier input's execution is still running:
-        // write into that Session instead of launching a second CLI. It joins
-        // that execution, sharing its one `Result` (see `user_message`), so
-        // acceptance is known at write time: `InputAccepted` reports the
-        // injection with no `SessionReady` ahead of it.
+        // write into that Session instead of launching a second CLI. The write
+        // proves nothing: during its last answer the CLI only holds the message.
+        // `InputRead` follows when it takes it (see `user_message`).
         if let Some(handle) = self.handle.as_ref() {
             let session_id = self.session_id.clone().unwrap_or_default();
             handle
-                .send_user_message(&user_message(&input.text, &session_id))
+                .send_user_message(&user_message(&input, &session_id))
                 .await
                 .map_err(|error| {
                     HarnessError::new(
@@ -347,8 +457,8 @@ impl AgentProcess for ClaudeProcess {
                         format!("failed to inject input into the running Session: {error}"),
                     )
                 })?;
-            self.pending
-                .push_back(ProcessEvent::InputAccepted { input: input.id });
+            self.unread
+                .insert(input.id.0, is_slash_command(&input.text));
             return Ok(());
         }
 
@@ -458,6 +568,7 @@ impl ClaudeProcess {
             let handle = self.handle.as_mut()?;
             match handle.messages.recv().await {
                 Some(Ok(msg)) => self.absorb(msg),
+                Some(Err(_)) | None if self.terminate() => {}
                 Some(Err(error)) => {
                     return Some(ProcessEvent::Terminated {
                         termination: ProcessTermination::Failed(classify::classify_stream_error(

@@ -179,6 +179,9 @@ pub enum SdkMessage {
     /// type: "`prompt_suggestion`" — sent after `result` under
     /// `--prompt-suggestions`
     PromptSuggestion(PromptSuggestionMessage),
+    /// type: "`command_lifecycle`" — where a user message sent with a `uuid`
+    /// is in the CLI's queue
+    PromptLifecycle(PromptLifecycleMessage),
 }
 
 impl SdkMessage {
@@ -256,6 +259,8 @@ impl SdkMessage {
                 .map(SdkMessage::ToolUseSummary),
             "prompt_suggestion" => try_deser::<PromptSuggestionMessage>(value, "prompt_suggestion")
                 .map(SdkMessage::PromptSuggestion),
+            "command_lifecycle" => try_deser::<PromptLifecycleMessage>(value, "command_lifecycle")
+                .map(SdkMessage::PromptLifecycle),
             _ => None,
         }
     }
@@ -660,6 +665,30 @@ pub struct ToolUseSummaryMessage {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct PromptSuggestionMessage {
     pub suggestion: String,
+}
+
+/// One step of a user message through the CLI's queue.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PromptLifecycleMessage {
+    /// The `uuid` the user message was sent with.
+    pub command_uuid: String,
+    pub state: PromptState,
+}
+
+/// Where a user message is in the CLI's queue.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PromptState {
+    /// Held back; the model has not seen it.
+    Queued,
+    /// Taken into the conversation: the next model request carries it.
+    Started,
+    /// The turn that took it ended.
+    Completed,
+    /// Any other end, such as `cancelled`, `discarded` or `refused`: the CLI
+    /// dropped it.
+    #[serde(other)]
+    Dropped,
 }
 
 #[cfg(test)]

@@ -10,13 +10,28 @@ use crate::api::control::{
     ControlResponseEnvelope, ControlResponseInner, ControlResponsePayload,
     IncomingControlRequestInner, RawStdoutMessage,
 };
-use crate::api::messages::SdkMessage;
+use crate::api::messages::{PromptState, ResultMessage, SdkMessage};
 use crate::api::permissions::{PermissionContext, PermissionHandler, PermissionResult};
 use crate::error::{Result, SdkError};
 use crate::session_cost::SessionCost;
 use crate::transport::{StdinWriter, Transport};
 
 use super::request_tracker::{ControlErrorInfo, RequestTracker};
+use super::unread_prompts::UnreadPrompts;
+
+/// How long the CLI gets after a `result` to take a message it still holds. It
+/// takes one within milliseconds, so a longer silence means it never will.
+const UNREAD_PROMPT_WAIT: Duration = Duration::from_secs(10);
+
+/// How long the CLI gets to report the rest of the messages it takes at once.
+const TAKEN_TOGETHER: Duration = Duration::from_millis(250);
+
+/// What the CLI is doing when its stream ends.
+enum AtEnd {
+    Idle,
+    /// It went on to a message it took after a failed `result`.
+    Working,
+}
 
 /// Spawns a background task that reads from the subprocess transport, routes
 /// messages to the consumer channel, and dispatches control requests.
@@ -37,6 +52,7 @@ impl Orchestrator {
         cancellation_token: CancellationToken,
         mut session_cost: SessionCost,
         prompt_suggestion_wait: Option<Duration>,
+        unread: UnreadPrompts,
     ) -> JoinHandle<()> {
         tokio::spawn(async move {
             let result = Self::run_loop(
@@ -48,6 +64,7 @@ impl Orchestrator {
                 &cancellation_token,
                 &mut session_cost,
                 prompt_suggestion_wait,
+                &unread,
             )
             .await;
             session_cost.mark_exiting();
@@ -69,12 +86,18 @@ impl Orchestrator {
             }
 
             let shutdown_reason = match &result {
-                Ok(()) => "completed",
+                Ok(_) => "completed",
                 Err(SdkError::Cancelled) => "cancelled",
                 Err(_) => "error",
             };
 
-            transport.close().await;
+            // Left to finish, the CLI would answer a message the caller sends
+            // again, or leaves to the retry of a failed turn.
+            if unread.close() || matches!(&result, Ok(AtEnd::Working)) {
+                transport.kill().await;
+            } else {
+                transport.close().await;
+            }
             // Only now has the CLI written the `cost-state` a resume restores.
             drop(session_cost);
 
@@ -82,9 +105,9 @@ impl Orchestrator {
         })
     }
 
-    /// Route stdout until EOF or the `result`. With `prompt_suggestion_wait`
-    /// set, the stream outlives the `result` by that long, carrying only the
-    /// `prompt_suggestion` the CLI generates after it.
+    /// Route stdout until EOF or the `result`, plus `prompt_suggestion_wait` for
+    /// the `prompt_suggestion` after it. A `result` that leaves a message unread
+    /// is not the last: see `QueryHandle::send_user_message`.
     #[expect(
         clippy::too_many_arguments,
         reason = "each argument is a separate handle the read loop owns; a struct would only relocate the arity"
@@ -98,10 +121,14 @@ impl Orchestrator {
         cancellation_token: &CancellationToken,
         session_cost: &mut SessionCost,
         prompt_suggestion_wait: Option<Duration>,
-    ) -> Result<()> {
+        unread: &UnreadPrompts,
+    ) -> Result<AtEnd> {
         // Set once the `result` is delivered: the instant the stream ends
         // without a suggestion.
         let mut suggestion_deadline: Option<Instant> = None;
+        // Set while a `result` waits for the CLI to take an unread message.
+        let mut unread_deadline: Option<Instant> = None;
+        let mut failed = false;
         loop {
             let msg = tokio::select! {
                 result = transport.read_message() => result?,
@@ -110,13 +137,17 @@ impl Orchestrator {
                 }
                 () = sleep_until_some(suggestion_deadline) => {
                     debug!("No prompt suggestion before the wait ran out — ending message stream");
-                    return Ok(());
+                    return Ok(AtEnd::Idle);
+                }
+                () = sleep_until_some(unread_deadline) => {
+                    warn!("The CLI never took a message sent during the turn — ending message stream");
+                    return Ok(if failed { AtEnd::Working } else { AtEnd::Idle });
                 }
             };
 
             let Some(msg) = msg else {
                 info!("Transport EOF — orchestrator exiting");
-                return Ok(());
+                return Ok(AtEnd::Idle);
             };
 
             match msg {
@@ -129,14 +160,47 @@ impl Orchestrator {
                         );
                         continue;
                     }
+                    if let SdkMessage::PromptLifecycle(lifecycle) = &sdk_msg {
+                        unread.observe(lifecycle);
+                        if lifecycle.state == PromptState::Started {
+                            unread_deadline = failed.then(|| Instant::now() + TAKEN_TOGETHER);
+                        }
+                    } else if failed {
+                        debug!("Message after a failed result — dropped");
+                        continue;
+                    }
                     session_cost.observe(&mut sdk_msg);
+                    // Decided before the message is forwarded: a send the caller
+                    // makes on seeing the `result` must find the stream closed.
                     let is_result = matches!(&sdk_msg, SdkMessage::Result(_));
+                    // The CLI takes an unread message after a failure too, too
+                    // soon for a kill to prevent. The caller has to hear of it:
+                    // sent again, the message would be answered twice.
+                    failed |= is_result
+                        && !matches!(
+                            &sdk_msg,
+                            SdkMessage::Result(ResultMessage::Success(success)) if !success.is_error
+                        );
+                    let awaits_unread = is_result
+                        && if failed {
+                            unread.close()
+                        } else {
+                            !unread.close_if_read()
+                        };
                     if message_tx.send(Ok(sdk_msg)).await.is_err() {
                         warn!("Consumer dropped — orchestrator exiting");
-                        return Ok(());
+                        return Ok(AtEnd::Idle);
                     }
                     if is_suggestion && suggestion_deadline.is_some() {
-                        return Ok(());
+                        return Ok(AtEnd::Idle);
+                    }
+                    // Taken after a failure, or dropped: nothing to wait for.
+                    if unread_deadline.is_some() && unread.close_if_read() {
+                        return Ok(if failed { AtEnd::Working } else { AtEnd::Idle });
+                    }
+                    if awaits_unread {
+                        unread_deadline = Some(Instant::now() + UNREAD_PROMPT_WAIT);
+                        continue;
                     }
                     if is_result {
                         if let Some(wait) = prompt_suggestion_wait {
@@ -144,7 +208,7 @@ impl Orchestrator {
                             continue;
                         }
                         info!("Result message delivered — ending message stream");
-                        return Ok(()); // Drops message_tx → recv() returns None naturally
+                        return Ok(AtEnd::Idle); // Drops message_tx → recv() returns None naturally
                     }
                 }
                 RawStdoutMessage::IncomingControlRequest {

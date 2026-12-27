@@ -14,6 +14,7 @@ use crate::api::permissions::PermissionMode;
 use crate::error::{Result, SdkError};
 use crate::protocol::orchestrator::Orchestrator;
 use crate::protocol::request_tracker::RequestTracker;
+use crate::protocol::unread_prompts::UnreadPrompts;
 use crate::session_cost::SessionCost;
 use crate::transport::{ChildStdinWriter, StdinWriter, SubprocessTransport};
 
@@ -30,13 +31,16 @@ pub struct QueryHandle {
     stdin_writer: Arc<dyn StdinWriter>,
     request_tracker: Arc<Mutex<RequestTracker>>,
     cancellation_token: CancellationToken,
+    unread: UnreadPrompts,
 }
 
 impl QueryHandle {
-    /// Interrupt the current turn.
+    /// Interrupt the current turn, dropping the messages the CLI has not taken.
     pub async fn interrupt(&self) -> Result<()> {
-        self.send_control_request(OutgoingControlRequest::Interrupt)
-            .await?;
+        self.send_control_request(OutgoingControlRequest::Interrupt {
+            cancel_queued: true,
+        })
+        .await?;
         Ok(())
     }
 
@@ -97,7 +101,10 @@ impl QueryHandle {
         Ok(())
     }
 
-    /// Send a user message to the CLI.
+    /// Send a user message to the CLI. With a `uuid`, the stream outlives a
+    /// successful `result` until the message is answered, a failed one until it
+    /// is taken (`SdkMessage::PromptLifecycle`), and a send after the last
+    /// `result` fails with `TransportClosed`.
     pub async fn send_user_message(&self, message: &UserMessage) -> Result<()> {
         // The CLI expects `type: "user"` at the top level, but UserMessage
         // doesn't include it. Merge it into the serialized JSON.
@@ -113,7 +120,17 @@ impl QueryHandle {
             flatten_content_to_string(obj);
         }
         let json = serde_json::to_string(&value)?;
-        self.stdin_writer.write_json_line(&json).await
+        let Some(uuid) = &message.uuid else {
+            return self.stdin_writer.write_json_line(&json).await;
+        };
+        if !self.unread.sending(uuid) {
+            return Err(SdkError::TransportClosed);
+        }
+        let written = self.stdin_writer.write_json_line(&json).await;
+        if written.is_err() {
+            self.unread.not_sent(uuid);
+        }
+        written
     }
 
     /// Close the query and terminate the subprocess.
@@ -185,6 +202,7 @@ pub async fn query(prompt: &str, options: ClaudeOptions) -> Result<QueryHandle> 
 
     let (message_tx, message_rx) = mpsc::channel(CHANNEL_CAPACITY);
     let request_tracker = Arc::new(Mutex::new(RequestTracker::new()));
+    let unread = UnreadPrompts::default();
 
     let orchestrator_handle = Orchestrator::spawn(
         Box::new(transport),
@@ -195,6 +213,7 @@ pub async fn query(prompt: &str, options: ClaudeOptions) -> Result<QueryHandle> 
         cancellation_token.clone(),
         session_cost,
         options.prompt_suggestion_wait,
+        unread.clone(),
     );
 
     let init_request = build_initialize_request(&options);
@@ -296,6 +315,7 @@ pub async fn query(prompt: &str, options: ClaudeOptions) -> Result<QueryHandle> 
         stdin_writer,
         request_tracker,
         cancellation_token,
+        unread,
     })
 }
 
@@ -316,6 +336,7 @@ pub async fn query_streaming(options: ClaudeOptions) -> Result<QueryHandle> {
 
     let (message_tx, message_rx) = mpsc::channel(CHANNEL_CAPACITY);
     let request_tracker = Arc::new(Mutex::new(RequestTracker::new()));
+    let unread = UnreadPrompts::default();
 
     let orchestrator_handle = Orchestrator::spawn(
         Box::new(transport),
@@ -326,6 +347,7 @@ pub async fn query_streaming(options: ClaudeOptions) -> Result<QueryHandle> {
         cancellation_token.clone(),
         session_cost,
         options.prompt_suggestion_wait,
+        unread.clone(),
     );
 
     let init_request = build_initialize_request(&options);
@@ -412,6 +434,7 @@ pub async fn query_streaming(options: ClaudeOptions) -> Result<QueryHandle> {
         stdin_writer,
         request_tracker,
         cancellation_token,
+        unread,
     })
 }
 

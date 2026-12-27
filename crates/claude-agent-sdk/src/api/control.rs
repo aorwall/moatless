@@ -104,9 +104,10 @@ pub enum OutgoingControlRequest {
         #[serde(rename = "appendSystemPrompt")]
         append_system_prompt: Option<String>,
     },
-    /// Interrupt the current turn.
+    /// Interrupt the current turn. Without `cancel_queued` the CLI goes on to
+    /// run the messages still in its queue.
     #[serde(rename = "interrupt")]
-    Interrupt,
+    Interrupt { cancel_queued: bool },
     /// Change the permission mode.
     #[serde(rename = "set_permission_mode")]
     SetPermissionMode { mode: PermissionMode },
@@ -504,7 +505,9 @@ mod tests {
 
     #[test]
     fn serialize_interrupt_request() {
-        let req = OutgoingControlRequest::Interrupt;
+        let req = OutgoingControlRequest::Interrupt {
+            cancel_queued: true,
+        };
         let envelope = ControlRequestEnvelope {
             msg_type: "control_request".to_string(),
             request_id: "sdk-2".to_string(),
@@ -513,6 +516,7 @@ mod tests {
 
         let json = serde_json::to_value(&envelope).unwrap();
         assert_eq!(json["request"]["subtype"], "interrupt");
+        assert_eq!(json["request"]["cancel_queued"], true);
     }
 
     #[test]

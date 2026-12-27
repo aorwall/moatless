@@ -403,7 +403,7 @@ impl TrajectoryRecorder {
                 });
                 None
             }
-            Signal::InputAccepted { input } => {
+            Signal::InputAccepted { input } | Signal::InputRead { input, .. } => {
                 self.events.push(TrajectoryEvent::InputAccepted {
                     elapsed_ms,
                     input_id: input.0,

@@ -958,6 +958,18 @@ of its own.
 | `moat send --user` refuses `--file` | `crates/cli/src/commands/send.rs::run` and `SendDmRequest`, which carries no `file_ids` | When someone needs to DM a file by login instead of `--to dm:<id>` |
 | A large upload fails with a bare 500 | `crates/cli/src/commands/input.rs::upload_files` against the upload endpoint; a 4.5 MB CSV failed, a 1.9 MB zip did not | When a user needs to send a file over a few MB. Find the limit and answer 413 with it |
 
+## Messages sent into a running turn
+
+Claude reports when it reads such a message (`Signal::InputRead`), and only then
+is it acknowledged. These are the cases that rule does not reach.
+
+| Deferred | Anchor | Entry condition |
+|---|---|---|
+| Codex and ACP acknowledge a message they may not have read | `crates/sandbox/src/agent/harness/codex/process.rs::CodexProcess` and `crates/sandbox/src/agent/harness/acp/process.rs::AcpProcess` report `InputAccepted` when the message is written, and `coordinator/seam.rs::Coordinator` acks it on the next output. Codex always reads it before the turn ends, but a Stop or a crash during the tool call before that read loses it | When a Codex or ACP message is reported lost after a Stop or a crash, or when either protocol reports that it read one |
+| Pi and mini-swe-agent can take a message twice | `crates/sandbox/src/agent/harness/pi/process.rs::PiProcess::observe` and `crates/sandbox/src/agent/harness/mini_swe/process.rs::MiniSweProcess::observe` report `InputAccepted` at the read, which the coordinator acks only on later output, so a Stop or a failure between the two redelivers it | When either harness is next edited: report `InputRead` for an injected input |
+| An open question acknowledges a message Claude has not read | `crates/sandbox/src/agent/coordinator/seam.rs::Coordinator::release_unread_inputs`. The answer to the question needs the dispatch lock the message holds until its ack. A Stop, a failed turn or a crash before the answer loses the message | When a prompt answer can be delivered while another message is unacknowledged |
+| A Stop or a failure during the answer to such a message drops the cost of the answer before it | `crates/sandbox/src/agent/harness/claude/process.rs::ClaudeProcess` holds the finished answer's totals in `answered`, and `crates/sandbox/src/agent/harness/signal.rs::Outcome` carries totals only on `Completed`. The CLI's `cost-state` includes them, so the next Turn nets them out and no Turn reports them | When `Cancelled` and `Failed` report totals, which every stopped or failed Turn lacks today |
+
 ## Silent agent turns
 
 | Deferred | Anchor | Entry condition |

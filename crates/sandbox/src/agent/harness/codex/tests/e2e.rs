@@ -173,7 +173,7 @@ async fn collect_turn(harness: &mut HarnessRuntime, mid_turn: Option<(&str, &str
                     log.cause = Some(id);
                 }
             }
-            Signal::InputAccepted { input } => {
+            Signal::InputAccepted { input } | Signal::InputRead { input, .. } => {
                 eprintln!("INPUT ACCEPTED {}", input.0);
                 log.accepted.push(input);
             }

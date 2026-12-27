@@ -183,7 +183,12 @@ impl SubprocessTransport {
             }
         }
 
-        // Step 3: Send SIGTERM (Unix only; on other platforms skip to SIGKILL)
+        self.kill().await;
+    }
+
+    /// End the subprocess now: SIGTERM, wait, SIGKILL as the last resort.
+    pub(crate) async fn kill(&mut self) {
+        // Unix only; other platforms skip to SIGKILL.
         #[cfg(unix)]
         {
             if let Some(pid) = self.child.id() {
@@ -653,6 +658,12 @@ fn log_sdk_message(msg: &SdkMessage) {
         SdkMessage::ToolUseSummary(m) => {
             debug!("CLI stdout: tool_use_summary {}", truncate(&m.summary, 120));
         }
+        SdkMessage::PromptLifecycle(m) => {
+            debug!(
+                "CLI stdout: command_lifecycle uuid={} state={:?}",
+                m.command_uuid, m.state
+            );
+        }
         SdkMessage::PromptSuggestion(m) => {
             debug!(
                 "CLI stdout: prompt_suggestion {}",
@@ -901,6 +912,10 @@ impl Transport for SubprocessTransport {
 
     async fn close(&mut self) {
         self.close().await;
+    }
+
+    async fn kill(&mut self) {
+        self.kill().await;
     }
 }
 

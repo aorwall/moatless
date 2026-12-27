@@ -50,6 +50,13 @@ pub(crate) enum ProcessEvent {
     /// with no intervening acceptance it opens that execution; when it arrives
     /// while an execution is already active it is injected into that execution.
     InputAccepted { input: InputId },
+    /// The process took an injected input into the conversation, reported in
+    /// place of `InputAccepted` by a harness that can tell. See
+    /// [`Signal::InputRead`](super::signal::Signal::InputRead).
+    InputRead {
+        input: InputId,
+        follows_answer: bool,
+    },
     /// One native content block.
     Block(CanonicalContentBlock),
     /// Liveness / tool progress.
@@ -83,9 +90,8 @@ pub(crate) trait AgentProcess: Send {
     /// failed terminal (after execution start).
     async fn submit(&mut self, input: Input) -> Result<(), HarnessError>;
 
-    /// Whether input submitted while an execution is already active is
-    /// injected into that execution (bare `InputAccepted`) rather than
-    /// waiting for a later one.
+    /// Whether input submitted while an execution is active is injected into it
+    /// (`InputAccepted` or `InputRead`) rather than waiting for a later one.
     ///
     /// Consulted only by the one-execution-per-process driver; a process
     /// that opens a fresh execution per submit must leave this `false`.
