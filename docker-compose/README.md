@@ -300,6 +300,8 @@ working default; `crates/core/src/config.rs` is where they are read.
 | `SESSION_COOKIE_NAME` | `moatless_session` | all | Name of the browser session cookie. |
 | `SSE_BROADCAST_CAPACITY` | `4096` | all | Buffer size of the server-sent-events fan-out channel. |
 | `T3_UI_RPC_CLIPROXY_LABEL` | `CLIProxyAPI` | T3 Code | Label T3 Code shows for the CLIProxyAPI usage-limit source. |
+| `T3_UI_RPC_DIAGNOSE_ADMIN_WORKSPACE` | unset | T3 Code | Id of the Workspace an admin's "Diagnose a problem" thread runs in, instead of the one below. |
+| `T3_UI_RPC_DIAGNOSE_WORKSPACE` | unset | T3 Code | Id of the Workspace a "Diagnose a problem" thread runs in. It should hold the `moatless` and `t3code` repositories. Unset, only an admin is offered it, and only when the variable above is set. |
 | `T3_UI_RPC_LINEAR_DEFAULT_TEAM` | unset | T3 Code | Linear team key listed for a Workspace that declares no `linearTeam`. |
 | `T3_UI_RPC_ORCHESTRATION_PROTOCOL_VERSION` | `1` | T3 Code | `2` also serves orchestration V2 to clients that ask for it; any value other than `1` or `2` fails startup. |
 | `T3_UI_RPC_SCRATCH_WORKSPACE` | unset | T3 Code | Id of the Workspace a thread with no project runs in. |

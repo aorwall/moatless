@@ -2,6 +2,8 @@
 
 use crate::authentication::viewer_scope;
 use crate::config::T3_CLIENT_CONTRACT_VERSION;
+use crate::diagnose;
+use crate::diagnose::PrepareTriageInput;
 use crate::git_actions;
 use crate::oauth::Scope;
 use crate::providers;
@@ -13,6 +15,7 @@ use crate::rpc::envelope::failure_exit;
 use crate::rpc::envelope::success_exit;
 use crate::rpc::envelope::typed_failure_exit;
 use crate::rpc::errors::unsupported_exit_because;
+use crate::rpc::metrics as rpc_metrics;
 use crate::rpc::session::resolve_workspace_skills;
 use crate::rpc::table::MethodTable;
 use crate::rpc::table::Request;
@@ -54,6 +57,11 @@ pub(super) fn server_methods() -> MethodTable {
             "server.getUsageSummary",
             Scope::OrchestrationRead,
             server_get_usage_summary,
+        )
+        .detached(
+            "server.prepareTriage",
+            Scope::OrchestrationOperate,
+            server_prepare_triage,
         )
         .session("server.probe", Scope::OrchestrationRead, server_probe)
         .detached(
@@ -181,6 +189,57 @@ pub(super) async fn server_get_config(request: Request<IgnoredAny>) -> Vec<Value
     vec![success_exit(
         &id,
         server_config(&state, &identity, &snapshots).await,
+    )]
+}
+
+/// `server.prepareTriage`: where a diagnosis runs and the text it starts from.
+/// Creates nothing; the client opens a draft the person sends themselves.
+pub(super) async fn server_prepare_triage(request: Request<PrepareTriageInput>) -> Vec<Value> {
+    let Request {
+        id,
+        payload,
+        state,
+        identity,
+        ..
+    } = request;
+    let viewer = viewer_scope(&identity);
+    let failure = |message: &str| {
+        vec![typed_failure_exit(
+            &id,
+            json!({
+                "_tag": "ServerPrepareTriageError",
+                "cause": { "message": message },
+            }),
+        )]
+    };
+    let configured = &state.rpc.diagnose;
+    let project_id = match diagnose::workspace(state.reads.workspaces(), &viewer, configured).await
+    {
+        Ok(Some(project_id)) => project_id,
+        Ok(None) => {
+            rpc_metrics::refused();
+            return failure("No Workspace you can open is set up for diagnosing problems.");
+        }
+        Err(error) => {
+            warn!(%error, "Failed to list Workspaces for a diagnosis");
+            return failure("Your Workspaces could not be read. Try again.");
+        }
+    };
+    let thread_id = diagnose::nameable_thread(
+        state.reads.conversations(),
+        &viewer,
+        payload.thread_id.as_deref(),
+    )
+    .await;
+    let prompt = diagnose::prompt(
+        &payload,
+        thread_id,
+        T3_CLIENT_CONTRACT_VERSION,
+        state.rpc.backend_commit,
+    );
+    vec![success_exit(
+        &id,
+        json!({ "prompt": prompt, "projectId": project_id }),
     )]
 }
 

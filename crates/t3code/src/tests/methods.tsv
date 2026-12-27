@@ -112,6 +112,7 @@ server.discoverSourceControl	orchestration:read	detached
 server.getConfig	orchestration:read	detached
 server.getSettings	orchestration:read	declared
 server.getUsageSummary	orchestration:read	detached
+server.prepareTriage	orchestration:operate	detached
 server.probe	orchestration:read	session
 server.refreshProviders	orchestration:operate	detached
 server.removeKeybinding	orchestration:operate	declared

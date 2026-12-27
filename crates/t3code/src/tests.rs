@@ -108,6 +108,7 @@ mod attachment_uploads;
 mod attachments;
 mod config;
 mod descriptor;
+mod diagnose;
 mod files;
 mod http_compression;
 mod listing;

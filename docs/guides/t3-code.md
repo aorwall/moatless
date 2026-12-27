@@ -92,6 +92,19 @@ The client and backend must agree on a contract:
 
 The UI shows a "Client and server versions differ" banner when the client is ahead of the backend. Check it before blaming the client for a missing feature. Read `environment.serverVersion` and `capabilities` from `server.getConfig` to confirm.
 
+## Diagnosing a problem from the UI
+
+The command palette's "Diagnose a problem" opens a draft thread that asks an agent to find out why something in Moatless misbehaves. `server.prepareTriage` (`crates/t3code/src/diagnose.rs`) picks the Workspace and writes the draft: the client and backend versions, and the open thread's id when the viewer can read that Task. The agent follows the `diagnose-moatless` skill: it reports the cause and changes nothing until the person approves the report, then fixes it in a pull request.
+
+It is offered only where a Workspace is configured that the viewer can read:
+
+| Helm value | Who runs there |
+| --- | --- |
+| `t3.diagnose.workspace` | Everyone. The Workspace holds the `moatless` and `t3code` repositories. |
+| `t3.diagnose.adminWorkspace` | Admins instead, when set. Point it at a Workspace whose `profile` reads the cluster to give them backend logs, and limit who can read that Workspace to admins: this value only chooses where the palette entry goes. |
+
+The thread runs as the person who started it, so it reads only the Tasks they can.
+
 ## Analytics
 
 Upstream T3 Code collects product usage analytics with PostHog. The T3 server's `AnalyticsService` (`apps/server/src/telemetry/`) posts usage events with a built-in PostHog project key to `https://ingest.t3.codes`. It is on by default and turned off with `T3CODE_TELEMETRY_ENABLED=false` or `DO_NOT_TRACK`.

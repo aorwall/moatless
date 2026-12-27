@@ -497,6 +497,11 @@ impl OtelConfig {
 
 /// The `T3_*` settings.
 fn t3_ui_rpc_from_env(env: &EnvReader) -> T3UiRpcConfig {
+    let workspace_id = |name: &str| {
+        env_opt(name)
+            .map(|id| id.trim().to_string())
+            .filter(|id| !id.is_empty())
+    };
     T3UiRpcConfig {
         enabled: env.flag("T3_UI_RPC_ENABLED", false),
         allowed_origins: moatless_types::auth::parse_allowed_origins(
@@ -506,9 +511,9 @@ fn t3_ui_rpc_from_env(env: &EnvReader) -> T3UiRpcConfig {
         cliproxy_url: env_opt("T3_UI_RPC_CLIPROXY_URL"),
         cliproxy_management_key: env_opt("T3_UI_RPC_CLIPROXY_MANAGEMENT_KEY"),
         cliproxy_label: env_opt("T3_UI_RPC_CLIPROXY_LABEL"),
-        scratch_workspace: env_opt("T3_UI_RPC_SCRATCH_WORKSPACE")
-            .map(|id| id.trim().to_string())
-            .filter(|id| !id.is_empty()),
+        scratch_workspace: workspace_id("T3_UI_RPC_SCRATCH_WORKSPACE"),
+        diagnose_workspace: workspace_id("T3_UI_RPC_DIAGNOSE_WORKSPACE"),
+        diagnose_admin_workspace: workspace_id("T3_UI_RPC_DIAGNOSE_ADMIN_WORKSPACE"),
         linear_default_team: env_opt("T3_UI_RPC_LINEAR_DEFAULT_TEAM")
             .map(|team| team.trim().to_ascii_uppercase())
             .filter(|team| !team.is_empty()),

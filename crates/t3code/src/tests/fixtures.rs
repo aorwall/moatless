@@ -1021,6 +1021,8 @@ fn state_from(
             attachment_uploads: true,
             usage_limit_sources: false,
             scratch_workspace: None,
+            diagnose: crate::diagnose::DiagnoseWorkspaces::default(),
+            backend_commit: None,
             linear_default_team: None,
         }),
         environment: Arc::new(stub_identity()),

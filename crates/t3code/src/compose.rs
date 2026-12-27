@@ -89,6 +89,7 @@ pub async fn mount(
         secret_requests,
         viewer_settings,
         otlp_traces_enabled,
+        backend_commit,
         frontend_url,
         client_traces_http,
         usage_limits_http,
@@ -100,6 +101,11 @@ pub async fn mount(
     let config = UiRpcConfig {
         environment_id: environment_id(&environment),
         scratch_workspace: settings.scratch_workspace,
+        diagnose: crate::diagnose::DiagnoseWorkspaces {
+            everyone: settings.diagnose_workspace,
+            admins: settings.diagnose_admin_workspace,
+        },
+        backend_commit,
         linear_default_team: settings.linear_default_team,
         allowed_origins: settings.allowed_origins,
         otlp_traces_enabled,
@@ -356,6 +362,8 @@ pub struct UiRpcDependencies {
     /// configured — see `config::OtelConfig`), reported to the client as
     /// `observability.otlpTracesEnabled`.
     pub otlp_traces_enabled: bool,
+    /// The commit this backend was built from; `None` for a local build.
+    pub backend_commit: Option<&'static str>,
     /// This deployment's own web address (`config.frontend_url`), for the link
     /// a Task origin carries back to this deployment.
     pub frontend_url: String,

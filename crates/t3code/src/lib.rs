@@ -24,6 +24,7 @@ mod commands;
 mod compose;
 mod config;
 pub(crate) mod dao;
+mod diagnose;
 mod feed;
 pub mod files;
 mod git_actions;

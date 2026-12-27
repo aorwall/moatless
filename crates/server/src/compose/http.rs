@@ -146,6 +146,7 @@ pub(crate) async fn ui_rpc(
                 codex: Some(config.sandbox.default_codex_model.clone()),
             },
             otlp_traces_enabled: config.otel.otlp_endpoint.is_some(),
+            backend_commit: option_env!("GITHUB_SHA"),
             frontend_url: config.auth.frontend_url.clone(),
             client_traces_http: config.http.client_traces,
             usage_limits_http: config.http.usage_limits,

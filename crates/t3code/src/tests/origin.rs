@@ -47,6 +47,8 @@ fn enabled_configuration_requires_an_origin() {
         attachment_uploads: true,
         usage_limit_sources: false,
         scratch_workspace: None,
+        diagnose: crate::diagnose::DiagnoseWorkspaces::default(),
+        backend_commit: None,
         linear_default_team: None,
     };
     assert!(config.validate().is_err());

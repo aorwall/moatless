@@ -82,6 +82,14 @@ t3:
   # a WebSocket ticket. This admits a socket and nothing more: an origin that must
   # also write goes in `auth.csrfTrustedOrigins`, exactly and by name.
   extraAllowedOrigins: []
+  # -- Workspace ids the command palette's "Diagnose a problem" runs in. Each
+  # should hold the moatless and t3code repositories. Both empty hides it.
+  diagnose:
+    # -- Runs every person's diagnosis.
+    workspace: ""
+    # -- Runs an admin's instead, so it can name a Workspace whose `profile`
+    # reads the cluster. A non-admin's never runs here.
+    adminWorkspace: ""
   # -- Resources for the T3 SPA pod
   resources: {}
   # -- Pod-level security context for the T3 SPA.

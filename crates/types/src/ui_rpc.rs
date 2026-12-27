@@ -71,6 +71,13 @@ pub struct T3UiRpcConfig {
     /// `T3_UI_RPC_SCRATCH_WORKSPACE`: the id of the Workspace a thread with no
     /// project runs in. Unset, a viewer's only readable blank Workspace is it.
     pub scratch_workspace: Option<String>,
+    /// `T3_UI_RPC_DIAGNOSE_WORKSPACE`: the id of the Workspace "Diagnose a
+    /// problem" runs in, holding the `moatless` and `t3code` repositories.
+    /// Unset, only an admin with the one below is offered it.
+    pub diagnose_workspace: Option<String>,
+    /// `T3_UI_RPC_DIAGNOSE_ADMIN_WORKSPACE`: the one an admin's diagnosis runs
+    /// in instead, whose sandbox profile may read the cluster.
+    pub diagnose_admin_workspace: Option<String>,
     /// `T3_UI_RPC_LINEAR_DEFAULT_TEAM`: the Linear team key (`SP`) a Workspace
     /// declaring no `linearTeam` lists issues for. Unset, such a Workspace has
     /// no Linear team.
@@ -90,6 +97,8 @@ impl fmt::Debug for T3UiRpcConfig {
             )
             .field("cliproxy_label", &self.cliproxy_label)
             .field("scratch_workspace", &self.scratch_workspace)
+            .field("diagnose_workspace", &self.diagnose_workspace)
+            .field("diagnose_admin_workspace", &self.diagnose_admin_workspace)
             .field("linear_default_team", &self.linear_default_team)
             .finish()
     }

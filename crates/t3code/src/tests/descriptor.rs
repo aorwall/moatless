@@ -191,6 +191,8 @@ fn a_deployment_that_cannot_sign_an_upload_url_omits_both_keys() {
         attachment_uploads: false,
         usage_limit_sources: false,
         scratch_workspace: None,
+        diagnose: crate::diagnose::DiagnoseWorkspaces::default(),
+        backend_commit: None,
         linear_default_team: None,
     };
     let capabilities = &descriptor(&config)["capabilities"];
@@ -212,6 +214,8 @@ fn a_deployment_with_a_hub_declares_the_usage_limit_source_capability() {
         attachment_uploads: false,
         usage_limit_sources: true,
         scratch_workspace: None,
+        diagnose: crate::diagnose::DiagnoseWorkspaces::default(),
+        backend_commit: None,
         linear_default_team: None,
     };
 
@@ -232,6 +236,8 @@ fn the_descriptor_reports_the_contract_version_the_code_implements() {
         attachment_uploads: true,
         usage_limit_sources: false,
         scratch_workspace: None,
+        diagnose: crate::diagnose::DiagnoseWorkspaces::default(),
+        backend_commit: None,
         linear_default_team: None,
     };
 
@@ -257,6 +263,8 @@ fn the_descriptor_declares_the_protocol_and_server_resolved_context() {
         attachment_uploads: false,
         usage_limit_sources: false,
         scratch_workspace: None,
+        diagnose: crate::diagnose::DiagnoseWorkspaces::default(),
+        backend_commit: None,
         linear_default_team: None,
     };
     let descriptor = descriptor(&config);

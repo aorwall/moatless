@@ -326,6 +326,8 @@ and fails its CSRF check without it.
 | `t3.image.tag` | Image tag | `latest` |
 | `t3.replicaCount` | Number of T3 SPA replicas | `1` |
 | `t3.extraAllowedOrigins` | Extra origins allowed to open the backend WebSocket | `[]` |
+| `t3.diagnose.workspace` | Workspace id "Diagnose a problem" runs in; empty hides it from everyone but admins with the next value | `""` |
+| `t3.diagnose.adminWorkspace` | Workspace id an admin's diagnosis runs in instead | `""` |
 
 `t3.extraAllowedOrigins` is only needed for a client served from another host —
 a desktop or mobile build pointed at this deployment. The origin T3 is served

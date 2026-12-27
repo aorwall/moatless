@@ -275,6 +275,14 @@ spec:
             # derived, not configured — see the t3Origin helper.
             - name: T3_UI_RPC_ALLOWED_ORIGINS
               value: {{ concat (list (include "moatless.t3Origin" .)) .Values.t3.extraAllowedOrigins | join "," | quote }}
+            {{- with .Values.t3.diagnose.workspace }}
+            - name: T3_UI_RPC_DIAGNOSE_WORKSPACE
+              value: {{ . | quote }}
+            {{- end }}
+            {{- with .Values.t3.diagnose.adminWorkspace }}
+            - name: T3_UI_RPC_DIAGNOSE_ADMIN_WORKSPACE
+              value: {{ . | quote }}
+            {{- end }}
             {{- if .Values.cliproxy.enabled }}
             # Quota for the T3 client's Usage -> Limits view. The backend reads
             # the hub because the T3 client has no server of its own here: the

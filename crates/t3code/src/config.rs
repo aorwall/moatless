@@ -1,3 +1,4 @@
+use crate::diagnose::DiagnoseWorkspaces;
 use moatless_core::change_feed::listing::EnvironmentIdentity;
 use moatless_types::agent::Harness;
 use moatless_types::auth::AllowedOrigin;
@@ -36,6 +37,9 @@ pub(crate) struct UiRpcConfig {
     /// See [`moatless_types::ui_rpc::T3UiRpcConfig::scratch_workspace`] and
     /// [`crate::scratch`].
     pub(crate) scratch_workspace: Option<String>,
+    pub(crate) diagnose: DiagnoseWorkspaces,
+    /// The commit this backend was built from; `None` for a local build.
+    pub(crate) backend_commit: Option<&'static str>,
     /// See [`moatless_types::ui_rpc::T3UiRpcConfig::linear_default_team`].
     pub(crate) linear_default_team: Option<String>,
 }

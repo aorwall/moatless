@@ -3,6 +3,7 @@ use crate::authentication::viewer_scope;
 use crate::config::T3_CLIENT_CONTRACT_VERSION;
 use crate::config::T3_ENVIRONMENT_LABEL;
 use crate::config::UiRpcConfig;
+use crate::diagnose;
 use crate::oauth;
 use crate::providers;
 use crate::review;
@@ -12,6 +13,7 @@ use moatless_types::ui_rpc::UiRpcAuthIdentity;
 use moatless_types::ui_rpc::UiRpcAuthMethod;
 use serde_json::Value;
 use serde_json::json;
+use tracing::warn;
 
 /// Client surfaces this server cannot back, by the web client's `FeatureName`
 /// in `apps/web/src/fork/features.ts`; the client hides each one listed. Drop a
@@ -334,6 +336,19 @@ pub(crate) async fn server_config(
     .await
     {
         config["scratchWorkspaceRoot"] = json!(scratch::scratch_root(&workspace_id));
+    }
+    // Set per viewer rather than in `descriptor`: it depends on which
+    // Workspaces they may read.
+    match diagnose::workspace(
+        state.reads.workspaces(),
+        &viewer_scope(identity),
+        &state.rpc.diagnose,
+    )
+    .await
+    {
+        Ok(Some(_)) => config["environment"]["capabilities"]["triage"] = json!(true),
+        Ok(None) => {}
+        Err(error) => warn!(%error, "Failed to list Workspaces for a diagnosis"),
     }
     config
 }
