@@ -492,10 +492,7 @@ impl Lifecycle {
 
     #[tracing::instrument(skip_all, fields(task_id = %task_id, op = "start"))]
     async fn op_start(self, task_id: TaskId) -> Result<LifecycleOutcome, LifecycleError> {
-        let intent = self.require_intent(&task_id).await?;
-        let _guard = self
-            .acquire(&intent.sandbox_id, OperationKind::Start)
-            .await?;
+        let (_guard, intent) = self.lock_intent(&task_id, OperationKind::Start).await?;
         Self::guard_toward_running(&task_id, OperationKind::Start, &intent)?;
         self.run_toward_running(&task_id, OperationKind::Start, &intent)
             .await
@@ -507,8 +504,7 @@ impl Lifecycle {
         task_id: TaskId,
         kind: OperationKind,
     ) -> Result<LifecycleOutcome, LifecycleError> {
-        let intent = self.require_intent(&task_id).await?;
-        let _guard = self.acquire(&intent.sandbox_id, kind).await?;
+        let (_guard, intent) = self.lock_intent(&task_id, kind).await?;
         Self::guard_toward_running(&task_id, kind, &intent)?;
         self.run_toward_running(&task_id, kind, &intent).await
     }
@@ -519,10 +515,7 @@ impl Lifecycle {
         task_id: TaskId,
         reason: SandboxStopReason,
     ) -> Result<LifecycleOutcome, LifecycleError> {
-        let intent = self.require_intent(&task_id).await?;
-        let _guard = self
-            .acquire(&intent.sandbox_id, OperationKind::Stop)
-            .await?;
+        let (_guard, intent) = self.lock_intent(&task_id, OperationKind::Stop).await?;
         // stop is permitted in every status (idempotent for Closed).
         self.run_stop(&task_id, &intent, reason).await
     }
@@ -533,10 +526,7 @@ impl Lifecycle {
         task_id: TaskId,
         retention: ArchiveRetention,
     ) -> Result<LifecycleOutcome, LifecycleError> {
-        let intent = self.require_intent(&task_id).await?;
-        let _guard = self
-            .acquire(&intent.sandbox_id, OperationKind::Remove)
-            .await?;
+        let (_guard, intent) = self.lock_intent(&task_id, OperationKind::Remove).await?;
         // remove is permitted in every status.
         self.run_remove(&task_id, &intent, retention).await
     }
@@ -553,13 +543,9 @@ impl Lifecycle {
         // it, and reusing the kind keeps it mutually exclusive with every other
         // operation without adding a variant that the event, marker, classify
         // and reconciler paths would each have to learn.
-        let intent = self.require_intent(&task_id).await?;
-        let _guard = self
-            .acquire(&intent.sandbox_id, OperationKind::Stop)
-            .await?;
+        let (_guard, intent) = self.lock_intent(&task_id, OperationKind::Stop).await?;
 
-        // Intent is re-read under the lock on purpose: the caller decided this
-        // Task was cold from a snapshot taken before the lock, and a start in
+        // The caller decided this Task was cold before the lock, and a start in
         // between makes the volume live again.
         if intent.desired_state != SandboxDesiredState::Stopped
             || intent.status == TaskStatus::Closed
@@ -682,7 +668,22 @@ impl Lifecycle {
 
     // ---- Shared helpers ----
 
-    pub(super) async fn acquire(
+    /// Take the lock of the Task's Sandbox and read the intent under it.
+    ///
+    /// The read before the lock only names it, as a Task never changes Sandbox.
+    /// Its intent is dropped: the previous holder may have changed it.
+    pub(super) async fn lock_intent(
+        &self,
+        task_id: &TaskId,
+        kind: OperationKind,
+    ) -> Result<(Box<dyn LockGuard>, TaskIntent), LifecycleError> {
+        let sandbox_id = self.require_intent(task_id).await?.sandbox_id;
+        let guard = self.acquire(&sandbox_id, kind).await?;
+        let intent = self.require_intent(task_id).await?;
+        Ok((guard, intent))
+    }
+
+    async fn acquire(
         &self,
         sandbox_id: &SandboxId,
         kind: OperationKind,

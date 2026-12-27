@@ -107,9 +107,7 @@ async fn unpresignable_rescue_keeps_the_volume() {
 }
 
 #[tokio::test]
-async fn a_restarted_task_is_not_reclaimed() {
-    // The caller decided this Task was cold from a pre-lock snapshot; the
-    // intent re-read under the lock is what actually protects a live volume.
+async fn a_running_task_is_not_reclaimed() {
     let h = harness(open_running());
     let archive = RecordingArchive::heading(h.log.clone(), Ok(Some(fixed_now())));
     let out = with_archive(&h, archive)

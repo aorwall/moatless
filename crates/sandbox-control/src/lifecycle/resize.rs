@@ -170,8 +170,7 @@ impl Lifecycle {
         request: ResizeRequest,
     ) -> Result<ResizeOutcome, ResizeError> {
         let kind = OperationKind::Redeploy;
-        let intent = self.require_intent(&task_id).await?;
-        let _guard = self.acquire(&intent.sandbox_id, kind).await?;
+        let (_guard, intent) = self.lock_intent(&task_id, kind).await?;
         Self::guard_toward_running(&task_id, kind, &intent)?;
 
         let view = self.resize_view(&task_id, &intent.sandbox_id).await?;

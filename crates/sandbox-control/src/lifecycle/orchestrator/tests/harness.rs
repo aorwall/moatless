@@ -567,6 +567,28 @@ impl LifecycleLock for FlakyLock {
     }
 }
 
+/// A lock whose previous holder left `intent` behind, or deleted the Task when
+/// `None`, before releasing it.
+struct LockAfter {
+    store: Arc<InMemoryLifecycleDao>,
+    intent: Option<TaskIntent>,
+}
+#[async_trait]
+impl LifecycleLock for LockAfter {
+    async fn try_acquire(
+        &self,
+        _t: &str,
+        _kind: OperationKind,
+    ) -> Result<Box<dyn LockGuard>, OperationKind> {
+        self.store
+            .intent
+            .lock()
+            .expect("lock")
+            .clone_from(&self.intent);
+        Ok(Box::new(TestGuard))
+    }
+}
+
 // ---- Builders ----
 
 pub(super) fn intent(
@@ -657,4 +679,17 @@ pub(super) fn harness_with(
 
 pub(super) fn harness(intent: TaskIntent) -> Harness {
     harness_with(InMemoryLifecycleDao::with_intent(intent), FlakyLock::free())
+}
+
+/// A Task that read as `before` until its lock was granted, and `after` since.
+pub(super) fn harness_changed_under_lock(
+    before: TaskIntent,
+    after: impl Into<Option<TaskIntent>>,
+) -> Harness {
+    let store = InMemoryLifecycleDao::with_intent(before);
+    let lock = Arc::new(LockAfter {
+        store: store.clone(),
+        intent: after.into(),
+    });
+    harness_with(store, lock)
 }

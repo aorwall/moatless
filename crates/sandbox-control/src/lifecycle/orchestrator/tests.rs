@@ -3,6 +3,7 @@
 mod cold;
 mod eligibility;
 mod harness;
+mod lock_wait;
 mod ordering;
 mod races;
 mod remove;

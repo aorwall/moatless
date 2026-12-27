@@ -77,20 +77,23 @@ fn sizing() -> SandboxSizing {
 
 /// A harness whose Lifecycle knows the plan, over a Workspace with `resources`.
 fn resize_harness(intent: TaskIntent, resources: Option<ResourceConfig>) -> Harness {
-    let store = InMemoryLifecycleDao::with_intent(intent);
+    with_plan(harness(intent), resources)
+}
+
+fn with_plan(mut h: Harness, resources: Option<ResourceConfig>) -> Harness {
+    let store = h.store.clone();
     *store.shape.lock().expect("lock") = Some(shape());
     let mut workspaces = MockWorkspaceResolver::new();
     workspaces
         .expect_resolve()
         .returning(move |_| Ok(Some(workspace(resources.clone()))));
     let plan = ProvisionDeps::new(
-        store.clone(),
+        store,
         Arc::new(workspaces),
         Arc::new(MockCommitIdentity::new()),
         Default::default(),
         sizing(),
     );
-    let mut h = harness_with(store, FlakyLock::free());
     h.lifecycle = h
         .lifecycle
         .with_plan_knowledge(plan, "sandbox:latest".to_string());
@@ -422,4 +425,20 @@ async fn resources_report_current_default_and_ceiling() {
         Some(CeilingSource::Deployment)
     );
     assert!(!resources.uses_pvc);
+}
+
+#[tokio::test]
+async fn a_task_closed_while_the_resize_waited_is_not_resized() {
+    let h = with_plan(
+        harness_changed_under_lock(open_running(), closed_removed()),
+        None,
+    );
+    let result = h.lifecycle.resize("t", memory("12Gi")).await;
+
+    assert!(matches!(
+        result,
+        Err(ResizeError::Lifecycle(LifecycleError::NotAllowed { .. }))
+    ));
+    assert!(log(&h).is_empty());
+    assert_eq!(stored(&h), None);
 }
